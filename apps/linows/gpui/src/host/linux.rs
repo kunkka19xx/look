@@ -151,9 +151,24 @@ pub fn screen_height(cx: &App) -> Option<f32> {
 /// Wayland: no anchor, so the compositor centres it, as the GTK port does.
 /// X11: centred, top aligned with the split panel's; placed again by `decorate`.
 pub fn bounds(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
+    place(size, cx, true)
+}
+
+/// The monitor picked when the window last opened, so a layout switch
+/// (`fit`) recentres on the same one even if the pointer has moved since.
+static MONITOR: Mutex<Option<Bounds<Pixels>>> = Mutex::new(None);
+
+fn place(size: Size<Pixels>, cx: &App, fresh: bool) -> Bounds<Pixels> {
     let origin = match cx.primary_display().filter(|_| is_x11()) {
         Some(display) => {
-            let screen = display.bounds();
+            // gpui's X11 display is the whole root window, which spans every
+            // monitor; centring on it lands on the seam between two of them.
+            let root = display.bounds();
+            let mut kept = MONITOR.lock().unwrap_or_else(|p| p.into_inner());
+            if fresh || kept.is_none() {
+                *kept = x11_active_monitor(root);
+            }
+            let screen = kept.unwrap_or(root);
             let split_h = px(crate::theme::window_h());
             point(
                 (screen.origin.x + (screen.size.width - size.width) / 2.0).round(),
@@ -163,6 +178,52 @@ pub fn bounds(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
         None => point(px(0.0), px(0.0)),
     };
     Bounds { origin, size }
+}
+
+/// The RandR monitor under the pointer, else the primary one, else the
+/// first, in the logical units of `root` (gpui's whole-screen display).
+fn x11_active_monitor(root: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
+    use x11rb::protocol::xproto::ConnectionExt as _;
+
+    let (conn, screen_num) = x11rb::connect(None).ok()?;
+    let screen = conn.setup().roots.get(screen_num)?;
+    if screen.width_in_pixels == 0 {
+        return None;
+    }
+    let to_logical = f32::from(root.size.width) / f32::from(screen.width_in_pixels);
+    let monitors = conn
+        .randr_get_monitors(screen.root, true)
+        .ok()?
+        .reply()
+        .ok()?
+        .monitors;
+    let pointer = conn
+        .query_pointer(screen.root)
+        .ok()
+        .and_then(|c| c.reply().ok());
+    let contains = |m: &MonitorInfo, x: i16, y: i16| {
+        let (x, y) = (i32::from(x), i32::from(y));
+        x >= i32::from(m.x)
+            && y >= i32::from(m.y)
+            && x < i32::from(m.x) + i32::from(m.width)
+            && y < i32::from(m.y) + i32::from(m.height)
+    };
+    let pick = pointer
+        .and_then(|p| monitors.iter().find(|m| contains(m, p.root_x, p.root_y)))
+        .or_else(|| monitors.iter().find(|m| m.primary))
+        .or_else(|| monitors.first())?;
+    Some(Bounds {
+        origin: point(
+            px(f32::from(pick.x) * to_logical),
+            px(f32::from(pick.y) * to_logical),
+        ),
+        size: Size {
+            width: px(f32::from(pick.width) * to_logical),
+            height: px(f32::from(pick.height) * to_logical),
+        },
+    })
 }
 
 /// The size last asked of X, so each frame does not ask again.
@@ -190,7 +251,7 @@ pub fn fit(window: &mut Window, frame: Size<Pixels>, cx: &App) {
         window.resize(frame);
         return;
     };
-    let target = bounds(frame, cx);
+    let target = place(frame, cx, false);
     let scale = window.scale_factor();
     let device = |v: Pixels| (f32::from(v) * scale).round();
     let aux = ConfigureWindowAux::new()
