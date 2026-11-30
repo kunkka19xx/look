@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::clipimage;
+use crate::{clipimage, clipsecret, files};
 
 const MAX_ENTRY_BYTES: usize = 30_000;
 const POLL_MS: u64 = 500;
@@ -68,6 +68,10 @@ struct ClipboardState {
 }
 
 static STATE: Mutex<Option<ClipboardState>> = Mutex::new(None);
+/// `clipboard_history_enabled`. Off, nothing is read off the clipboard and
+/// nothing is kept. Changed and checked under the `STATE` lock, so a capture
+/// already under way cannot file a clip after the history was dropped.
+static ENABLED: AtomicBool = AtomicBool::new(true);
 /// When true, the next clipboard change is from Look itself - skip it.
 static SKIP_NEXT: AtomicBool = AtomicBool::new(false);
 /// The text an image copy publishes, waiting to be read back. Keyed by the
@@ -82,7 +86,7 @@ fn now_secs() -> u64 {
 }
 
 fn data_path(name: &str) -> Option<std::path::PathBuf> {
-    dirs::data_dir().map(|d| d.join("look").join(name))
+    files::data_dir().map(|dir| dir.join(name))
 }
 
 fn load_json<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
@@ -101,21 +105,24 @@ fn save_json<T: Serialize>(name: &str, value: &T) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string(value) {
-        let _ = std::fs::write(&path, json);
+        let _ = files::write_private(&path, json);
     }
 }
 
+const ENTRIES_FILE: &str = "clipboard.json";
+const IMAGES_FILE: &str = "clipboard-images.json";
+
 fn load_entries() -> Vec<ClipboardEntry> {
-    load_json("clipboard.json")
+    load_json(ENTRIES_FILE)
 }
 
 fn save_entries(entries: &[ClipboardEntry]) {
-    save_json("clipboard.json", &entries);
+    save_json(ENTRIES_FILE, &entries);
 }
 
 /// A row whose file is gone is dropped: the pixels are the clip.
 fn load_images() -> Vec<ClipboardImageEntry> {
-    let entries: Vec<ClipboardImageEntry> = load_json("clipboard-images.json");
+    let entries: Vec<ClipboardImageEntry> = load_json(IMAGES_FILE);
     entries
         .into_iter()
         .filter(|entry| clipimage::existing_path(&entry.hash).is_some())
@@ -123,7 +130,7 @@ fn load_images() -> Vec<ClipboardImageEntry> {
 }
 
 fn save_images(images: &[ClipboardImageEntry]) {
-    save_json("clipboard-images.json", &images);
+    save_json(IMAGES_FILE, &images);
     clipimage::sweep_orphans(
         &images
             .iter()
@@ -147,14 +154,20 @@ pub fn start_monitor() {
     images.truncate(max_images);
     let last_text = entries.first().map(|e| e.text.clone()).unwrap_or_default();
     save_images(&images);
-    *STATE.lock().unwrap() = Some(ClipboardState {
+    let mut state = ClipboardState {
         entries,
         images,
         last_text,
         last_image_hash: String::new(),
         max_entries,
         max_images,
-    });
+    };
+    // Switched off while Look was closed: the file was edited by hand.
+    if !crate::config::clipboard_history_enabled() {
+        ENABLED.store(false, Ordering::Relaxed);
+        forget(&mut state);
+    }
+    *STATE.lock().unwrap() = Some(state);
 
     std::thread::spawn(|| {
         let mut clipboard = connect();
@@ -164,6 +177,9 @@ pub fn start_monitor() {
 
         loop {
             std::thread::sleep(Duration::from_millis(POLL_MS));
+            if !history_enabled() {
+                continue;
+            }
 
             // A copy carrying text is not an image copy, and the cheap read
             // is the one that runs every poll.
@@ -223,21 +239,34 @@ fn capture_text(text: String) {
     // Before the `last_text` check: a repeat copy publishes the same path.
     let own_write = claim_self_text(&text);
 
+    {
+        let mut lock = STATE.lock().unwrap();
+        let Some(state) = lock.as_mut() else { return };
+
+        if text == state.last_text {
+            return;
+        }
+
+        // Before the marker is read: a secret is asked about once, not on
+        // every poll it stays on the clipboard.
+        state.last_text = text.clone();
+
+        // Skip if this was Look's own write
+        if own_write || SKIP_NEXT.swap(false, Ordering::Relaxed) {
+            return;
+        }
+    }
+
+    // Outside the lock: it talks to the compositor.
+    if clipsecret::current_is_marked() {
+        return;
+    }
+
     let mut lock = STATE.lock().unwrap();
     let Some(state) = lock.as_mut() else { return };
-
-    if text == state.last_text {
-        return;
+    if history_enabled() {
+        push_entry(state, text, None);
     }
-
-    state.last_text = text.clone();
-
-    // Skip if this was Look's own write
-    if own_write || SKIP_NEXT.swap(false, Ordering::Relaxed) {
-        return;
-    }
-
-    push_entry(state, text, None);
 }
 
 fn claim_self_text(text: &str) -> bool {
@@ -268,6 +297,12 @@ fn capture_image(clipboard: &mut arboard::Clipboard) -> bool {
         None => return false,
     }
 
+    // Remembered, so the same picture is not asked about on every poll.
+    if clipsecret::current_is_marked() {
+        swap_last_image_hash(hash);
+        return false;
+    }
+
     let Some(stored) = clipimage::store(width, height, &image.bytes) else {
         return false;
     };
@@ -278,6 +313,9 @@ fn capture_image(clipboard: &mut arboard::Clipboard) -> bool {
     let Some(state) = lock.as_mut() else {
         return false;
     };
+    if !history_enabled() {
+        return false;
+    }
     state.last_image_hash = stored.hash.clone();
     insert_image(
         &mut state.images,
@@ -348,6 +386,10 @@ fn insert_image(images: &mut Vec<ClipboardImageEntry>, entry: ClipboardImageEntr
 pub fn reload_from_config() {
     let mut lock = STATE.lock().unwrap();
     if let Some(state) = lock.as_mut() {
+        let enabled = crate::config::clipboard_history_enabled();
+        if ENABLED.swap(enabled, Ordering::Relaxed) && !enabled {
+            forget(state);
+        }
         state.max_entries = crate::config::clipboard_history_limit();
         if state.entries.len() > state.max_entries {
             state.entries.truncate(state.max_entries);
@@ -360,6 +402,24 @@ pub fn reload_from_config() {
         }
     }
 }
+
+/// Whether clips are being recorded, for the empty state of `c"` and `ci"`.
+pub fn history_enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+/// History switched off: what was kept goes too, from memory and from disk.
+/// Someone turning it off for privacy does not expect the old clips to stay.
+fn forget(state: &mut ClipboardState) {
+    state.entries.clear();
+    state.images.clear();
+    state.last_text.clear();
+    state.last_image_hash.clear();
+    save_entries(&state.entries);
+    // Saving sweeps, so the pixels go with the rows.
+    save_images(&state.images);
+}
+
 pub fn get_clipboard_history(query: &str) -> Vec<ClipboardEntry> {
     let lock = STATE.lock().unwrap();
     let Some(state) = lock.as_ref() else {
@@ -532,7 +592,9 @@ pub fn copy_to_clipboard_labeled(text: String, label: String) -> Result<(), Stri
         // The entry is recorded here, so the monitor has nothing left to skip.
         // Leaving the flag armed would swallow the next external copy instead.
         SKIP_NEXT.store(false, Ordering::Relaxed);
-        push_entry(state, label, Some(text));
+        if history_enabled() {
+            push_entry(state, label, Some(text));
+        }
     }
     Ok(())
 }

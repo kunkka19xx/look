@@ -29,7 +29,7 @@ pub struct StoredImage {
 fn dir() -> Option<&'static PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = dirs::data_dir()?.join("look").join(DIR_NAME);
+        let dir = crate::files::data_dir()?.join(DIR_NAME);
         std::fs::create_dir_all(&dir).ok()?;
         Some(dir)
     })
@@ -70,7 +70,7 @@ pub fn store(width: u32, height: u32, rgba: &[u8]) -> Option<StoredImage> {
         Ok(meta) => meta.len() as usize,
         Err(_) => {
             let png = encode_png(width, height, rgba)?;
-            std::fs::write(&image_path, &png).ok()?;
+            crate::files::write_private(&image_path, &png).ok()?;
             png.len()
         }
     };
@@ -78,7 +78,7 @@ pub fn store(width: u32, height: u32, rgba: &[u8]) -> Option<StoredImage> {
     if !thumb_path.exists() {
         let (thumb_width, thumb_height, thumb_rgba) = thumbnail(width, height, rgba);
         if let Some(png) = encode_png(thumb_width, thumb_height, &thumb_rgba) {
-            let _ = std::fs::write(&thumb_path, png);
+            let _ = crate::files::write_private(&thumb_path, png);
         }
     }
 

@@ -9,6 +9,9 @@ const SEARCH_ENGINE_DUCKDUCKGO: &str = "duckduckgo";
 const SEARCH_ENGINE_GOOGLE: &str = "google";
 const SEARCH_ENGINE_BING: &str = "bing";
 const MAX_CANDIDATE_PREALLOC: usize = 10_000;
+/// The user alone: the database holds the usage and URL history.
+#[cfg(unix)]
+const DB_FILE_MODE: u32 = 0o600;
 
 /// Hard cap on `url_history` rows. Retention is capacity-bound: after each write
 /// the least-recently-used rows beyond this many are pruned, so the table size
@@ -286,6 +289,12 @@ impl SqliteStore {
         }
 
         let conn = Connection::open(path)?;
+        // SQLite gives the WAL and SHM files the mode of the database.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(DB_FILE_MODE));
+        }
         let store = Self { conn };
         store.migrate()?;
         Ok(store)
