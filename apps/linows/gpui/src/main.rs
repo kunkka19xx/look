@@ -17,6 +17,7 @@ mod clipwrite;
 mod commands;
 mod config_list;
 mod confirm;
+mod control;
 mod controls;
 mod elide;
 mod fonts;
@@ -207,10 +208,12 @@ impl LauncherWindow for Shell {
     }
 }
 
-/// Dev control, standing in for a D-Bus call that carries text: `query <text>`
-/// fills the field so a results screenshot needs no typing.
+/// The control channel. A second `lookapp` sends the launcher commands over
+/// it; the dev commands also answer in a debug build or a probe instance.
 fn serve_commands(tx: async_channel::Sender<Command>, summon: &str) -> std::io::Result<()> {
-    let listener = host::bind(summon)?;
+    let listener = control::bind(summon)?;
+    // Read from this process, so a client cannot switch it on.
+    let dev_allowed = cfg!(debug_assertions) || probe_wanted();
     std::thread::Builder::new()
         .name("look-control".into())
         .spawn(move || {
@@ -219,64 +222,8 @@ fn serve_commands(tx: async_channel::Sender<Command>, summon: &str) -> std::io::
                 if stream.read_to_string(&mut text).is_err() {
                     continue;
                 }
-                // Untrimmed: a mode's prefix can end in a meaningful space.
-                if let Some(query) = text.strip_prefix(LAUNCH_COMMAND) {
-                    if tx.send_blocking(Command::Launch(query.to_owned())).is_err() {
-                        break;
-                    }
+                let Some(command) = parse_command(&text, dev_allowed) else {
                     continue;
-                }
-                let command = match text.trim() {
-                    "toggle" => Command::Toggle,
-                    "show" => Command::Show,
-                    "hide" => Command::Hide,
-                    "quit" => Command::Quit,
-                    engine_modes::RELOAD_CONFIG_COMMAND => Command::ReloadConfig,
-                    key if key.starts_with("key ") => {
-                        match gpui::Keystroke::parse(key["key ".len()..].trim()) {
-                            Ok(keystroke) => Command::Key(keystroke),
-                            Err(err) => {
-                                eprintln!("bad keystroke: {err}");
-                                continue;
-                            }
-                        }
-                    }
-                    query if query.starts_with("query ") => {
-                        Command::Query(query["query ".len()..].to_owned())
-                    }
-                    click if click.starts_with("click ") => {
-                        match points(&click["click ".len()..])[..] {
-                            [at] => Command::Click(at),
-                            _ => {
-                                eprintln!("usage: click <x> <y>");
-                                continue;
-                            }
-                        }
-                    }
-                    wheel if wheel.starts_with("wheel ") => {
-                        let numbers: Vec<f32> = wheel["wheel ".len()..]
-                            .split_whitespace()
-                            .filter_map(|n| n.parse().ok())
-                            .collect();
-                        match numbers[..] {
-                            [x, y, lines] => Command::Wheel(point(px(x), px(y)), lines),
-                            _ => {
-                                eprintln!("usage: wheel <x> <y> <lines>");
-                                continue;
-                            }
-                        }
-                    }
-                    drag if drag.starts_with("drag ") => match points(&drag["drag ".len()..])[..] {
-                        [from, to] => Command::Drag(from, to),
-                        _ => {
-                            eprintln!("usage: drag <x1> <y1> <x2> <y2>");
-                            continue;
-                        }
-                    },
-                    other => {
-                        eprintln!("unknown command {other:?}");
-                        continue;
-                    }
                 };
                 if tx.send_blocking(command).is_err() {
                     break;
@@ -284,6 +231,62 @@ fn serve_commands(tx: async_channel::Sender<Command>, summon: &str) -> std::io::
             }
         })?;
     Ok(())
+}
+
+/// One message off the control channel. Without `dev_allowed` only what a
+/// second `lookapp` sends is taken.
+fn parse_command(text: &str, dev_allowed: bool) -> Option<Command> {
+    // Untrimmed: a mode's prefix can end in a meaningful space.
+    if let Some(query) = text.strip_prefix(LAUNCH_COMMAND) {
+        return Some(Command::Launch(query.to_owned()));
+    }
+    let text = text.trim();
+    let parsed = match text {
+        "toggle" => Ok(Command::Toggle),
+        "show" => Ok(Command::Show),
+        "hide" => Ok(Command::Hide),
+        "quit" => Ok(Command::Quit),
+        engine_modes::RELOAD_CONFIG_COMMAND => Ok(Command::ReloadConfig),
+        dev if dev_allowed => dev_command(dev),
+        other => Err(unknown_command(other)),
+    };
+    parsed.inspect_err(|message| eprintln!("{message}")).ok()
+}
+
+fn unknown_command(text: &str) -> String {
+    format!("unknown command {text:?}")
+}
+
+/// Dev control, standing in for input a probe cannot synthesize at the
+/// compositor: `query <text>` fills the field so a results screenshot needs
+/// no typing.
+fn dev_command(text: &str) -> Result<Command, String> {
+    let (name, rest) = text.split_once(' ').unwrap_or((text, ""));
+    match name {
+        "key" => gpui::Keystroke::parse(rest.trim())
+            .map(Command::Key)
+            .map_err(|err| format!("bad keystroke: {err}")),
+        "query" => Ok(Command::Query(rest.to_owned())),
+        "click" => match points(rest)[..] {
+            [at] => Ok(Command::Click(at)),
+            _ => Err("usage: click <x> <y>".into()),
+        },
+        "wheel" => {
+            let numbers: Vec<f32> = rest
+                .split_whitespace()
+                .filter_map(|n| n.parse().ok())
+                .collect();
+            match numbers[..] {
+                [x, y, lines] => Ok(Command::Wheel(point(px(x), px(y)), lines)),
+                _ => Err("usage: wheel <x> <y> <lines>".into()),
+            }
+        }
+        "drag" => match points(rest)[..] {
+            [from, to] => Ok(Command::Drag(from, to)),
+            _ => Err("usage: drag <x1> <y1> <x2> <y2>".into()),
+        },
+        _ => Err(unknown_command(text)),
+    }
 }
 
 fn open(shell: &Shell, cx: &mut App) {
@@ -758,4 +761,61 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DEV_COMMANDS: [&str; 5] = [
+        "key enter",
+        "query notes",
+        "click 10 20",
+        "drag 10 20 30 40",
+        "wheel 10 20 3",
+    ];
+
+    #[test]
+    fn product_commands_need_no_dev_gate() {
+        for dev_allowed in [false, true] {
+            let parse = |text| parse_command(text, dev_allowed);
+            assert!(matches!(parse("toggle"), Some(Command::Toggle)));
+            assert!(matches!(parse("show\n"), Some(Command::Show)));
+            assert!(matches!(parse("hide"), Some(Command::Hide)));
+            assert!(matches!(parse("quit"), Some(Command::Quit)));
+            assert!(matches!(
+                parse(engine_modes::RELOAD_CONFIG_COMMAND),
+                Some(Command::ReloadConfig)
+            ));
+        }
+    }
+
+    #[test]
+    fn launch_keeps_a_trailing_space() {
+        for dev_allowed in [false, true] {
+            let Some(Command::Launch(query)) = parse_command("launch :shell ", dev_allowed) else {
+                panic!("launch not parsed");
+            };
+            assert_eq!(query, ":shell ");
+        }
+    }
+
+    #[test]
+    fn dev_commands_are_refused_without_the_gate() {
+        for text in DEV_COMMANDS {
+            assert!(parse_command(text, false).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn dev_commands_parse_behind_the_gate() {
+        let parse = |text| parse_command(text, true);
+        assert!(matches!(parse("key enter"), Some(Command::Key(_))));
+        assert!(matches!(parse("query notes"), Some(Command::Query(q)) if q == "notes"));
+        assert!(matches!(parse("click 10 20"), Some(Command::Click(_))));
+        assert!(matches!(parse("drag 10 20 30 40"), Some(Command::Drag(..))));
+        assert!(matches!(parse("wheel 10 20 3"), Some(Command::Wheel(..))));
+        assert!(parse("click 10").is_none());
+        assert!(parse("nonsense").is_none());
+    }
 }
