@@ -675,6 +675,8 @@ fn main() {
 
     #[cfg(debug_assertions)]
     linows_backend::startup::setup_dev_env();
+    // Before anything is written there: the socket, the databases, the clips.
+    linows_backend::files::make_data_dir_private();
     linows_backend::startup::sync_integrations();
 
     let start_hidden = std::env::args().any(|a| a == linows_backend::autostart::HIDDEN_ARG);
