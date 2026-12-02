@@ -7,11 +7,13 @@
 mod actions;
 mod answers;
 mod banner;
+mod barslot;
 mod bg;
 mod bgimage;
 mod bindings;
 mod blocks;
 mod blur;
+mod clipwrite;
 mod commands;
 mod config_list;
 mod confirm;
@@ -38,11 +40,13 @@ mod pomo;
 mod preview;
 mod qactions;
 mod query;
+mod rowicon;
 mod rows;
 mod running;
 mod search;
 mod settings;
 mod shortcuts;
+mod snow;
 mod speed;
 mod theme;
 mod todo;
@@ -93,6 +97,8 @@ pub enum Command {
     Wheel(Point<Pixels>, f32),
     /// The index finished a refresh; the open query re-runs.
     Refresh,
+    /// A declaration changed on disk; the engine reads the sources again.
+    ReloadSources,
     /// The backend's setup problems changed; the sticky notice follows.
     Health(Vec<HealthIssue>),
     /// The backend wants the clipboard owned for these forms; the reply says
@@ -159,6 +165,10 @@ impl Host for Shell {
 
     fn health_changed(&self, issues: Vec<HealthIssue>) {
         self.send(Command::Health(issues));
+    }
+
+    fn sources_changed(&self) {
+        self.send(Command::ReloadSources);
     }
 
     /// Text goes through gpui's clipboard on the main loop. A file or image
@@ -309,18 +319,17 @@ fn open(shell: &Shell, cx: &mut App) {
         return;
     }
     let result = cx.open_window(
-        WindowOptions {
+        host::with_background(WindowOptions {
             titlebar: None,
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             app_id: Some("lookapp".into()),
-            window_background: host::BACKGROUND,
             kind: host::kind(),
             focus: true,
             show: true,
             is_movable: false,
             is_resizable: false,
             ..Default::default()
-        },
+        }),
         move |window, cx| {
             host::decorate(window, bounds);
             cx.new(|cx| Launcher::new(for_launcher, window, cx))
@@ -340,6 +349,7 @@ fn open(shell: &Shell, cx: &mut App) {
             let message = format!("Look could not open its window: {err:#}");
             eprintln!("{message}");
             crash::report_fatal(&message);
+            linows_backend::connectors::stop();
             cx.quit();
         }
     }
@@ -373,7 +383,7 @@ impl gpui::Render for Parked {
     }
 }
 
-fn hide(cx: &mut App) {
+pub(crate) fn hide(cx: &mut App) {
     let shell = cx.global::<Shell>().clone();
     for handle in cx.windows() {
         let _ = handle.update(cx, |view, window, cx| {
@@ -412,6 +422,11 @@ fn hide(cx: &mut App) {
         .detach();
 }
 
+pub(crate) fn show(cx: &mut App) {
+    let shell = cx.global::<Shell>().clone();
+    open(&shell, cx);
+}
+
 /// Up on screen. A window closed behind the shell's back (Alt+F4) counts as
 /// down, so the next summon opens a new one.
 fn shown(cx: &App) -> bool {
@@ -426,13 +441,17 @@ fn shell_visible(cx: &mut App, visible: bool) {
 
 impl gpui::Global for Shell {}
 
-fn with_launcher(cx: &mut App, f: impl Fn(&mut Launcher, &mut gpui::Context<Launcher>)) {
-    for handle in cx.windows() {
-        let _ = handle.update(cx, |view, _, cx| {
-            if let Ok(launcher) = view.downcast::<Launcher>() {
-                launcher.update(cx, |launcher, cx| f(launcher, cx));
-            }
-        });
+/// The launcher now up, if one is. A hide replaces it, so a handle taken
+/// before one is stale.
+pub(crate) fn launcher(cx: &App) -> Option<gpui::Entity<Launcher>> {
+    cx.windows()
+        .into_iter()
+        .find_map(|handle| handle.downcast::<Launcher>()?.entity(cx).ok())
+}
+
+fn with_launcher(cx: &mut App, f: impl FnOnce(&mut Launcher, &mut gpui::Context<Launcher>)) {
+    if let Some(launcher) = launcher(cx) {
+        launcher.update(cx, f);
     }
 }
 
@@ -515,12 +534,13 @@ fn apply(command: Command, cx: &mut App) {
             if shown(cx) {
                 hide(cx);
             }
-            // Only the AI switch survives; the requested mode replaces any
-            // kept query or command screen.
+            // Only the AI switch and the picks survive; the requested mode
+            // replaces any kept query or command screen.
             {
                 let mut retained = shell.retained.lock().unwrap_or_else(|p| p.into_inner());
                 *retained = Retained {
                     ai_enabled: retained.ai_enabled,
+                    picks: std::mem::take(&mut retained.picks),
                     ..Default::default()
                 };
             }
@@ -535,20 +555,38 @@ fn apply(command: Command, cx: &mut App) {
         Command::Drag(from, to) => mouse(cx, &[from, to]),
         Command::Wheel(at, lines) => wheel(cx, at, lines),
         Command::Refresh => with_launcher(cx, |launcher, cx| launcher.refresh(cx)),
+        // With a launcher it serialises the reload and the Extend tab
+        // follows; without one, the engine alone, off the main loop.
+        Command::ReloadSources => match launcher(cx) {
+            Some(launcher) => launcher.update(cx, |launcher, cx| launcher.reload_sources(cx)),
+            None => cx
+                .background_executor()
+                .spawn(async { blocks::reload_engine() })
+                .detach(),
+        },
         // Shown, not merely a window: Windows keeps a parked one while hidden.
         Command::ReloadConfig if shown(cx) => {
             with_launcher(cx, |launcher, cx| launcher.reload_config(cx))
         }
         // Hidden: no window to carry the banner; the theme and the bindings
-        // load now for the next open, the engine off the UI thread.
+        // load now for the next open, the engine off the UI thread. A kept
+        // settings screen reads the file again rather than resume its copy.
         Command::ReloadConfig => {
             theme::load();
             bindings::load();
+            if let Some(kept) = cx
+                .global::<Shell>()
+                .retained
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .settings
+                .as_mut()
+            {
+                kept.forget_entries();
+            }
             cx.spawn(async move |cx| {
                 cx.background_executor()
-                    .spawn(async {
-                        linows_backend::search::reload_config(state(), || {});
-                    })
+                    .spawn(async { blocks::reload_engine() })
                     .await;
                 cx.update(|_| crate::hotkey::set_active(true));
             })
@@ -572,18 +610,13 @@ fn apply(command: Command, cx: &mut App) {
             };
             let _ = reply.send(taken);
         }
-        Command::Toggle if !shown(cx) => {
-            let shell = cx.global::<Shell>().clone();
-            open(&shell, cx);
-        }
+        Command::Toggle if !shown(cx) => show(cx),
         Command::Toggle | Command::Hide => hide(cx),
-        Command::Show => {
-            let shell = cx.global::<Shell>().clone();
-            open(&shell, cx);
-        }
+        Command::Show => show(cx),
         Command::Quit => {
-            // The compositor keybinding this process registered goes with it,
-            // as the Tauri shell does on exit.
+            // They lead their own session and would outlive the shell.
+            linows_backend::connectors::stop();
+            // The compositor keybinding this process registered goes with it.
             #[cfg(target_os = "linux")]
             if !probe_wanted() {
                 linows_backend::platform::linux::wayland_shortcut::cleanup_keybinding();
@@ -641,7 +674,7 @@ fn main() {
     linows_backend::startup::setup_dev_env();
     linows_backend::startup::sync_integrations();
 
-    let start_hidden = std::env::args().any(|a| a == "--hidden");
+    let start_hidden = std::env::args().any(|a| a == linows_backend::autostart::HIDDEN_ARG);
     let (tx, rx) = async_channel::unbounded();
     let shell = Shell {
         tx,
@@ -675,6 +708,9 @@ fn main() {
     }
     host::detach_console();
     state().start_bootstrap();
+    // Off the startup path: it reads directories and spawns processes.
+    std::thread::spawn(|| linows_backend::connectors::start(state()));
+    linows_backend::sources_watch::start();
     // The histories `c"` and `ci"` list: loaded from disk now, then kept by
     // the poll thread.
     linows_backend::clipboard::start_monitor();

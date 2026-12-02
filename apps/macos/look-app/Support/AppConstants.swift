@@ -1,5 +1,5 @@
-import Foundation
 import CoreGraphics
+import Foundation
 
 struct AppCommand: Identifiable {
     let id: String
@@ -128,6 +128,33 @@ enum AppConstants {
             }
         }
 
+        /// ⌃1…⌃9 open the result rows, counted from the top one in view, so
+        /// after scrolling ⌃1 is still the first row the user sees.
+        enum ResultRowDigits {
+            /// Whether the rows wear their digits; the chords work either way.
+            static let configKey = "row_digits"
+            static let digits: ClosedRange<Int> = 1...9
+            /// A row cut by the top edge counts as in view once most of it shows.
+            static let visibleThreshold: Double = 0.5
+
+            /// Where the top row in view sits in `rows`; the top of the list
+            /// when that row is gone.
+            static func firstInView(_ rows: [LauncherResult], id: String?) -> Int {
+                rows.firstIndex { $0.id == id } ?? 0
+            }
+
+            /// The digit row `index` wears, or nil outside the nine in view.
+            static func digit(forRow index: Int, firstInView: Int) -> Int? {
+                let digit = index - firstInView + 1
+                return digits.contains(digit) ? digit : nil
+            }
+
+            /// The row ⌃`digit` opens, or nil when the digit is not one of them.
+            static func row(forDigit digit: Int, firstInView: Int) -> Int? {
+                digits.contains(digit) ? firstInView + digit - 1 : nil
+            }
+        }
+
         enum QueryPrefix {
             static let apps = "a\""
             static let files = "f\""
@@ -226,7 +253,7 @@ enum AppConstants {
             }
         }
 
-        // Google autocomplete rows appended after the engine results. Like
+        // Search autocomplete rows appended after the engine results. Like
         // PrefixSuggestion, these are Swift-synthesized rows told apart by id.
         enum WebSuggestion {
             static let resultIDPrefix = "websuggest:"
@@ -485,6 +512,20 @@ enum AppConstants {
             static let never = -1
         }
 
+        /// Target languages for the `t"` translation panel. Only the config key
+        /// lives here: parsing, the built-in labels, and the fallback are in
+        /// `look_answers::translate_languages`, shared by every shell.
+        enum Translate {
+            static let languagesConfigKey = "translate_languages"
+            /// How long `tw"` waits after a keystroke before translating. Every
+            /// fire is one request per target against a keyless endpoint that
+            /// throttles bursts per IP, and a partial word is a wasted one: the
+            /// text differs each keystroke, so the session cache never answers
+            /// it. Long enough to pass over a pause mid-word, short enough to
+            /// feel like a preview.
+            static let previewDebounce = Duration.milliseconds(650)
+        }
+
         /// Virtual key codes (`NSEvent.keyCode`). These are physical positions on a
         /// US layout, not characters, so a handler that must follow the printed
         /// letter on other layouts matches `charactersIgnoringModifiers` as well.
@@ -505,6 +546,15 @@ enum AppConstants {
             static let keypadEnter: UInt16 = 76
             static let arrowUp: UInt16 = 126
             static let arrowDown: UInt16 = 125
+
+            /// The number row, whose keyCodes are not contiguous.
+            private static let digitKeys: [UInt16: Int] = [
+                18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 29: 0,
+            ]
+
+            static func digit(_ keyCode: UInt16) -> Int? {
+                digitKeys[keyCode]
+            }
         }
 
         static let defaultSearchLimit = 40
@@ -533,6 +583,9 @@ enum AppConstants {
             // Slack on each end of the strip to keep the active ring from being clipped.
             static let edgeSlack: CGFloat = 6
             static let maxItems = 9
+            static let textGap: CGFloat = 8
+            static let textRestingOpacity: Double = 0.85
+            static let hoverDuration: Double = 0.15
 
             static var width: CGFloat { iconSize + horizontalPadding * 2 + edgeSlack }
 
@@ -704,6 +757,9 @@ enum AppConstants {
         /// so a value the slider cannot reach is reported rather than clamped.
         static let innerGapRange: ClosedRange<Double> = 0...24
         static let surfaceRadiusRange: ClosedRange<Double> = 0...2.5
+        /// How much snow the Christmas decorations let fall, against the
+        /// default; the core's `SNOW_AMOUNTS`.
+        static let snowAmounts: [Double] = [1, 1.25, 1.5, 2]
         /// Dimming for a control the active theme has taken over, so the value
         /// stays readable while reading as not-yours-to-set.
         static let disabledControlOpacity: Double = 0.4
@@ -717,5 +773,8 @@ enum AppConstants {
         static let maxDepth = 12
         static let minLimit = 500
         static let maxLimit = 50_000
+        /// The engine's own default (`FILE_SCAN_LIMIT`), so saving Settings
+        /// never writes a smaller one into a config that had none.
+        static let defaultLimit = 8000
     }
 }

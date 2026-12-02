@@ -141,20 +141,6 @@ enum BackgroundImageMode: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-/// On/off state for the in-search-bar running-apps row, stored as a string in
-/// `~/.look/config` under `running_apps_placement`. The setting is now a simple
-/// toggle (`.none` = off, `.right` = on); the legacy `.top`/`.bottom` cases are
-/// retained only so old config files still decode - they are normalized to
-/// `.right` ("on") on load. See ThemeStore's config parser.
-enum RunningAppsPlacement: String, CaseIterable, Codable, Identifiable {
-    case none
-    case top
-    case right
-    case bottom
-
-    var id: String { rawValue }
-}
-
 /// Launcher window layout, persisted in `~/.look/config` under `layout`:
 /// results beside the preview (`split`), or a smaller results-only window.
 enum LauncherLayout: String, CaseIterable, Codable, Identifiable {
@@ -203,6 +189,33 @@ enum BackendLogLevel: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+/// What the Search Engine picker offers. The built-in cases are the names the
+/// core accepts in `web_search_engine`; `custom` stands for a URL template.
+enum WebSearchChoice: String, CaseIterable, Identifiable {
+    case google
+    case duckduckgo
+    case bing
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .google: return "Google"
+        case .duckduckgo: return "DuckDuckGo"
+        case .bing: return "Bing"
+        case .custom: return "Custom"
+        }
+    }
+
+    /// The choice a config value shows as: unset is the default engine, and
+    /// anything that is not a built-in name is a custom URL.
+    init(configValue: String) {
+        let name = configValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self = name.isEmpty ? .google : WebSearchChoice(rawValue: name) ?? .custom
+    }
+}
+
 struct ThemeSettings: Codable, Equatable {
     var tintRed: Double = 0.08
     var tintGreen: Double = 0.10
@@ -239,12 +252,12 @@ struct ThemeSettings: Codable, Equatable {
     var settingsBlurMultiplier: Double = 0.5
 
     var fileScanDepth: Int = 4
-    var fileScanLimit: Int = 4000
+    var fileScanLimit: Int = AppConstants.FileScan.defaultLimit
     var lazyIndexingEnabled: Bool = true
     var backendLogLevel: BackendLogLevel = .error
     var launchAtLogin: Bool = true
 
-    var runningAppsPlacement: RunningAppsPlacement = .right
+    var barSlot: BarSlot = .running
 
     /// i3-style inner gap (in points) inserted between the three home-screen panes
     /// - the top row (search bar + running apps), the results list and the preview.
@@ -268,6 +281,12 @@ struct ThemeSettings: Codable, Equatable {
     /// on; users can opt out via Settings → Appearance. Persisted in
     /// `~/.look/config` under `ai_enabled`.
     var aiEnabled: Bool = true
+
+    /// Engine for Cmd+Enter and web suggestion rows: `google`, `duckduckgo`,
+    /// `bing`, or an http(s) URL template with `%s`. Persisted in
+    /// `~/.look/config` under `web_search_engine`. A value the core refuses is
+    /// kept as written: Settings marks it red and searches use Google.
+    var webSearchEngine: String = WebSearchChoice.google.rawValue
 
     /// Which AI backend powers query understanding when `aiEnabled` is on.
     var aiProvider: AIProviderKind = .appleIntelligence
@@ -311,6 +330,20 @@ struct ThemeSettings: Codable, Equatable {
     /// still applies when this is on. Persisted in `~/.look/config` under
     /// `animations_enabled`.
     var animationsEnabled: Bool = true
+
+    /// Whether the result rows wear the digit ⌃1-9 opens them with. Off hides
+    /// the badges; the chords still work. Persisted in `~/.look/config` under
+    /// `row_digits`.
+    var rowDigits: Bool = true
+
+    /// Christmas over whatever theme is active: falling snow, glowing lights
+    /// behind the panels, a tree behind the results and a snowman search icon.
+    /// Persisted in `~/.look/config` under `christmas_decorations`.
+    var christmasDecorations: Bool = false
+
+    /// How much snow falls with the decorations on, against the default: one
+    /// of `AppConstants.ThemeUI.snowAmounts`. Persisted under `christmas_snow`.
+    var christmasSnowAmount: Double = 1
 
     /// Hotkey specs keyed by config key, see `ConfigurableShortcut`.
     var shortcutBindings: [String: String] = [:]

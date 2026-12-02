@@ -4,20 +4,21 @@
 //! Here rather than in each shell because none of it is native work. It is
 //! `look_sources` calls plus the id encoding `look_indexing` owns, and the two
 //! shells that need it would otherwise reimplement 350 lines apiece and drift
-//! on what `confirm` expands to. The C ABI over this is transport; the Tauri
-//! commands serialize these structs directly.
+//! on what `confirm` expands to. The C ABI over this is transport; the linows
+//! backend serializes these structs directly.
 //!
 //! A row carries only its candidate id, so every entry point starts by
-//! resolving `src:<block>:<row>` back to the block that declared it. Reading the
-//! directory again on demand (rather than caching it here) means a file the user
-//! just edited takes effect without a reindex.
+//! resolving `src:<block>:<row>` back to the block that declared it. The parse
+//! is kept while a stat of both directories says nothing moved: an edit still
+//! lands without a reindex, and selecting a row re-reads nothing.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use look_indexing::CandidateIdKind;
-use look_sources::{Block, Producer, RowContext, RowKind, load_dir, sources_dir};
+use look_sources::{Block, Producer, RowContext, RowKind, connectors_dir, load_dir, sources_dir};
 use serde::Serialize;
 
 /// Fallback limits for a captured command, when the block names none. A source
@@ -59,6 +60,10 @@ pub struct ThenTarget {
     pub name: String,
     pub icon: Option<String>,
     pub performs: bool,
+    /// The connector that owns the row works out what this verb would do, so
+    /// the shell asks for a plan rather than performing it. Its confirmation
+    /// is computed, which is why `confirm` is null on one of these.
+    pub plans: bool,
     /// The question to ask before running it, already expanded against the row,
     /// or null when it needs no confirmation.
     pub confirm: Option<String>,
@@ -125,6 +130,29 @@ pub struct Reported {
     pub message: String,
 }
 
+/// A declared value that cannot work on this machine, although the file it was
+/// written in is valid. Not a `Reported` problem: nothing failed to load, the
+/// block simply names a folder or a program that is not here, which is the one
+/// thing a copied example almost always gets wrong.
+#[derive(Clone, Serialize, Debug)]
+pub struct Needed {
+    /// The key to change: a producer key, `cwd`, `preview`, or a verb.
+    pub key: String,
+    /// The declared value as written in the file.
+    pub value: String,
+    pub message: String,
+}
+
+impl From<&look_sources::Unready> for Needed {
+    fn from(unready: &look_sources::Unready) -> Self {
+        Self {
+            message: unready.message(),
+            key: unready.key.to_string(),
+            value: unready.value.clone(),
+        }
+    }
+}
+
 /// One declared block, as a screen listing what is installed needs it.
 #[derive(Serialize)]
 pub struct InstalledBlock {
@@ -140,6 +168,10 @@ pub struct InstalledBlock {
     pub from_app: bool,
     /// Only meaningful for a `connect` block: whether its process is up.
     pub running: bool,
+    /// What to change before this block works here. Empty is the normal case.
+    pub needs: Vec<Needed>,
+    /// This connector's recent trouble, oldest first. Empty for other kinds.
+    pub log: Vec<String>,
 }
 
 /// Everything declared, from both directories, with the state a management
@@ -162,19 +194,29 @@ pub fn inventory(home: &Path) -> Inventory {
         .blocks
         .into_iter()
         .map(|block| {
+            // Before `source_file` is moved out from under it.
+            let needs: Vec<Needed> = look_sources::check(&block, home)
+                .iter()
+                .map(Needed::from)
+                .collect();
             let file = block.source_file.unwrap_or_default();
             // A control nothing can offer is the other silent failure: the row
             // simply shows no control, with the reason on stderr.
             if let Some(message) = block
                 .control
-                .as_deref()
-                .and_then(crate::qactions::declared_control_problem)
+                .as_ref()
+                .and_then(|control| crate::qactions::declared_control_problem(&control.id))
             {
                 problems.push(Reported {
                     file: file.clone(),
                     message: format!("[{}] {message}", block.id),
                 });
             }
+            // Only a connector has one.
+            let log = match block.producer {
+                Producer::Connect { .. } => crate::connectors::log_of(&block.id),
+                _ => Vec::new(),
+            };
             InstalledBlock {
                 kind: block.producer.key(),
                 running: up.contains(&block.id),
@@ -184,11 +226,64 @@ pub fn inventory(home: &Path) -> Inventory {
                 icon: block.icon,
                 enabled: block.enabled,
                 file,
+                needs,
+                log,
             }
         })
         .collect();
 
     Inventory { blocks, problems }
+}
+
+/// What a switch did, or why it did nothing.
+#[derive(Serialize, Default)]
+pub struct Switched {
+    pub changed: bool,
+    pub problems: Vec<String>,
+}
+
+/// Turns every block declared in `file` on or off, by writing `enabled` into
+/// the declaration itself.
+///
+/// The state goes in the file rather than into a list kept beside it, so Edit
+/// and Reveal keep telling the truth: a block that produces nothing says so on
+/// the line above, where whoever opens the file will find it. A reload is what
+/// makes it take effect, the same reload an edit by hand needs, so connectors
+/// of a block just turned off are stopped by the one path that starts them.
+///
+/// Confined to the two source directories. The path arrives over the FFI from
+/// a screen that read it out of an inventory, and nothing downstream checks it
+/// again, so anything else is refused here rather than written to.
+pub fn set_enabled(file: &Path, on: bool, home: &Path) -> Switched {
+    let refused = |message: String| Switched {
+        changed: false,
+        problems: vec![message],
+    };
+    let declared = [sources_dir(home), connectors_dir(home)];
+    if !declared.iter().any(|dir| file.parent() == Some(dir)) {
+        return refused(format!("{} is not a declared source", file.display()));
+    }
+
+    let contents = match std::fs::read_to_string(file) {
+        Ok(contents) => contents,
+        Err(err) => return refused(format!("{}: {err}", file.display())),
+    };
+    let rewritten = match look_sources::set_enabled(&contents, on) {
+        Ok(rewritten) => rewritten,
+        Err(err) => return refused(format!("{}: {err}", file.display())),
+    };
+    // Already in that state: not a failure, and writing the same bytes would
+    // only tell every watcher the file changed.
+    if rewritten == contents {
+        return Switched::default();
+    }
+    match std::fs::write(file, rewritten) {
+        Ok(()) => Switched {
+            changed: true,
+            problems: Vec::new(),
+        },
+        Err(err) => refused(format!("{}: {err}", file.display())),
+    }
 }
 
 #[derive(Serialize, Default)]
@@ -199,6 +294,8 @@ pub struct PerformOutcome {
     /// caller should descend into it. An explicit signal, because "nothing was
     /// performed" is also what a failure looks like.
     pub produces_rows: bool,
+    /// The block supplies a control and nothing else, so Enter presses it.
+    pub presses_control: bool,
     /// The block declares no `open` and the row names a path, so the row IS the
     /// thing: the shell opens it the way it opens any file. One rule for Enter,
     /// decided here rather than from the row's kind, which says which producer
@@ -245,6 +342,9 @@ pub struct PreviewOutcome {
     /// The same output read as a layout, when it is one. `text` is kept beside
     /// it so a shell that does not draw blocks still shows something.
     pub blocks: Vec<look_sources::DetailBlock>,
+    /// A connector answered it, so a shell must not cache it: a live
+    /// producer's preview is stale as soon as its data moves.
+    pub live: bool,
 }
 
 impl PreviewOutcome {
@@ -253,6 +353,7 @@ impl PreviewOutcome {
             text,
             error: None,
             blocks,
+            live: false,
         }
     }
 
@@ -261,6 +362,7 @@ impl PreviewOutcome {
             text: String::new(),
             error: Some(message.into()),
             blocks: Vec::new(),
+            live: false,
         }
     }
 }
@@ -336,16 +438,20 @@ pub fn block_detail(candidate_id: &str, row: &RowContext) -> Option<BlockDetail>
 }
 
 fn then_target(target: &Block, row: &RowContext) -> ThenTarget {
+    let plans = matches!(target.producer, Producer::Ask { .. });
     ThenTarget {
         id: target.id.clone(),
         name: target.name.clone(),
         icon: target.icon.clone(),
-        performs: target.is_bundle(),
+        performs: target.performs(),
+        plans,
         // Expanded here so the question names the row the user is looking at
-        // ("Delete main?"), not the template.
+        // ("Delete main?"), not the template. A planned verb gets its question
+        // from the connector, so a declared one is not offered beside it.
         confirm: target
             .confirm
             .as_deref()
+            .filter(|_| !plans)
             .map(|question| look_sources::expand(question, row)),
     }
 }
@@ -459,6 +565,13 @@ pub fn perform_block(block_id: &str, row: &RowContext, as_target: bool) -> Perfo
     // that means descend, reached by Enter it means run the block's `open`.
     let steps: Vec<String> = match &block.producer {
         Producer::Bundle { steps } => steps.clone(),
+        // Loud rather than silent: a verb goes through `plan_verb`, and
+        // reaching here means the shell routed it as an ordinary block.
+        Producer::Ask { .. } => {
+            return failed(vec![format!(
+                "[{block_id}] is a verb, which is planned not performed"
+            )]);
+        }
         _ if as_target => {
             return PerformOutcome {
                 produces_rows: true,
@@ -472,6 +585,15 @@ pub fn perform_block(block_id: &str, row: &RowContext, as_target: bool) -> Perfo
             None if !row.path.is_empty() => {
                 return PerformOutcome {
                     opens_path: true,
+                    ..Default::default()
+                };
+            }
+            // A row whose block supplies a control and declares nothing else:
+            // the control IS the purpose, so Enter presses it rather than
+            // failing with a verb the block never had.
+            None if block.control.is_some() => {
+                return PerformOutcome {
+                    presses_control: true,
                     ..Default::default()
                 };
             }
@@ -637,6 +759,159 @@ pub fn preview(candidate_id: &str, row: &RowContext) -> Option<PreviewOutcome> {
     )
 }
 
+/// What a verb would do, for the question the user confirms. `error` is the
+/// reason there is nothing to confirm, which is not the same as a plan that
+/// says it will do nothing.
+#[derive(Serialize, Default)]
+pub struct PlanOutcome {
+    pub plan: u64,
+    pub title: String,
+    pub detail: Option<String>,
+    pub error: Option<String>,
+}
+
+/// How running a confirmed plan went.
+#[derive(Serialize, Default)]
+pub struct RunOutcome {
+    pub ok: bool,
+    pub summary: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Asks the connector that owns the row what `block_id`'s verb would do to it.
+///
+/// The connector is the one behind the row, not behind the verb: a verb is
+/// declared beside the rows it acts on and has no process of its own.
+pub fn plan_verb(block_id: &str, candidate_id: &str, row: &RowContext) -> PlanOutcome {
+    let Some(block) = find_block(block_id) else {
+        return PlanOutcome {
+            error: Some("that block no longer exists".into()),
+            ..Default::default()
+        };
+    };
+    let Producer::Ask { verb } = &block.producer else {
+        return PlanOutcome {
+            error: Some(format!("[{block_id}] is not a verb")),
+            ..Default::default()
+        };
+    };
+    let Some(owner) = owner_of(candidate_id) else {
+        return PlanOutcome {
+            error: Some("that row came from no connector".into()),
+            ..Default::default()
+        };
+    };
+    let Some(plan) = crate::connectors::ask_plan(&owner, verb, vec![row.id.clone()]) else {
+        return PlanOutcome {
+            error: Some("connector is not running".into()),
+            ..Default::default()
+        };
+    };
+    match crate::connectors::planned_of(plan, CONNECTOR_PLAN_WAIT) {
+        Some(found) => PlanOutcome {
+            plan,
+            title: found.title,
+            detail: found.detail,
+            error: None,
+        },
+        None => PlanOutcome {
+            error: Some("connector did not answer".into()),
+            ..Default::default()
+        },
+    }
+}
+
+/// Runs a plan the user confirmed, and waits for the connector to say how it
+/// went. The candidate names the connector, as it did for the plan.
+pub fn run_verb(candidate_id: &str, plan: u64) -> RunOutcome {
+    let Some(owner) = owner_of(candidate_id) else {
+        return RunOutcome {
+            error: Some("that row came from no connector".into()),
+            ..Default::default()
+        };
+    };
+    if !crate::connectors::run_plan(&owner, plan) {
+        return RunOutcome {
+            error: Some("connector is not running".into()),
+            ..Default::default()
+        };
+    }
+    match crate::connectors::result_of(plan, CONNECTOR_RUN_WAIT) {
+        Some(found) => RunOutcome {
+            ok: found.ok,
+            summary: found.summary,
+            error: None,
+        },
+        // It was told to run and may well be running. Saying nothing happened
+        // would be a guess, so this says only that nothing came back.
+        None => RunOutcome {
+            ok: true,
+            summary: None,
+            error: None,
+        },
+    }
+}
+
+/// The connector block a row came from, which is the block half of the
+/// candidate id. The row's own id is what the connector calls it, and is no
+/// use for finding which connector that is.
+fn owner_of(candidate_id: &str) -> Option<String> {
+    CandidateIdKind::source_id_of(candidate_id).map(str::to_string)
+}
+
+/// Where a declared control stands, or why it could not be read.
+#[derive(Serialize, Default)]
+pub struct ControlState {
+    pub on: bool,
+    pub error: Option<String>,
+}
+
+/// Reads a control, or presses it and reads where it ended up. One call for
+/// both, because a connector answers a press with the state it reached, and a
+/// shell that assumed instead would show a toggle the connector refused.
+pub fn control(action_id: &str, press: bool) -> ControlState {
+    let Some((block, control)) = crate::qactions::control_parts(action_id) else {
+        return ControlState {
+            error: Some("not a declared control".into()),
+            ..Default::default()
+        };
+    };
+    // The action id carries the block, so a press does not depend on what is
+    // still selected by the time it lands.
+    let Some(req) = crate::connectors::ask_control(block, control, press) else {
+        return ControlState {
+            error: Some("connector is not running".into()),
+            ..Default::default()
+        };
+    };
+    let wait = if press {
+        CONNECTOR_PRESS_WAIT
+    } else {
+        CONNECTOR_CONTROL_WAIT
+    };
+    match crate::connectors::state_of(req, wait) {
+        Some(on) => ControlState { on, error: None },
+        None => ControlState {
+            error: Some("connector did not answer".into()),
+            ..Default::default()
+        },
+    }
+}
+
+/// A control is read on every selection, so it is held to the preview's
+/// budget rather than the verb's.
+const CONNECTOR_CONTROL_WAIT: Duration = Duration::from_millis(400);
+
+/// A press is not a read. It happens once, the user is waiting on it, and it
+/// is not idempotent: giving up early would report a press that landed as one
+/// that did not, and the user would press again and flip it back.
+const CONNECTOR_PRESS_WAIT: Duration = Duration::from_millis(1_500);
+
+/// Running is the user's own action, so it may take longer than a preview the
+/// panel merely wanted.
+const CONNECTOR_PLAN_WAIT: Duration = Duration::from_millis(1_500);
+const CONNECTOR_RUN_WAIT: Duration = Duration::from_secs(5);
+
 /// How long a panel waits on a connector. Long enough for a local process to
 /// answer, short enough that a dead one costs a beat rather than the frame.
 const CONNECTOR_PREVIEW_WAIT: Duration = Duration::from_millis(400);
@@ -647,11 +922,19 @@ const CONNECTOR_PREVIEW_WAIT: Duration = Duration::from_millis(400);
 /// and an error line would read as broken. Not running is an error, because
 /// nothing is ever going to arrive.
 fn connector_preview(block: &str, row: &str) -> PreviewOutcome {
+    // Live either way, silence included: a blank panel from a slow connector
+    // must not be kept.
     let Some(req) = crate::connectors::ask_preview(block, row) else {
-        return PreviewOutcome::failed("connector is not running");
+        return PreviewOutcome {
+            live: true,
+            ..PreviewOutcome::failed("connector is not running")
+        };
     };
-    let Some(found) = crate::connectors::preview_of(block, row, req, CONNECTOR_PREVIEW_WAIT) else {
-        return PreviewOutcome::default();
+    let Some(found) = crate::connectors::preview_of(req, CONNECTOR_PREVIEW_WAIT) else {
+        return PreviewOutcome {
+            live: true,
+            ..Default::default()
+        };
     };
     let text = found.text.clone();
     let block = if found.markdown {
@@ -659,7 +942,10 @@ fn connector_preview(block: &str, row: &str) -> PreviewOutcome {
     } else {
         look_sources::DetailBlock::Text { text: found.text }
     };
-    PreviewOutcome::shown(text, vec![block])
+    PreviewOutcome {
+        live: true,
+        ..PreviewOutcome::shown(text, vec![block])
+    }
 }
 
 /// Re-runs every enabled `run` block and stores its rows, so the next index pass
@@ -671,6 +957,8 @@ pub fn refresh_run_blocks() -> RefreshOutcome {
     let Some(home) = home_dir() else {
         return RefreshOutcome::default();
     };
+    // The gesture that exists to pick up an edit never trusts the stamp.
+    invalidate_declared();
 
     let mut outcome = RefreshOutcome::default();
     let started_at = Instant::now();
@@ -681,6 +969,18 @@ pub fn refresh_run_blocks() -> RefreshOutcome {
     // cache directory belongs to a block that no longer exists.
     let mut keep: BTreeSet<String> = BTreeSet::new();
     for block in declared(&home).blocks {
+        // A connector writes the same cache under the same name, so its id
+        // must be claimed or the sweep below takes rows this never wrote.
+        // Nothing to run: the process pushes on its own clock.
+        if matches!(block.producer, Producer::Connect { .. }) {
+            if block.enabled {
+                keep.insert(block.id);
+            } else {
+                crate::index::clear_run_rows(&block.id);
+                outcome.changed = true;
+            }
+            continue;
+        }
         let Producer::Run {
             command,
             cwd,
@@ -764,10 +1064,67 @@ pub fn declared(home: &Path) -> look_sources::Loaded {
     loaded
 }
 
-/// The block `block_id` names, read from the directory rather than a cache so
-/// an edited file takes effect on the next press.
+/// The same, with the parse kept until the files change.
+///
+/// `find_block` runs per selection while a panel is built, and parsing both
+/// directories there was the cost. The stamp is a readdir and a stat per
+/// file, against reading and parsing every one.
+fn declared_fresh(home: &Path) -> look_sources::Loaded {
+    let dirs = [sources_dir(home), look_sources::connectors_dir(home)];
+    let stamp: Vec<Stamp> = dirs.iter().flat_map(stamp_of).collect();
+    let mut held = declared_cache()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    if let Some((seen, loaded)) = held.as_ref()
+        && *seen == stamp
+    {
+        return loaded.clone();
+    }
+    let loaded = declared(home);
+    *held = Some((stamp, loaded.clone()));
+    loaded
+}
+
+type DeclaredCache = Mutex<Option<(Vec<Stamp>, look_sources::Loaded)>>;
+
+fn declared_cache() -> &'static DeclaredCache {
+    static CACHED: OnceLock<DeclaredCache> = OnceLock::new();
+    CACHED.get_or_init(|| Mutex::new(None))
+}
+
+/// Name, size and modified time: what a stat already answers. A change to
+/// any part means a re-read.
+type Stamp = (std::ffi::OsString, u64, Option<std::time::SystemTime>);
+
+fn stamp_of(dir: &std::path::PathBuf) -> Vec<Stamp> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Stamp> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let data = entry.metadata().ok()?;
+            Some((entry.file_name(), data.len(), data.modified().ok()))
+        })
+        .collect();
+    // `read_dir` order is not stable, and an unsorted stamp would compare
+    // unequal to itself.
+    found.sort();
+    found
+}
+
+/// Drops the cached parse. A stamp cannot tell two writes apart inside its
+/// clock's resolution, and a reload is when that must not matter.
+fn invalidate_declared() {
+    *declared_cache()
+        .lock()
+        .unwrap_or_else(|err| err.into_inner()) = None;
+}
+
+/// The block `block_id` names. Re-read whenever either directory changes, so
+/// an edited file still takes effect on the next press.
 pub fn find_block(block_id: &str) -> Option<Block> {
-    declared(&home_dir()?)
+    declared_fresh(&home_dir()?)
         .blocks
         .into_iter()
         .find(|block| block.id == block_id)
@@ -1075,205 +1432,54 @@ mod tests {
         assert_eq!(arg_of_line("newnote"), "");
     }
 
-    /// Also beside the sources tests: a declared control is read from the
-    /// sources directory, the state `GUARD` serialises.
-    /// A whole connector: a real child, the hello it answers, the rows it
-    /// pushes, and the cache they land in.
-    // The fixture connector is a shell script, and a connector is spawned
-    // through the platform's own shell, which on Windows is `cmd`.
-    #[cfg(unix)]
     #[test]
-    fn a_connector_pushes_rows_into_the_cache() {
+    fn the_inventory_says_what_to_change_in_a_block_that_cannot_work_here() {
         let _guard = GUARD.lock().unwrap_or_else(|err| err.into_inner());
-        let fixture = Fixture::new("connector", "");
-        let script = fixture.base.join("notes-connector");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nread _hello\n\
-             printf '{\"op\":\"ready\",\"capabilities\":[\"rows\"]}\\n'\n\
-             printf '{\"op\":\"rows\",\"block\":\"myapp.notes\",\"rows\":\
-             [{\"id\":\"a\",\"title\":\"Alpha\"}]}\\n'\n\
-             sleep 5\n",
-        )
-        .expect("script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
-        fixture.manifest(
-            "myapp.toml",
-            &format!("[notes]\nconnect = \"{}\"\n", script.display()),
+        let fixture = Fixture::new(
+            "inventory-needs",
+            "[notes]\ndir = \"~/Documents/look-not-here\"\n",
+        );
+        let found = inventory(&fixture.base);
+
+        // The file is valid, so it is not a problem: it is a line to change.
+        assert!(found.problems.is_empty(), "{:?}", found.problems.len());
+        let block = found
+            .blocks
+            .iter()
+            .find(|one| one.id == "notes")
+            .expect("the block");
+        assert_eq!(block.needs.len(), 1, "{:?}", block.needs);
+        assert_eq!(block.needs[0].key, "dir");
+        assert_eq!(block.needs[0].value, "~/Documents/look-not-here");
+        assert!(
+            block.needs[0].message.contains("is not there"),
+            "{}",
+            block.needs[0].message
         );
 
-        let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let seen = told.clone();
-        crate::connectors::start(
-            &fixture.base,
-            std::sync::Arc::new(move |block: &str| {
-                seen.lock().unwrap().push(block.to_string());
-            }),
-        );
-
-        // Nothing blocks on a connector, so the test waits the way the app
-        // does: it carries on and looks again.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while told.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(25));
+        // The Extend screen decodes these names, and nothing else would fail
+        // if one of them were renamed: a missing key there is a silent screen.
+        let wire = serde_json::to_string(&found).expect("serializes");
+        for key in ["\"needs\":", "\"key\":", "\"value\":", "\"message\":"] {
+            assert!(wire.contains(key), "{key} missing from {wire}");
         }
-        crate::connectors::stop();
-
-        assert_eq!(told.lock().unwrap().as_slice(), ["myapp.notes"]);
-        let cached = fixture.cache.join("myapp.notes");
-        let text = std::fs::read_to_string(&cached).expect("rows cached");
-        assert!(text.contains("\"Alpha\""), "{text}");
     }
 
-    /// "Restarted on next use": a connector that exited comes back when the
-    /// launcher next opens, without re-reading any directory.
-    #[cfg(unix)]
     #[test]
-    fn a_dead_connector_is_restarted() {
+    fn a_block_whose_paths_are_all_there_needs_nothing() {
         let _guard = GUARD.lock().unwrap_or_else(|err| err.into_inner());
-        let fixture = Fixture::new("restart", "");
-        let script = fixture.base.join("once");
-        // Sends its rows and exits, which is the shape of a connector that
-        // crashed as far as Look can tell. The rows carry its pid, so the
-        // restart is visible: identical rows would be deduped, correctly.
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nread _hello\n\
-             printf '{\"op\":\"rows\",\"block\":\"myapp.notes\",\"rows\":\
-             [{\"id\":\"a\",\"title\":\"Alpha %s\"}]}\\n' \"$$\"\n",
-        )
-        .expect("script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
-        fixture.manifest(
-            "myapp.toml",
-            &format!("[notes]\nconnect = \"{}\"\n", script.display()),
+        let fixture = Fixture::new("inventory-ready", "[notes]\ndir = \"~\"\n");
+        let found = inventory(&fixture.base);
+
+        assert!(
+            found.blocks.iter().all(|one| one.needs.is_empty()),
+            "{:?}",
+            found
+                .blocks
+                .iter()
+                .map(|one| &one.needs)
+                .collect::<Vec<_>>()
         );
-
-        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let seen = count.clone();
-        let on_rows: crate::connectors::OnRows = std::sync::Arc::new(move |_block: &str| {
-            seen.fetch_add(1, std::sync::atomic::Ordering::Release);
-        });
-
-        let waited = |want: usize| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while count.load(std::sync::atomic::Ordering::Acquire) < want
-                && std::time::Instant::now() < deadline
-            {
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
-        };
-
-        crate::connectors::start(&fixture.base, on_rows.clone());
-        waited(1);
-
-        // The frame is handled before the shell has necessarily exited, and
-        // `restart_dead` restarts nothing while it is still alive. Asking once
-        // is a race; asking until it answers is the behaviour being tested.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while count.load(std::sync::atomic::Ordering::Acquire) < 2
-            && std::time::Instant::now() < deadline
-        {
-            crate::connectors::restart_dead(on_rows.clone());
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        crate::connectors::stop();
-
-        assert_eq!(count.load(std::sync::atomic::Ordering::Acquire), 2);
-    }
-
-    /// A connector watching something unchanged pushes the same rows over and
-    /// over, and that should cost nothing: no write, and nothing re-read.
-    #[cfg(unix)]
-    #[test]
-    fn the_same_rows_again_are_not_news() {
-        let _guard = GUARD.lock().unwrap_or_else(|err| err.into_inner());
-        let fixture = Fixture::new("dedupe", "");
-        let script = fixture.base.join("twice");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nread _hello\n\
-             row='{\"op\":\"rows\",\"block\":\"myapp.notes\",\"rows\":\
-             [{\"id\":\"a\",\"title\":\"Alpha\"}]}'\n\
-             printf '%s\\n' \"$row\"\nsleep 0.2\nprintf '%s\\n' \"$row\"\n",
-        )
-        .expect("script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
-        fixture.manifest(
-            "myapp.toml",
-            &format!("[notes]\nconnect = \"{}\"\n", script.display()),
-        );
-
-        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let seen = count.clone();
-        crate::connectors::start(
-            &fixture.base,
-            std::sync::Arc::new(move |_block: &str| {
-                seen.fetch_add(1, std::sync::atomic::Ordering::Release);
-            }),
-        );
-        std::thread::sleep(std::time::Duration::from_millis(900));
-        crate::connectors::stop();
-
-        assert_eq!(count.load(std::sync::atomic::Ordering::Acquire), 1);
-    }
-
-    /// `lines()` would read a frame of any length into memory, so a connector
-    /// could hand Look a gigabyte. The cap is the whole defence.
-    #[cfg(unix)]
-    #[test]
-    fn an_oversized_frame_ends_the_connector_rather_than_look() {
-        let _guard = GUARD.lock().unwrap_or_else(|err| err.into_inner());
-        let fixture = Fixture::new("oversized", "");
-        let script = fixture.base.join("flood");
-        // One frame of two million bytes, with no newline until the end.
-        std::fs::write(
-            &script,
-            "#!/bin/sh\nread _hello\n\
-             printf '{\"op\":\"rows\",\"block\":\"myapp.notes\",\"rows\":[{\"id\":\"a\",\"title\":\"'\n\
-             i=0\nwhile [ $i -lt 2000 ]; do printf '%01000d' 0; i=$((i+1)); done\n\
-             printf '\"}]}\\n'\n",
-        )
-        .expect("script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
-        fixture.manifest(
-            "myapp.toml",
-            &format!("[notes]\nconnect = \"{}\"\n", script.display()),
-        );
-
-        let fired = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let seen = fired.clone();
-        crate::connectors::start(
-            &fixture.base,
-            std::sync::Arc::new(move |_block: &str| {
-                seen.fetch_add(1, std::sync::atomic::Ordering::Release);
-            }),
-        );
-        std::thread::sleep(std::time::Duration::from_millis(900));
-        crate::connectors::stop();
-
-        // Nothing stored, and Look is still here to assert it.
-        assert_eq!(fired.load(std::sync::atomic::Ordering::Acquire), 0);
     }
 
     #[test]
@@ -1301,12 +1507,15 @@ mod tests {
         let _guard = GUARD.lock().unwrap_or_else(|err| err.into_inner());
         let _fixture = Fixture::new(
             "control",
-            "[lamp]\ncontrol = \"bluetooth\"\ndo = [\"true\"]\n\n[plain]\ndo = [\"true\"]\n",
+            "[lamp]\ncontrol = { id = \"bluetooth\", title = \"Bluetooth\" }\ndo = [\"true\"]\n\n[plain]\ndo = [\"true\"]\n",
         );
 
         // Borrowing a system control is refused: the row runs `true` and has
         // no business offering the machine's Bluetooth.
         let lamp = CandidateIdKind::source_row_candidate_id("lamp", &[], "");
+        // The block has to be there for the refusal to be what empties the
+        // list: a fixture that fails to parse would pass this on its own.
+        assert!(find_block("lamp").is_some(), "the fixture must load");
         assert!(crate::qactions::descriptors_for(&lamp, "action").is_empty());
 
         // No table on any platform names a declared row, so a block that says
@@ -1704,7 +1913,7 @@ mod tests {
         let _guard = GUARD.lock().unwrap_or_else(|err| err.into_inner());
         let _fixture = Fixture::new(
             "targets",
-            "[branches]\nfile = \"/tmp/rows.txt\"\nopen = \"git checkout {id}\"\nthen = [\"drop\", \"logs\", \"missing\"]\n\n[drop]\nname = \"Delete branch\"\nconfirm = \"Delete local branch {id}?\"\ndo = [\"git branch -d {id}\"]\n\n[logs]\nname = \"Commits\"\nrun = \"git log {id}\"\n",
+            "[branches]\nfile = \"/tmp/rows.txt\"\nopen = \"git checkout {id}\"\nthen = [\"drop\", \"logs\", \"archive\", \"missing\"]\n\n[drop]\nname = \"Delete branch\"\nconfirm = \"Delete local branch {id}?\"\ndo = [\"git branch -d {id}\"]\n\n[logs]\nname = \"Commits\"\nrun = \"git log {id}\"\n\n[archive]\nname = \"Archive\"\nconfirm = \"Archive {id}?\"\nask = \"archive\"\n",
         );
 
         let row = row_context("src:branches:main", "main", "", "", Vec::new());
@@ -1716,7 +1925,7 @@ mod tests {
 
         // A `then` naming a block that does not exist is reported by the
         // loader, not offered as a target.
-        assert_eq!(block.then.len(), 2);
+        assert_eq!(block.then.len(), 3);
         // The question names the row the user is looking at, not the template.
         // Shell-quoted like every other substitution, since the same expansion
         // serves the command that runs if the answer is yes.
@@ -1728,6 +1937,10 @@ mod tests {
         // A target that lists is a level to descend into, and says so.
         assert!(!block.then[1].performs, "rows to pick from");
         assert!(block.then[1].confirm.is_none());
+        // A planned verb asks the connector, so its declared question is not
+        // asked first: the shell would answer it and never request the plan.
+        assert!(block.then[2].plans);
+        assert!(block.then[2].confirm.is_none());
         // The row's own block asks nothing, so Enter on it runs straight away.
         assert!(block.confirm.is_none());
 

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct ThemeSettingsView: View {
     enum Field {
         case fontName
+        case webSearchURL
     }
 
     /// Outcome carried with the text so a failed save cannot be styled as a
@@ -23,6 +24,7 @@ struct ThemeSettingsView: View {
     @EnvironmentObject var themeStore: ThemeStore
     @ObservedObject var updateChecker = UpdateChecker.shared
     @Binding var settings: ThemeSettings
+    @ObservedObject var barSlotService: BarSlotService
     @State var selectedTab = 0
     @State var saveMessage: SaveMessage?
     @State var fontSuggestions: [String] = []
@@ -32,6 +34,8 @@ struct ThemeSettingsView: View {
     @State var fileScanLimitInput = ""
     @State var fileScanDepthError: String?
     @State var fileScanLimitError: String?
+    @State var webSearchURLInput = ""
+    @State var webSearchCustomPicked = false
     @State var extraScanDirectoryMessage: String?
     @State var showFreshConfigConfirm = false
     @State var freshConfigMessage: String?
@@ -94,6 +98,10 @@ struct ThemeSettingsView: View {
         }
     }
 
+    private var isSaveBlocked: Bool {
+        hasIndexingError || ConfigurableShortcut.digitRowsClash(in: settings.shortcutBindings)
+    }
+
     /// Save floats at the bottom right rather than taking a row of its own:
     /// the button sits where the eye ends, and the screen keeps the space.
     private var saveControls: some View {
@@ -113,6 +121,7 @@ struct ThemeSettingsView: View {
             Button("Save Config") {
                 applyFileScanDepthInput()
                 applyFileScanLimitInput()
+                applyWebSearchURLInput()
                 let ok = themeStore.saveCurrentConfigToFile()
                 saveMessage = SaveMessage(text: ok ? "Saved" : "Save failed", succeeded: ok)
                 if ok {
@@ -123,8 +132,8 @@ struct ThemeSettingsView: View {
                 }
                 NotificationCenter.default.post(name: .lookFocusSettingsInputRequested, object: nil)
             }
-            .disabled(hasIndexingError)
-            .opacity(hasIndexingError ? 0.5 : 1)
+            .disabled(isSaveBlocked)
+            .opacity(isSaveBlocked ? 0.5 : 1)
             .font(themeStore.uiFont(size: CGFloat(settings.fontSize - 1), weight: .regular))
         }
         .padding(Self.saveFloatInset)
@@ -132,33 +141,43 @@ struct ThemeSettingsView: View {
 
     /// One settings row: label column, control column, then the hint. The two
     /// fixed columns are what keep every control and every hint on one x.
+    /// A nil `controlWidth` lets the control take the rest of the row.
     func settingRow<Control: View, Trailing: View>(
         _ label: String?,
         hint: String? = nil,
         alignment: VerticalAlignment = .center,
+        controlWidth: CGFloat? = AppConstants.ThemeUI.controlWidth,
         @ViewBuilder control: () -> Control,
         @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) -> some View {
         HStack(alignment: alignment, spacing: 10) {
-            Text(label ?? "")
+            settingLabel(label ?? "")
                 .frame(width: AppConstants.ThemeUI.labelWidth, alignment: .leading)
-                .font(themeStore.uiFont(size: CGFloat(settings.fontSize - 1), weight: .regular))
-                .foregroundStyle(themeStore.secondaryTextColor())
 
             control()
-                .frame(width: AppConstants.ThemeUI.controlWidth, alignment: .leading)
+                .frame(width: controlWidth, alignment: .leading)
 
             if let hint {
-                Text(hint)
-                    .font(themeStore.uiFont(size: CGFloat(settings.fontSize - 2), weight: .regular))
-                    .foregroundStyle(themeStore.mutedTextColor())
-                    .lineLimit(1)
+                settingHint(hint)
             }
 
             trailing()
 
             Spacer(minLength: 0)
         }
+    }
+
+    func settingLabel(_ text: String) -> some View {
+        Text(text)
+            .font(themeStore.uiFont(size: CGFloat(settings.fontSize - 1), weight: .regular))
+            .foregroundStyle(themeStore.secondaryTextColor())
+    }
+
+    func settingHint(_ text: String, color: Color? = nil) -> some View {
+        Text(text)
+            .font(themeStore.uiFont(size: CGFloat(settings.fontSize - 2), weight: .regular))
+            .foregroundStyle(color ?? themeStore.mutedTextColor())
+            .lineLimit(1)
     }
 
     func sectionHeader(_ title: String) -> some View {
@@ -230,16 +249,16 @@ struct ThemeSettingsView: View {
             }
 
             if showFreshConfigConfirm,
-               flags.isEmpty,
-               event.charactersIgnoringModifiers?.lowercased() == "y" {
+                flags.isEmpty,
+                event.charactersIgnoringModifiers?.lowercased() == "y"
+            {
                 showFreshConfigConfirm = false
                 runFreshConfigReset()
                 return nil
             }
 
-            if flags == [.command, .shift]
-                && (event.charactersIgnoringModifiers == "," || event.keyCode == 43)
-            {
+            // Either settings chord closes the panel, whichever one is bound.
+            if ShortcutBindings.shared.matches(.viewSettings, event) {
                 closeSettingsPanel()
                 return nil
             }

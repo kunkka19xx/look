@@ -86,9 +86,12 @@ struct TodoGroup: Identifiable, Equatable {
     /// phrase reads oddly (the month/day already communicates it).
     var relative: String {
         let cal = Calendar.current
-        let days = cal.dateComponents([.day],
-            from: cal.startOfDay(for: Date()),
-            to: cal.startOfDay(for: date)).day ?? 0
+        let days =
+            cal.dateComponents(
+                [.day],
+                from: cal.startOfDay(for: Date()),
+                to: cal.startOfDay(for: date)
+            ).day ?? 0
         switch days {
         case 0: return "Today"
         case 1: return "Tomorrow"
@@ -99,10 +102,14 @@ struct TodoGroup: Identifiable, Equatable {
     }
 
     private static let weekdayFormatter: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "EEE"; return f
+        let f = DateFormatter()
+        f.dateFormat = "EEE"
+        return f
     }()
     private static let monthDayFormatter: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "MMM d"; return f
+        let f = DateFormatter()
+        f.dateFormat = "MMM d"
+        return f
     }()
     // Produces the due_date keys stored in the shared database, so it is
     // pinned to POSIX/Gregorian: a system set to a non-Gregorian calendar
@@ -125,9 +132,27 @@ struct TodoStat: Equatable {
 }
 
 enum TodoCommand {
-    /// Max unfinished (todo) tasks per day. Completing a task frees a
-    /// slot; total tasks per day are unlimited. Spec allows 3 or 5.
-    static let taskLimit = 3
+    /// Max unfinished (todo) tasks per day, `todo_task_limit` in the config.
+    /// Completing a task frees a slot; total tasks per day are unlimited.
+    static let taskLimitConfigKey = "todo_task_limit"
+    static let taskLimitDefault = 3
+    static let taskLimitRange = 1...20
+
+    /// Missing, unparseable or out-of-range values fall back to the default,
+    /// as the clipboard limits do. Same key and range as linows.
+    static func resolveTaskLimit(from values: [String: String]) -> Int {
+        guard let raw = values[taskLimitConfigKey],
+            let parsed = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+            taskLimitRange.contains(parsed)
+        else { return taskLimitDefault }
+        return parsed
+    }
+
+    static func resolveTaskLimit() -> Int {
+        let path = ConfigPathResolver.resolvedPath()
+        let raw = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        return resolveTaskLimit(from: ConfigFileLines.keyValues(raw))
+    }
     /// Max upcoming (future) date groups the user can add ahead.
     static let dateGroupLimit = 3
     /// Undo depth inside /todo. Mirrors linows UNDO_HISTORY_LIMIT.
@@ -175,6 +200,9 @@ enum TodoCommand {
 @Observable
 final class TodoState {
     private(set) var groups: [TodoGroup]
+    /// Re-read when the panel appears and on config reload, so a new
+    /// `todo_task_limit` applies without a relaunch.
+    private(set) var taskLimit = TodoCommand.resolveTaskLimit()
 
     private struct Snapshot {
         let groups: [TodoGroup]
@@ -201,6 +229,10 @@ final class TodoState {
         ensureTodayGroup()
     }
 
+    func reloadTaskLimit() {
+        taskLimit = TodoCommand.resolveTaskLimit()
+    }
+
     /// Keeps an empty Today group present. Groups derive from stored
     /// tasks, so an empty store would leave nowhere to type. Also re-run
     /// when the panel appears, so an app left resident across midnight
@@ -220,6 +252,10 @@ final class TodoState {
     var todayStat: TodoStat {
         guard let t = today else { return TodoStat(done: 0, total: 0) }
         return TodoStat(done: t.doneCount, total: t.total)
+    }
+
+    var todayOpenTasks: [String] {
+        today?.tasks.filter { !$0.done }.map(\.name) ?? []
     }
 
     var futureCount: Int { groups.filter { $0.kind == .future }.count }
@@ -312,7 +348,8 @@ final class TodoState {
         let trimmed = Self.clampName(name)
         guard !trimmed.isEmpty else { return false }
         guard let g = groups.first(where: { $0.key == key }),
-              g.openCount < TodoCommand.taskLimit else { return false }
+            g.openCount < taskLimit
+        else { return false }
         withGroup(key) { g in
             g.tasks.append(TodoTask(id: TodoTask.newID(), name: trimmed, done: false))
         }
@@ -332,7 +369,7 @@ final class TodoState {
             if !groups.contains(where: { $0.key == key }) {
                 mutate { gs in
                     gs.append(TodoGroup(key: key, date: date, tasks: []))
-                    gs.sort { $0.date > $1.date }   // latest on top
+                    gs.sort { $0.date > $1.date }  // latest on top
                 }
                 futureDaysAdded = offset
                 return

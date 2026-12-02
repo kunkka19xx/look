@@ -6,18 +6,23 @@
 //! the inner gap as every seam.
 
 use std::cell::{Cell, RefCell};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ClipboardItem, Context, Div, Entity,
-    FontWeight, KeyDownEvent, Pixels, Render, ScrollStrategy, SharedString, Stateful, Task,
-    Transition, TransitionState, UniformListScrollHandle, Window, canvas, deferred, div, fill, img,
-    point, prelude::*, px, relative, size, svg, uniform_list,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClipboardItem, Context, Deferred, Div,
+    Entity, FontWeight, KeyDownEvent, ModifiersChangedEvent, PaintQuad, Pixels, Render,
+    ScrollStrategy, SharedString, Stateful, Task, Transition, TransitionState,
+    UniformListScrollHandle, Window, canvas, deferred, div, point, prelude::*, px, relative, size,
+    svg, uniform_list,
 };
 use linows_backend::health::HealthIssue;
 use linows_backend::host::LauncherWindow;
+use linows_backend::look_answers::TranslateLanguage;
+use linows_backend::look_engine::bar_slot;
+use linows_backend::qactions;
 use linows_backend::search as engine;
 use linows_backend::{
     clipboard, config, files, launch, paste, process, sources, tools, translate, trash, weburl,
@@ -26,17 +31,18 @@ use linows_backend::{
 use crate::actions::{self, ActionId, Menu};
 use crate::answers::{self, AiAnswer};
 use crate::banner::{self, Banner, Message};
+use crate::barslot::{self, Bar, PinChange};
 use crate::bg;
 use crate::bgimage::{self, Backdrop};
 use crate::bindings::{self, Scope};
 use crate::blocks;
-use crate::blur::{self, BlurRect};
+use crate::blur;
 use crate::commands::{self, Commands, KeyOutcome};
 use crate::config_list;
 use crate::confirm::{Confirm, OnYes};
 use crate::glyphs;
 use crate::help::Help;
-use crate::icons::{IconRequest, IconStore};
+use crate::icons::IconStore;
 use crate::imagecache::PreviewImages;
 use crate::launchpad::{self, Launchpad, Notice, Tone};
 use crate::levels::{self, Levels};
@@ -44,15 +50,16 @@ use crate::modes::Mode;
 use crate::motion;
 use crate::picked::{self, Picked};
 use crate::preview::{self, ClipDeleted, Preview};
+use crate::qactions::Press;
 use crate::query;
-use crate::rows::{Icon, Open, Row};
-use crate::running::RunningApps;
+use crate::rowicon::{self, IconStyle};
+use crate::rows::{Open, Row};
 use crate::search::{Changed, SearchInput, input_for, search_field};
 use crate::settings::{self, Settings};
 use crate::shortcuts::{self, Hint, Piece};
 use crate::theme::{self, Theme};
 use crate::update::Update;
-use crate::{Shell, fonts, health, state as app_state};
+use crate::{Shell, clipwrite, fonts, health, state as app_state};
 
 /// The answer card is the answer: no row is picked, so Enter has no target.
 static HINT_ANSWER: Hint = Hint::new(&[
@@ -63,10 +70,36 @@ static HINT_EMPTY: Hint = Hint::new(&[
     Piece::Text("No match"),
     Piece::Id(shortcuts::WEB_SEARCH, "Search the web"),
 ]);
-const WEB_SEARCH_URL: &str = "https://www.google.com/search?q=";
-const TRANSLATE_URL: &str = "https://translate.google.com/?sl=auto&tl=en&text=";
+/// The browser translation page; the target language and the text follow, the
+/// target being the first configured language, as in the webview.
+const TRANSLATE_URL: &str = "https://translate.google.com/?sl=auto&tl=";
 /// How long a keystroke waits for the next before the query runs; the
 /// webview uses the same.
+const COPY_FAILED: &str = "Copy failed";
+const PICKS_MISSING: &str = "picked item(s) no longer exist, refreshing index";
+const NOT_RUN: &str = "not run, you moved on";
+const NOT_ELEVATABLE: &str = "Only apps or scripts can run as administrator";
+/// Told to run, not reported on yet.
+const VERB_STARTED: &str = "started";
+const VERB_FAILED: &str = "failed";
+/// The number keys a digit chord answers to, for running apps and rows alike.
+const DIGIT_KEYS: std::ops::RangeInclusive<u8> = 1..=9;
+
+#[derive(Default)]
+struct SourcesReload {
+    running: bool,
+    again: bool,
+}
+
+/// How Enter on a block row went, decided off the draw thread.
+enum Performed {
+    /// The block asks first; the question goes to the menu.
+    Asks(String),
+    /// The block supplies a control and nothing else.
+    Presses,
+    Failed(String),
+    Done,
+}
 const DEBOUNCE: Duration = Duration::from_millis(70);
 /// A row's picture, or the glyph that stands in for it.
 const EMPTY_STATE_H: f32 = 200.0;
@@ -79,14 +112,20 @@ const NO_RESULTS: &str = "No results";
 const TRANSLATE_PADDING_Y: f32 = 10.0;
 const TRANSLATE_SECTION_PADDING_Y: f32 = 8.0;
 const TRANSLATE_ICON: f32 = 44.0;
+/// The Open in Browser control under the sections, as the macOS button: a
+/// filled pill with the globe, the label, and the arrow at the far end.
+const TRANSLATE_FOOTER_PADDING_X: f32 = 12.0;
+const TRANSLATE_FOOTER_PADDING_Y: f32 = 8.0;
+const TRANSLATE_FOOTER_GAP: f32 = 8.0;
+const TRANSLATE_FOOTER_ICON: f32 = 14.0;
+const TRANSLATE_FOOTER_ARROW: f32 = 11.0;
 const TRANSLATE_BADGE: &str = "WEB";
 const TRANSLATE_PLACEHOLDER: &str = "Press Enter to translate";
 const TRANSLATING: &str = "Translating\u{2026}";
 const TRANSLATE_FAILED: &str = "Translation failed";
 const OPEN_IN_BROWSER: &str = "Open in Browser";
-/// The three targets, in the panel's order.
-const LANGUAGES: [(&str, &str); 3] = [("vi", "TIẾNG VIỆT"), ("en", "ENGLISH"), ("ja", "日本語")];
 const CLIP_DELETED: &str = "Clipboard item deleted";
+const PASTE_NOTHING: &str = "Only clips, files or folders can be pasted";
 const CLIP_IMAGE_DELETED: &str = "Image removed from history";
 static HINT_LEVEL: Hint = Hint::new(&[
     Piece::Id(shortcuts::ACTIONS, "Actions"),
@@ -126,6 +165,8 @@ const FRESH_CONFIG_ASK: &str = "Create a fresh config?";
 /// Low bits of a text shift key hold the row index; the change count sits above.
 const SHIFT_ROW_BITS: usize = 20;
 const ROW_ICON: f32 = 22.0;
+/// An emoji fills most of its tile, less its font's bearings.
+const ROW_EMOJI_SCALE: f32 = 0.8;
 const ROW_IMAGES: usize = 64;
 /// The declared tile's inset around the icon, the ring included.
 const DECLARED_PAD: f32 = 1.0;
@@ -137,6 +178,8 @@ const USAGE_EXECUTE: &str = "execute";
 /// One translation request and what has come back for each language.
 struct Translation {
     text: String,
+    /// The configured targets, in order, read once when the request starts.
+    languages: Vec<TranslateLanguage>,
     /// None while in flight.
     sections: Vec<Option<Result<String, String>>>,
 }
@@ -147,25 +190,30 @@ struct Translation {
 pub struct Retained {
     pub query: String,
     pub screen: Option<(usize, String)>,
+    pub settings: Option<settings::Kept>,
     pub answer: Option<answers::Settled>,
     pub suggestions: Option<Suggestions>,
     /// The new launcher reads the switch off the UI thread, after the
     /// restored search may have run.
     pub ai_enabled: bool,
+    /// Kept until cleared or opened, as on macOS.
+    pub picks: Vec<Row>,
 }
 
 impl Retained {
-    /// Past the retention window only the screen and the switch stay.
+    /// Past the retention window only the screen, the switch and the picks stay.
     pub fn expire(self) -> Self {
         Self {
             screen: self.screen,
+            picks: self.picks,
+            settings: self.settings,
             ai_enabled: self.ai_enabled,
             ..Default::default()
         }
     }
 }
 
-/// The Google autocomplete list and the query it came back for.
+/// The search autocomplete list and the query it came back for.
 #[derive(Clone)]
 pub struct Suggestions {
     query: String,
@@ -192,7 +240,7 @@ pub struct Launcher {
     picked: Picked,
     confirm: Option<Confirm>,
     menu: Option<Menu>,
-    pub(crate) running: RunningApps,
+    pub(crate) bar: Bar,
     pub(crate) ai: AiAnswer,
     /// The last autocomplete fetch: a search that re-runs for the same
     /// query (a keystroke undone, the index refreshing) takes it as is.
@@ -201,8 +249,11 @@ pub struct Launcher {
     /// The command screen is up: it owns the window and the keys.
     command_mode: bool,
     pub(crate) settings: Settings,
-    /// Ctrl+Shift+, : the settings screen is up, in the command screen's frame.
+    /// Ctrl+, : the settings screen is up, in the command screen's frame.
     settings_open: bool,
+    /// A sources reload in flight, and whether another was asked for
+    /// meanwhile: run one at a time, so an older pass cannot publish last.
+    sources_reload: SourcesReload,
     /// Ctrl+H: the help screen, in the same frame.
     pub(crate) help: Help,
     /// Version and update status, shown by settings and help.
@@ -218,6 +269,9 @@ pub struct Launcher {
     /// Bumped on every menu open and close, so a list still resolving when
     /// the user moved on cannot open behind them.
     menu_token: u64,
+    /// The top row in view when the rows were last built, the one whose
+    /// badge reads 1.
+    digit_base: usize,
     /// The footer's Todo tally is under the pointer, so its bubble shows.
     todo_hovered: bool,
     /// Bumped per keystroke; a search that comes back for an older one is dropped.
@@ -273,11 +327,13 @@ impl Launcher {
         let scale = window.scale_factor();
         let icons = cx.new(|_| IconStore::new(scale));
         cx.observe(&icons, |_, _, cx| cx.notify()).detach();
-        let preview = cx.new(|cx| Preview::new(shell.clone(), icons.clone(), cx));
+        let row_images = cx.new(|cx| PreviewImages::with_capacity(ROW_IMAGES, cx));
+        let preview =
+            cx.new(|cx| Preview::new(shell.clone(), icons.clone(), row_images.clone(), cx));
         cx.observe(&preview, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&preview, |this, _, notice: &Notice, cx| {
             this.banner
-                .show(notice.text.clone(), notice.tone, notice.seconds, cx)
+                .show_message(notice.message(), notice.seconds, cx)
         })
         .detach();
         cx.subscribe(&preview, |this, _, _: &ClipDeleted, cx| {
@@ -293,7 +349,7 @@ impl Launcher {
         cx.observe(&launchpad, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&launchpad, |this, _, notice: &Notice, cx| {
             this.banner
-                .show(notice.text.clone(), notice.tone, notice.seconds, cx)
+                .show_message(notice.message(), notice.seconds, cx)
         })
         .detach();
         let focus_handle = input.read(cx).focus_handle.clone();
@@ -311,7 +367,7 @@ impl Launcher {
             shell,
             input,
             icons,
-            row_images: cx.new(|cx| PreviewImages::with_capacity(ROW_IMAGES, cx)),
+            row_images,
             preview,
             launchpad,
             banner: Banner::default(),
@@ -325,13 +381,14 @@ impl Launcher {
             picked: Picked::default(),
             confirm: None,
             menu: None,
-            running: RunningApps::default(),
+            bar: Bar::default(),
             ai: AiAnswer::default(),
             suggestions: None,
             commands: Commands::new(command_input),
             command_mode: false,
             settings: Settings::new(cx),
             settings_open: false,
+            sources_reload: SourcesReload::default(),
             help: Help::new(cx),
             update: Update::new(),
             levels: Levels::default(),
@@ -339,9 +396,10 @@ impl Launcher {
             navigated: None,
             unpicked: false,
             menu_token: 0,
+            digit_base: 0,
             backdrop_loading: None,
             backdrop_failed: None,
-            pill: cx.new(|_| TransitionState::new(0.0)),
+            pill: cx.new(|_| motion::rest(0.0)),
             follow_pill: Rc::new(Cell::new(false)),
             rows_epoch: 1,
             pill_rows: 0,
@@ -361,7 +419,7 @@ impl Launcher {
         };
         // Issues reported before this window existed.
         this.set_health(linows_backend::health::get_health_issues(), cx);
-        this.running.refresh(cx);
+        this.bar.refresh(cx);
         // The blocks' names and icons, and whether the web answers are on.
         bg::fetch(
             cx,
@@ -394,15 +452,18 @@ impl Launcher {
                     self.commands.input().read(cx).text().to_string(),
                 )),
                 ai_enabled: self.ai.enabled,
+                picks: self.picked.items().to_vec(),
                 ..Default::default()
             }
         } else {
             Retained {
                 query: self.query(cx),
                 screen: None,
+                settings: self.settings_open.then(|| self.settings.kept()),
                 answer: self.ai.settled(),
                 suggestions: self.suggestions.clone(),
                 ai_enabled: self.ai.enabled,
+                picks: self.picked.items().to_vec(),
             }
         }
     }
@@ -413,11 +474,15 @@ impl Launcher {
         // Before the query lands, so its search finds them already in hand.
         self.ai.enabled = retained.ai_enabled;
         self.suggestions = retained.suggestions;
+        self.picked.restore(retained.picks);
         if let Some(answer) = retained.answer {
             self.ai.resume(answer, cx);
         }
         if let Some((index, text)) = &retained.screen {
             self.enter_command_mode(*index, text, cx);
+        } else if let Some(kept) = retained.settings {
+            self.settings_open = true;
+            self.settings.resume(kept, cx);
         } else if !retained.query.is_empty() {
             self.input.update(cx, |input, cx| {
                 input.set_text(&retained.query, cx);
@@ -436,7 +501,9 @@ impl Launcher {
 
     /// Run the query again: a keystroke, or the index finishing a refresh.
     /// The rows come back off the UI thread; a stale answer is dropped.
+    /// A pin the index just gained shows up too.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.bar.refresh_pins(cx);
         self.search(cx);
     }
 
@@ -447,6 +514,7 @@ impl Launcher {
             .set_sticky(health::notice(&issues).map(|text| Message {
                 text,
                 tone: Tone::Warning,
+                copy: None,
             }));
         self.health = issues;
         cx.notify();
@@ -556,7 +624,7 @@ impl Launcher {
         }));
     }
 
-    /// Google autocomplete rows under the local ones, when the answers are
+    /// Search autocomplete rows under the local ones, when the answers are
     /// on and the query is a word or more. Best effort: an empty answer
     /// keeps the list as it is.
     fn fetch_web_suggestions(&mut self, query: String, version: u64, cx: &mut Context<Self>) {
@@ -716,6 +784,17 @@ impl Launcher {
         self.handle_key(&event.keystroke, cx);
     }
 
+    fn on_modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_open && self.settings.is_recording() {
+            self.settings.record_modifiers(event.modifiers, cx);
+        }
+    }
+
     /// Ahead of the field's text input, so a stale repeat types nothing either.
     fn drop_stale_repeat(
         &mut self,
@@ -803,14 +882,12 @@ impl Launcher {
             }
             return;
         }
-        // Alt+digit: a running app.
-        if ks.modifiers.alt
-            && !ctrl
-            && !shift
-            && let Some(digit) = ks.key.chars().next().and_then(|c| c.to_digit(10))
-            && (1..=9).contains(&digit)
+        // The bar's slot, on the modifiers its digits are bound with.
+        if !self.command_mode
+            && bindings.holds_modifiers(shortcuts::APPS_FOCUS, ks)
+            && let Some(digit) = digit_key(&ks.key)
             && theme::get().split()
-            && self.running.activate_key(digit as u8, &self.shell, cx)
+            && self.bar.activate_key(digit, &self.shell, cx)
         {
             cx.stop_propagation();
             return;
@@ -898,6 +975,7 @@ impl Launcher {
             Some(shortcuts::HIDE_APP) => self.hide_selected_app(cx),
             Some(shortcuts::COPY) => self.copy(cx),
             Some(shortcuts::REVEAL) if !menu => self.reveal_selected(cx),
+            Some(shortcuts::RUN_AS_ADMIN) if !menu => self.run_as_admin(cx),
             Some(shortcuts::TRASH) if !menu => self.delete(cx),
             Some(shortcuts::CLIP_PASTE) if !menu => self.paste_selected_clip(cx),
             _ => match ks.key.as_str() {
@@ -907,7 +985,7 @@ impl Launcher {
                 "up" => self.move_selection(-1, cx),
                 "tab" => self.move_selection(if shift { -1 } else { 1 }, cx),
                 "n" if ctrl => self.move_selection(1, cx),
-                _ => false,
+                _ => self.open_row_digit(ks, cx),
             },
         };
         if handled || self.field_key(ks, cx) {
@@ -1049,21 +1127,56 @@ impl Launcher {
         if self.settings_open {
             self.settings.reload(cx);
         }
-        self.running.refresh(cx);
+        self.bar.reload(cx);
+        // The drawing is read here too: it is the file most likely to be
+        // mid-edit when the chord is pressed, and a broken one falls back to
+        // the default, so the banner is the only sign anything happened.
         bg::fetch(
             cx,
-            || engine::reload_config(app_state(), || {}),
-            |this, _, cx| {
+            || {
+                blocks::reload_engine();
+                qactions::launchpad_layout()
+            },
+            |this, layout, cx| {
                 crate::hotkey::set_active(true);
-                this.banner.show(
-                    settings::RELOADED.to_string(),
-                    Tone::Info,
-                    settings::RELOADED_SECS,
-                    cx,
-                );
+                let warning = this
+                    .launchpad
+                    .update(cx, |launchpad, cx| launchpad.reloaded(layout, cx));
+                match warning {
+                    Some(message) => {
+                        this.banner
+                            .show_message(message, launchpad::NOTICE_WARNING, cx)
+                    }
+                    None => this.banner.show(
+                        settings::RELOADED.to_string(),
+                        Tone::Info,
+                        settings::RELOADED_SECS,
+                        cx,
+                    ),
+                }
             },
         );
         cx.notify();
+    }
+
+    /// A source file changed from the Extend tab: the engine reads the
+    /// sources again and restarts connectors, the block catalog follows,
+    /// and the tab re-reads once that is done. The config and the settings'
+    /// working copy are left alone.
+    pub(crate) fn reload_sources(&mut self, cx: &mut Context<Self>) {
+        if self.sources_reload.running {
+            self.sources_reload.again = true;
+            return;
+        }
+        self.sources_reload.running = true;
+        bg::fetch(cx, blocks::reload_engine, |this, (), cx| {
+            this.sources_reload.running = false;
+            if std::mem::take(&mut this.sources_reload.again) {
+                this.reload_sources(cx);
+            } else if this.settings_open {
+                this.settings.read_extend(cx);
+            }
+        });
     }
 
     /// Create Fresh Config: the question, then the defaults written over
@@ -1074,7 +1187,7 @@ impl Launcher {
                 cx,
                 || {
                     config::reset_config()?;
-                    engine::reload_config(app_state(), || {});
+                    blocks::reload_engine();
                     app_state().force_index_refresh();
                     Ok::<(), String>(())
                 },
@@ -1085,7 +1198,7 @@ impl Launcher {
                         fonts::ensure_family(cx, &theme::get().font_family);
                         crate::hotkey::set_active(true);
                         this.settings.reload(cx);
-                        this.running.refresh(cx);
+                        this.bar.reload(cx);
                         this.banner.show(
                             FRESH_CONFIG_DONE.into(),
                             Tone::Success,
@@ -1118,12 +1231,44 @@ impl Launcher {
 
     // --- Command screen --------------------------------------------------------
 
+    pub(crate) fn toggle_pin(&mut self, id: String, title: String, cx: &mut Context<Self>) {
+        bg::fetch(
+            cx,
+            move || barslot::toggle_pin(&id),
+            move |this, change, cx| {
+                let (text, tone) = match change {
+                    Ok(PinChange::Pinned) => (format!("{title} pinned to the bar"), Tone::Success),
+                    Ok(PinChange::Unpinned) => (format!("{title} unpinned"), Tone::Info),
+                    Ok(PinChange::Full) => (
+                        format!(
+                            "The bar holds {} apps; unpin one first",
+                            bar_slot::MAX_PINNED
+                        ),
+                        Tone::Info,
+                    ),
+                    Err(err) => (format!("Pin failed: {err}"), Tone::Error),
+                };
+                theme::load();
+                this.bar.refresh_pins(cx);
+                this.banner.show(text, tone, banner::MEDIUM, cx);
+            },
+        );
+    }
+
+    pub(crate) fn open_todo(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = Commands::index_of(crate::commands::TODO_ID) {
+            self.enter_command_mode(index, "", cx);
+        }
+    }
+
     fn enter_command_mode(&mut self, index: usize, prefill: &str, cx: &mut Context<Self>) {
         self.close_menu();
         self.ai.cancel();
         self.confirm = None;
         self.translation = None;
         self.command_mode = true;
+        self.launchpad
+            .update(cx, |launchpad, cx| launchpad.set_shown(false, cx));
         self.commands.enter(index, prefill, cx);
         // The screen has its own field; the query that opened it is spent, so
         // the next summon lands on home, as both references do.
@@ -1163,6 +1308,32 @@ impl Launcher {
         true
     }
 
+    /// Enter on the row a digit names, counted from the top one in view.
+    fn open_row_digit(&mut self, ks: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        if self.menu.is_some() || !bindings::get().holds_modifiers(shortcuts::OPEN_BY_DIGIT, ks) {
+            return false;
+        }
+        let Some(digit) = digit_key(&ks.key) else {
+            return false;
+        };
+        let at = row_at_digit(digit, self.digit_base);
+        if at < self.rows.len() {
+            self.close_menu();
+            self.selected = at;
+            self.unpicked = false;
+            self.sync_preview(cx);
+            cx.notify();
+            self.enter(cx);
+        }
+        true
+    }
+
+    /// A row cut by the top edge counts when most of it shows.
+    fn first_row_in_view(&self) -> usize {
+        let scrolled = -f32::from(self.scroll.0.borrow().base_handle.offset().y);
+        (scrolled / theme::ROW_PITCH).round() as usize
+    }
+
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
         self.close_menu();
         if !self.rows.is_empty() {
@@ -1188,9 +1359,10 @@ impl Launcher {
         let row = self.selected_row().cloned();
         let mode = self.mode;
         let ancestors = self.levels.ancestors();
+        let query = self.query(cx);
         self.preview.update(cx, |preview, cx| match row {
             Some(row) if (split && !mode.is_menu()) || matches!(row.open, Open::Process(_)) => {
-                preview.show(&row, ancestors, cx)
+                preview.show(&row, ancestors, query, cx)
             }
             None if split && mode.is_clipboard() => preview.show_help(mode, cx),
             _ => preview.clear(cx),
@@ -1205,6 +1377,35 @@ impl Launcher {
         (!self.unpicked && self.selected < self.rows.len()).then_some(self.selected)
     }
 
+    /// Ctrl+Shift+Enter (Windows): launch the selected app or script elevated.
+    fn run_as_admin(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(row) = self.selected_row().cloned() else {
+            return true;
+        };
+        let Open::Path { usage } = row.open else {
+            return self.enter(cx);
+        };
+        if !actions::is_elevatable(&row) {
+            self.banner
+                .show(NOT_ELEVATABLE.into(), Tone::Info, banner::SHORT, cx);
+            return true;
+        }
+        let shell = self.shell.clone();
+        let path = row.path.clone();
+        let id = row.id.clone();
+        bg::fetch(
+            cx,
+            move || launch::open_elevated(&shell, &path),
+            move |this, outcome, cx| match outcome {
+                Ok(()) => {
+                    engine::record_usage(app_state(), &id, usage);
+                }
+                Err(err) => this.banner.show(err, Tone::Error, banner::MEDIUM, cx),
+            },
+        );
+        true
+    }
+
     /// Enter: what the row says. The backend opens paths and hides the
     /// launcher through the shell; a URL goes to the browser and the history;
     /// an answer or a clip goes to the clipboard.
@@ -1213,7 +1414,7 @@ impl Launcher {
             return true;
         };
         match row.open {
-            Open::Path { .. } if row.declared() => self.perform_source_row(row, cx),
+            Open::Path { .. } if row.declared() => self.perform_source_row(row, false, cx),
             Open::Path { usage } => {
                 match launch::open_path(&self.shell, row.path, Some(&row.kind), Some(&row.id)) {
                     Ok(()) => {
@@ -1254,7 +1455,9 @@ impl Launcher {
                 .preview
                 .update(cx, |preview, cx| preview.measure_cpu(cx)),
             Open::WebSuggestion(text) => {
-                self.open_url(&format!("{WEB_SEARCH_URL}{}", url_encode(&text)))
+                if let Some(url) = self.web_search_url(&text) {
+                    self.open_url(&url);
+                }
             }
         }
         true
@@ -1269,12 +1472,20 @@ impl Launcher {
     /// Ctrl+Enter: the query as a web search.
     fn search_web(&mut self, cx: &mut Context<Self>) -> bool {
         let query = self.input.read(cx).text().to_string();
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return true;
+        if let Some(url) = self.web_search_url(&query) {
+            self.open_url(&url);
         }
-        self.open_url(&format!("{WEB_SEARCH_URL}{}", url_encode(trimmed)));
         true
+    }
+
+    /// Read the engine per search, so a Settings save applies without a restart.
+    fn web_search_url(&self, query: &str) -> Option<String> {
+        let entries = theme::entries();
+        let value = entries
+            .get(weburl::WEB_SEARCH_ENGINE_KEY)
+            .map(String::as_str)
+            .unwrap_or_default();
+        weburl::search_url(value, query)
     }
 
     /// Ctrl+F: through the declared file manager where the action applies,
@@ -1288,7 +1499,7 @@ impl Launcher {
             return true;
         }
         if row.path.is_empty() && row.declared() {
-            let args = actions::row_args(&row, &self.levels.ancestors());
+            let args = actions::row_args(&row, &self.levels.ancestors(), &self.query(cx));
             let shell = self.shell.clone();
             bg::fetch(
                 cx,
@@ -1324,28 +1535,40 @@ impl Launcher {
         if self.command_mode {
             return false;
         }
+        self.copy_selected_row(cx);
+        true
+    }
+
+    /// The selected process's PID or row's path, whatever the field has
+    /// selected: what "Copy path" names.
+    fn copy_selected_row(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.selected_row() else {
-            return true;
+            return;
         };
         if row.is_hint() {
-            return true;
+            return;
         }
         let (text, done) = match &row.open {
             Open::Process(p) => (p.pid.to_string(), format!("Copied PID {}", p.pid)),
-            _ if row.path.is_empty() => return true,
+            _ if row.path.is_empty() => return,
             _ => (row.path.clone(), "Copied to clipboard".to_string()),
         };
+        self.copy_text(text, done, cx);
+    }
+
+    /// `text` to the clipboard off the UI thread, then `done` or the failure
+    /// as a toast.
+    pub(crate) fn copy_text(&mut self, text: String, done: String, cx: &mut Context<Self>) {
         bg::fetch(
             cx,
-            move || clipboard::copy_to_clipboard(&text),
+            clipwrite::ordered(Box::new(move || clipboard::copy_to_clipboard(&text))),
             move |this, outcome, cx| match outcome {
                 Ok(()) => this.banner.show(done, Tone::Success, banner::SHORT, cx),
                 Err(_) => this
                     .banner
-                    .show("Copy failed".into(), Tone::Error, banner::MEDIUM, cx),
+                    .show(COPY_FAILED.into(), Tone::Error, banner::MEDIUM, cx),
             },
         );
-        true
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) -> bool {
@@ -1478,6 +1701,7 @@ impl Launcher {
         let Some((work, done)) = self.selected_row().and_then(|row| clip_write(&row.open)) else {
             return;
         };
+        let work = clipwrite::ordered(work);
         bg::fetch(cx, work, move |this, outcome, cx| match outcome {
             Ok(()) => this
                 .banner
@@ -1490,7 +1714,9 @@ impl Launcher {
     /// underneath. The blocker is asked first, since a banner behind a hidden
     /// window explains nothing; the copy happens either way.
     fn paste_selected_clip(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((work, _)) = self.selected_row().and_then(|row| clip_write(&row.open)) else {
+        let Some(work) = self.paste_write().map(clipwrite::ordered) else {
+            self.banner
+                .show(PASTE_NOTHING.into(), Tone::Info, banner::PASTE_BLOCKED, cx);
             return true;
         };
         let shell: Arc<dyn LauncherWindow> = Arc::new(self.shell.clone());
@@ -1512,7 +1738,24 @@ impl Launcher {
         true
     }
 
-    /// `t"` Enter: the three translations, each landing as it answers.
+    /// What Ctrl+I puts on the clipboard before the chord: the clip under the
+    /// cursor, else every pick, else whatever the row under the cursor has on
+    /// disk. The picks outrank the row since picking is how several get
+    /// chosen at all.
+    fn paste_write(&self) -> Option<ClipWrite> {
+        let row = self.selected_row();
+        if let Some((work, _)) = row.and_then(|row| clip_write(&row.open)) {
+            return Some(work);
+        }
+        if !self.picked.is_empty() {
+            return Some(files_write(self.picked.paths()));
+        }
+        row.filter(|row| row.on_disk())
+            .map(|row| files_write(vec![row.path.clone()]))
+    }
+
+    /// `t"` Enter: one translation per configured language, each landing as it
+    /// answers.
     fn translate(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).text().to_string();
         let (_, term) = Mode::of(&query);
@@ -1520,11 +1763,20 @@ impl Launcher {
         if text.is_empty() {
             return;
         }
+        let languages = config::translate_languages();
+        let codes: Vec<&'static str> = languages.iter().map(|lang| lang.code).collect();
+        // The parser falls back to its defaults, so this holds unless the table
+        // itself is empty. Guarding here is what lets the footer read the first
+        // entry rather than carry a target of its own.
+        if codes.is_empty() {
+            return;
+        }
         self.translation = Some(Translation {
             text: text.clone(),
-            sections: vec![None; LANGUAGES.len()],
+            languages,
+            sections: vec![None; codes.len()],
         });
-        for (i, (code, _)) in LANGUAGES.iter().enumerate() {
+        for (i, code) in codes.into_iter().enumerate() {
             let text = text.clone();
             let wanted = text.clone();
             bg::fetch(
@@ -1590,10 +1842,9 @@ impl Launcher {
             cx.notify();
             return;
         }
-        let paths = self.picked.paths();
         bg::fetch(
             cx,
-            move || files::copy_files_to_clipboard(&paths),
+            clipwrite::ordered(files_write(self.picked.paths())),
             move |this, outcome, cx| {
                 let (text, tone, seconds) = match outcome {
                     Ok(()) => (
@@ -1610,8 +1861,24 @@ impl Launcher {
     }
 
     /// Shift+Enter: every pick, opened in turn, then the picks cleared.
+    /// Picks gone from disk are skipped and flagged, and the index refreshed.
     pub(crate) fn open_all_picked(&mut self, cx: &mut Context<Self>) {
-        for row in self.picked.items().to_vec() {
+        let (present, missing): (Vec<Row>, Vec<Row>) = self
+            .picked
+            .items()
+            .iter()
+            .cloned()
+            .partition(|row| Path::new(&row.path).exists());
+        if !missing.is_empty() {
+            self.banner.show(
+                format!("{} {PICKS_MISSING}", missing.len()),
+                Tone::Error,
+                banner::READ,
+                cx,
+            );
+            app_state().request_index_refresh();
+        }
+        for row in present {
             let usage = match row.open {
                 Open::Path { usage } => usage,
                 _ => continue,
@@ -1800,15 +2067,13 @@ impl Launcher {
         let panel = if theme::get().split() {
             Vec::new()
         } else {
-            actions::panel_items(
-                !self.picked.is_empty(),
-                row.kind == crate::rows::KIND_CLIPBOARD,
-            )
+            actions::panel_items(row.kind == crate::rows::KIND_CLIPBOARD)
         };
         let ancestors = self.levels.ancestors();
+        let query = self.query(cx);
         bg::fetch(
             cx,
-            move || actions::descriptors(&row, ancestors, panel),
+            move || actions::descriptors(&row, ancestors, query, panel),
             move |this, items, cx| {
                 if this.menu_token != token {
                     return;
@@ -1849,11 +2114,15 @@ impl Launcher {
             cx.notify();
             return;
         }
-        // The target's title comes from the menu it was picked in, so the
-        // menu goes after the action reads it.
-        self.menu_token += 1;
-        self.run_action(item.id, cx);
+        // The menu stays up while the connector plans.
+        if let ActionId::Plan(block_id) = item.id {
+            self.ask_connector(block_id, item.title, cx);
+            return;
+        }
+        // Closed first, so a question the action asks is not mistaken for
+        // one this menu left behind.
         self.close_menu();
+        self.run_action(item.id, cx);
         cx.notify();
     }
 
@@ -1862,19 +2131,30 @@ impl Launcher {
             ActionId::Open => {
                 self.open_selected(cx);
             }
+            ActionId::RunAsAdmin => {
+                self.run_as_admin(cx);
+            }
+            ActionId::OpenConfirmed(row_id) => {
+                if let Some(row) = self.selected_row().filter(|r| r.id == row_id).cloned() {
+                    self.perform_source_row(row, true, cx);
+                }
+            }
             ActionId::Tool(action) => {
                 self.run_tool(action, cx);
             }
-            ActionId::CopyPath => {
-                self.copy(cx);
+            ActionId::CopyPath => self.copy_selected_row(cx),
+            ActionId::TogglePin => {
+                if let Some(row) = self.selected_row() {
+                    self.toggle_pin(row.id.clone(), row.title.clone(), cx);
+                }
             }
-            ActionId::OpenAllPicked => self.open_all_picked(cx),
-            ActionId::ClearPicked => self.clear_picked(cx),
             ActionId::DeleteClipboard => {
                 self.delete(cx);
             }
-            ActionId::Target(block_id) => self.run_target(block_id, cx),
-            ActionId::Yes | ActionId::No => {}
+            ActionId::Target { block_id, name } => self.run_target(block_id, name, cx),
+            ActionId::RunPlan { plan, title } => self.run_planned(plan, title, cx),
+            // Asked in `activate_menu_item`, which still has the menu.
+            ActionId::Plan(_) | ActionId::Yes | ActionId::No => {}
         }
     }
 
@@ -1889,7 +2169,7 @@ impl Launcher {
         {
             return true;
         }
-        let args = actions::row_args(&row, &self.levels.ancestors());
+        let args = actions::row_args(&row, &self.levels.ancestors(), &self.query(cx));
         let is_dir = actions::is_dir(&row);
         let shell = self.shell.clone();
         bg::fetch(
@@ -1908,8 +2188,9 @@ impl Launcher {
     }
 
     /// Enter on a block row: what the block's `open` says, with its question
-    /// asked first in the menu. Core says whether the row's own path opens.
-    fn perform_source_row(&mut self, row: Row, cx: &mut Context<Self>) {
+    /// asked first in the menu unless `confirmed` says it already was. Core
+    /// says whether the row's own path opens or its control is pressed.
+    fn perform_source_row(&mut self, row: Row, confirmed: bool, cx: &mut Context<Self>) {
         let Some(block_id) = actions::block_id_of(&row.id).map(str::to_string) else {
             self.banner.show(
                 "Couldn't tell which block this row belongs to".into(),
@@ -1920,69 +2201,172 @@ impl Launcher {
             return;
         };
         let ancestors = self.levels.ancestors();
-        let args = actions::row_args(&row, &ancestors);
+        let query = self.query(cx);
+        let args = actions::row_args(&row, &ancestors, &query);
         let title = row.title.clone();
+        let panel_row = row.clone();
         let shell = self.shell.clone();
+        let token = self.menu_token;
         bg::fetch(
             cx,
             move || {
-                let declared = sources::source_block(actions::row_args(&row, &ancestors));
-                if let Some(question) = declared.and_then(|d| d.confirm) {
-                    return Err(question);
+                if !confirmed {
+                    let declared =
+                        sources::source_block(actions::row_args(&row, &ancestors, &query));
+                    if let Some(question) = declared.and_then(|d| d.confirm) {
+                        return Performed::Asks(question);
+                    }
                 }
                 let outcome = sources::perform_block(block_id, args, false);
+                // A press counts once it lands.
+                if outcome.presses_control {
+                    return Performed::Presses;
+                }
                 engine::record_usage(app_state(), &row.id, USAGE_EXECUTE);
                 if outcome.opens_path {
                     let _ =
                         launch::open_path(&shell, row.path.clone(), Some(&row.kind), Some(&row.id));
-                    return Ok(None);
+                    return Performed::Done;
                 }
                 match outcome.errors.into_iter().next() {
-                    Some(failure) => Ok(Some(failure)),
+                    Some(failure) => Performed::Failed(failure),
                     None => {
                         shell.hide();
-                        Ok(None)
+                        Performed::Done
                     }
                 }
             },
             move |this, outcome, cx| match outcome {
-                // Asked in the menu rather than a modal, as a `then` target is.
-                Err(question) => {
-                    let mut menu = Menu::new(Vec::new());
-                    menu.ask(Some(question), ActionId::Open);
-                    this.menu_token += 1;
-                    this.menu = Some(menu);
-                }
-                Ok(Some(failure)) => this.banner.show(
+                Performed::Failed(failure) => this.banner.show(
                     format!("{title}: {failure}"),
                     Tone::Error,
                     actions::BANNER_SECONDS,
                     cx,
                 ),
-                Ok(None) => {}
+                // The selection moved, or a menu came and went, while the
+                // block was read.
+                Performed::Asks(_) | Performed::Presses
+                    if this.menu_token != token
+                        || this.selected_row().is_none_or(|r| r.id != panel_row.id) =>
+                {
+                    this.banner.show(
+                        format!("{title}: {NOT_RUN}"),
+                        Tone::Info,
+                        actions::BANNER_SECONDS,
+                        cx,
+                    );
+                }
+                // Asked in the menu rather than a modal, as a `then` target is.
+                Performed::Asks(question) => {
+                    let mut menu = Menu::new(Vec::new());
+                    menu.ask(Some(question), ActionId::OpenConfirmed(panel_row.id));
+                    this.menu_token += 1;
+                    this.menu = Some(menu);
+                }
+                // The panel presses and re-reads; compact layout has no panel,
+                // so its controls are loaded first.
+                Performed::Presses => {
+                    let pressed = this.preview.update(cx, |preview, cx| {
+                        preview.sync_actions(&panel_row, cx);
+                        preview.press_first(cx)
+                    });
+                    match pressed {
+                        Press::Started => {
+                            engine::record_usage(app_state(), &panel_row.id, USAGE_EXECUTE);
+                        }
+                        Press::Busy => {}
+                        Press::Refused(reason) => this.banner.show(
+                            format!("{title}: {reason}"),
+                            Tone::Error,
+                            actions::BANNER_SECONDS,
+                            cx,
+                        ),
+                    }
+                }
+                Performed::Done => {}
+            },
+        );
+    }
+
+    /// Asks the connector what the verb would do to the selected row and
+    /// swaps the menu to that question.
+    fn ask_connector(&mut self, block_id: String, title: String, cx: &mut Context<Self>) {
+        let Some(row) = self.selected_row().cloned() else {
+            return;
+        };
+        // A newer verb outranks one still being planned.
+        self.menu_token += 1;
+        let token = self.menu_token;
+        let args = actions::row_args(&row, &self.levels.ancestors(), &self.query(cx));
+        bg::fetch(
+            cx,
+            move || sources::plan_verb(block_id, args),
+            move |this, planned, cx| {
+                if this.menu_token != token {
+                    return;
+                }
+                if let Some(error) = planned.error {
+                    this.close_menu();
+                    this.banner
+                        .show(format!("{title}: {error}"), Tone::Error, banner::LONG, cx);
+                    cx.notify();
+                    return;
+                }
+                let question = [Some(planned.title), planned.detail]
+                    .into_iter()
+                    .flatten()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(": ");
+                if let Some(menu) = this.menu.as_mut() {
+                    menu.ask_planned(
+                        question,
+                        ActionId::RunPlan {
+                            plan: planned.plan,
+                            title,
+                        },
+                    );
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Runs what the user just confirmed, and says how it went.
+    fn run_planned(&mut self, plan: u64, title: String, cx: &mut Context<Self>) {
+        let Some(row) = self.selected_row().cloned() else {
+            return;
+        };
+        bg::fetch(
+            cx,
+            move || sources::run_verb(&row.id, plan),
+            move |this, ran, cx| {
+                if let Some(error) = ran.error {
+                    this.banner
+                        .show(format!("{title}: {error}"), Tone::Error, banner::LONG, cx);
+                    return;
+                }
+                let text = ran.summary.unwrap_or_else(|| {
+                    let state = if ran.ok { VERB_STARTED } else { VERB_FAILED };
+                    format!("{title}: {state}")
+                });
+                let (tone, seconds) = if ran.ok {
+                    (Tone::Info, actions::BANNER_SECONDS)
+                } else {
+                    (Tone::Warning, banner::LONG)
+                };
+                this.banner.show(text, tone, seconds, cx);
             },
         );
     }
 
     /// A `then` target against the selected row: performed, or a level to
     /// descend into when it produces rows.
-    fn run_target(&mut self, block_id: String, cx: &mut Context<Self>) {
+    fn run_target(&mut self, block_id: String, title: String, cx: &mut Context<Self>) {
         let Some(row) = self.selected_row().cloned() else {
             return;
         };
-        let title = self
-            .menu
-            .as_ref()
-            .and_then(|m| {
-                m.items.iter().find_map(|item| match &item.id {
-                    ActionId::Target(id) if *id == block_id => {
-                        Some(item.title.trim_end_matches('\u{2026}').to_string())
-                    }
-                    _ => None,
-                })
-            })
-            .unwrap_or_else(|| block_id.clone());
-        let args = actions::row_args(&row, &self.levels.ancestors());
+        let args = actions::row_args(&row, &self.levels.ancestors(), &self.query(cx));
         let shell = self.shell.clone();
         let id = block_id.clone();
         bg::fetch(
@@ -2031,7 +2415,9 @@ impl Launcher {
         // No copyright on this screen: the footer is the tab's hint alone.
         let trailing = hint.as_ref().map(|_| div().into_any_element());
         // The question's bar takes the corner while it asks.
-        let float = (self.confirm.is_none()).then(|| self.settings.save_float(&th, cx));
+        let float = (self.confirm.is_none())
+            .then(|| self.settings.save_float(&th, cx))
+            .flatten();
         self.screen(body, hint, trailing, float, &th, cx)
     }
 
@@ -2049,16 +2435,28 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> Div {
         let radius = th.tile_radius();
-        let bar_radius = th.bar_radius();
         let frosted = th.frosted();
-        let banner = self.banner.render(th, false, cx).map(|banner| {
-            div()
-                .mx(px(theme::CONTENT_PADDING))
-                .mt(px(theme::CONTENT_PADDING))
-                .flex()
-                .on_children_prepainted(move |cards, _, _| mark_cards(&cards, bar_radius))
-                .child(banner)
-        });
+        // A toast floats over the card where it floats over the rows; the
+        // sticky notice takes a place in the flow above the card.
+        let toast = self.banner.showing_toast();
+        let banner = self
+            .banner
+            .render(th, cx)
+            .map(|banner| div().flex_1().min_w_0().child(banner));
+        let (toast_card, sticky_card) = match banner {
+            Some(card) if toast => (Some(toast_float(card, th)), None),
+            Some(card) => (
+                None,
+                Some(
+                    div()
+                        .mx(px(theme::CONTENT_PADDING))
+                        .mt(px(theme::CONTENT_PADDING))
+                        .flex()
+                        .child(card),
+                ),
+            ),
+            None => (None, None),
+        };
         // The focused field (the panel's box, or a row's open field) is where
         // the keys dispatch from, so this root must track that handle.
         let focus_handle = self.focus_target(cx);
@@ -2078,10 +2476,11 @@ impl Launcher {
             .track_focus(&focus_handle)
             .capture_key_down(cx.listener(Self::drop_stale_repeat))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .child(blur_commit(frosted))
             .flex()
             .flex_col()
-            .children(banner)
+            .children(sticky_card)
             .child(
                 div()
                     .flex_1()
@@ -2123,6 +2522,7 @@ impl Launcher {
                             .children(float),
                     ),
             )
+            .children(toast_card)
             .children(confirm)
     }
 
@@ -2138,9 +2538,9 @@ impl Launcher {
         } else {
             SharedString::default()
         };
-        // The strip steps aside for the translate panel and the compact layout.
+        // The slot steps aside for the translate panel and the compact layout.
         let strip = (th.split() && self.mode != Mode::Translate)
-            .then(|| self.running.render(&self.icons, th, cx))
+            .then(|| self.bar.render(&self.icons, th, cx))
             .flatten();
         let bar = div()
             .map(|el| {
@@ -2160,12 +2560,18 @@ impl Launcher {
             .items_center()
             .gap(px(theme::SEARCH_GAP))
             .text_size(px(th.font_size + 1.0))
-            .child(
-                svg()
-                    .path(glyphs::SEARCH)
-                    .size(px(theme::SEARCH_ICON))
-                    .text_color(th.accent),
-            )
+            .map(|el| {
+                if th.decorations && crate::snow::emoji_available(cx) {
+                    el.child(crate::snow::snowman_icon())
+                } else {
+                    el.child(
+                        svg()
+                            .path(glyphs::SEARCH)
+                            .size(px(theme::SEARCH_ICON))
+                            .text_color(th.accent),
+                    )
+                }
+            })
             .when(!crumbs.is_empty(), |el| {
                 el.child(
                     muted_text(crumbs.join(BREADCRUMB_SEPARATOR), th)
@@ -2174,7 +2580,6 @@ impl Launcher {
                 )
             })
             .child(search_field(self.input.clone(), placeholder))
-            .children((!th.split()).then(|| self.picked.badge(th)).flatten())
             .children(strip)
             .when(!th.split() && th.hints, |el| {
                 el.child(copyright(th, cx).flex_shrink_0())
@@ -2297,11 +2702,7 @@ impl Launcher {
                 this.todo_hovered = *hovered;
                 cx.notify();
             }))
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(index) = Commands::index_of("todo") {
-                    this.enter_command_mode(index, "", cx);
-                }
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.open_todo(cx)))
             .child(
                 svg()
                     .path(glyphs::LIST_CHECKS)
@@ -2321,8 +2722,16 @@ impl Launcher {
         !self.command_mode && !self.settings_open && self.input.read(cx).text().is_empty()
     }
 
-    fn row(&self, i: usize, row: &Row, th: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        i: usize,
+        row: &Row,
+        first: usize,
+        th: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = self.picked() == Some(i);
+        let digit = digit_of_row(i, first).filter(|_| th.row_digits);
         // Compact has no panel, so the selected process shows its facts here.
         let facts = match &row.open {
             Open::Process(p) if selected && !th.split() => {
@@ -2348,41 +2757,28 @@ impl Launcher {
             .when(!context.is_empty(), |col| {
                 col.child(muted_text(context, th).truncate())
             });
-        let picture = match &row.icon {
-            Icon::Resolve { glyph } => {
-                let image = self.icons.update(cx, |store, cx| {
-                    store.get(
-                        IconRequest {
-                            kind: row.icon_kind().to_string(),
-                            path: row.path.clone(),
-                            id: Some(row.id.clone()),
-                            size: ROW_ICON,
-                        },
-                        cx,
-                    )
-                });
-                match image {
-                    Some(image) => img(image).size(px(ROW_ICON)).into_any_element(),
-                    None => glyph_icon(glyph, th),
-                }
-            }
-            Icon::Glyph(glyph) => glyph_icon(glyph, th),
-            Icon::File(path) => img(path.clone())
-                .image_cache(&self.row_images)
-                .size(px(ROW_ICON))
-                .rounded(px(th.chip_radius() / 1.5))
-                .object_fit(gpui::ObjectFit::Cover)
-                .into_any_element(),
-            Icon::Text(text) => div()
-                .text_size(px(ROW_ICON * 0.8))
-                .child(SharedString::from(text.clone()))
-                .into_any_element(),
-        };
+        let picture = rowicon::picture(
+            &row.icon,
+            || rowicon::request(row, ROW_ICON),
+            IconStyle {
+                size: ROW_ICON,
+                radius: th.chip_radius() / 1.5,
+                crop: true,
+                glyph_size: theme::SEARCH_ICON + 2.0,
+                text_size: ROW_ICON * ROW_EMOJI_SCALE,
+                color: th.accent,
+            },
+            &self.row_images,
+            &self.icons,
+            cx,
+        );
         let picture = self.glide(
             "icon",
             i,
             selected,
-            icon_chip(picture, row.declared(), th),
+            icon_chip(picture, row.declared(), th)
+                .relative()
+                .children(digit.map(|digit| crate::running::key_badge(digit, th))),
             -motion::ICON_SHIFT,
         );
         let last = i + 1 == self.rows.len();
@@ -2396,6 +2792,7 @@ impl Launcher {
             .gap(px(theme::SEARCH_GAP))
             .rounded(px(th.control_radius()))
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.close_menu();
                 this.selected = i;
                 this.sync_preview(cx);
                 this.enter(cx);
@@ -2562,8 +2959,10 @@ impl Launcher {
         let launcher = cx.entity();
         let list = uniform_list("results", rows.len(), move |range, _window, cx| {
             launcher.update(cx, |this, cx| {
+                let first = this.first_row_in_view();
+                this.digit_base = first;
                 range
-                    .map(|i| this.row(i, &rows[i], &row_theme, cx))
+                    .map(|i| this.row(i, &rows[i], first, &row_theme, cx))
                     .collect()
             })
         })
@@ -2607,6 +3006,10 @@ impl Launcher {
             (Some(list), None)
         };
 
+        let picks = (!self.mode.is_menu())
+            .then(|| self.picked.strip(&self.icons, th, cx))
+            .flatten();
+
         // One floating card: rows, then the hint as the card's own footer.
         let radius = th.tile_radius();
         let fade = blur::surfaces_fade(th.frosted());
@@ -2621,6 +3024,7 @@ impl Launcher {
             .flex()
             .flex_col()
             .gap(px(theme::ROW_SPACING))
+            .children(picks)
             .children(ai_card)
             .map(|card| {
                 if two_col {
@@ -2651,8 +3055,7 @@ impl Launcher {
         // for the menus, whose rows have nothing to describe.
         let preview_card = (th.split() && !self.mode.is_menu()).then(|| {
             let panel_theme = th.clone();
-            // The suggestions take the column in a knowledge lookup, the
-            // picks while there are any.
+            // The suggestions take the column in a knowledge lookup.
             let body = if let Some(list) = side_list {
                 div()
                     .size_full()
@@ -2662,12 +3065,10 @@ impl Launcher {
                     .pt(px(theme::ROW_INSET))
                     .child(list)
                     .into_any_element()
-            } else if self.picked.is_empty() {
+            } else {
                 self.preview
                     .update(cx, |preview, cx| preview.render_in(&panel_theme, cx))
                     .into_any_element()
-            } else {
-                self.picked.panel(&self.icons, th, cx).into_any_element()
             };
             div()
                 .map(|el| {
@@ -2774,7 +3175,7 @@ impl Launcher {
                             .text_color(th.accent)
                             .child(TRANSLATE_BADGE),
                     );
-                let sections = LANGUAGES.iter().enumerate().map(|(i, (_, label))| {
+                let sections = translation.languages.iter().enumerate().map(|(i, lang)| {
                     let (text, colour, copy) = match &translation.sections[i] {
                         None => (TRANSLATING.to_string(), th.text_muted, None),
                         Some(Ok(text)) => (text.clone(), th.text, Some(text.clone())),
@@ -2805,7 +3206,7 @@ impl Launcher {
                                         .text_size(px(th.font_size - 2.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(th.text_secondary)
-                                        .child(*label),
+                                        .child(lang.label.to_uppercase()),
                                 )
                                 .when_some(copy, |el, text| {
                                     el.child(
@@ -2824,7 +3225,7 @@ impl Launcher {
                                                     |this, outcome, cx| {
                                                         let (msg, tone) = match outcome {
                                                             Ok(()) => ("Copied", Tone::Success),
-                                                            Err(_) => ("Copy failed", Tone::Error),
+                                                            Err(_) => (COPY_FAILED, Tone::Error),
                                                         };
                                                         this.banner.show(
                                                             msg.into(),
@@ -2846,41 +3247,58 @@ impl Launcher {
                         )
                         .child(div().text_color(colour).child(text))
                 });
-                let url = format!("{TRANSLATE_URL}{}", url_encode(&translation.text));
+                let target = translation.languages[0].code;
+                let url = format!(
+                    "{TRANSLATE_URL}{target}&text={}",
+                    url_encode(&translation.text)
+                );
                 let footer = div()
                     .id("translate-open")
                     .mt(px(TRANSLATE_PADDING_Y))
-                    .py(px(TRANSLATE_SECTION_PADDING_Y))
+                    .px(px(TRANSLATE_FOOTER_PADDING_X))
+                    .py(px(TRANSLATE_FOOTER_PADDING_Y))
+                    .rounded(px(th.control_radius()))
+                    .bg(th.control_fill)
                     .flex()
                     .items_center()
-                    .gap(px(theme::SEARCH_GAP))
+                    .gap(px(TRANSLATE_FOOTER_GAP))
                     .text_size(px(th.font_size - 1.0))
-                    .text_color(th.text_secondary)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(th.accent)
                     .cursor_pointer()
-                    .hover(|s| s.text_color(th.accent))
+                    .hover(|s| s.bg(th.tile_face()))
                     .on_click(cx.listener(move |this, _, _, _| this.open_url(&url)))
                     .child(
                         svg()
-                            .path(glyphs::LINK)
-                            .size(px(theme::SEARCH_ICON))
+                            .path(glyphs::GLOBE)
+                            .size(px(TRANSLATE_FOOTER_ICON))
                             .text_color(th.accent),
                     )
                     .child(div().flex_1().child(OPEN_IN_BROWSER))
                     .child(
                         svg()
-                            .path(glyphs::EXTERNAL_LINK)
-                            .size(px(theme::SEARCH_ICON))
-                            .text_color(th.text_muted),
+                            .path(glyphs::ARROW_UP_RIGHT)
+                            .size(px(TRANSLATE_FOOTER_ARROW))
+                            .text_color(th.accent),
                     );
+                // The sections scroll on their own; the footer stays put under
+                // them, as on macOS.
                 div()
-                    .id("translate")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .child(source)
-                    .children(sections)
+                    .child(
+                        div()
+                            .id("translate")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .child(source)
+                            .children(sections),
+                    )
                     .child(footer)
                     .into_any_element()
             }
@@ -2934,18 +3352,40 @@ impl Render for Launcher {
         // A Wayland window reports 1.0 until its surface enters an output.
         let scale = window.scale_factor();
         self.icons.update(cx, |icons, _| icons.set_scale(scale));
+        let snow = th.snow();
+        let family = th.font_family.clone();
+        let amount = th.snow_amount;
+        // Santa stands in the compact layout's corner once there are results.
+        let shows_santa = th.decorations
+            && !th.split()
+            && !self.at_home(cx)
+            && !self.settings_open
+            && !self.help.open
+            && !self.command_mode;
         let content = self.content(th, window, cx);
         div().size_full().flex().justify_center().child(
             div()
+                .relative()
                 .flex_shrink_0()
                 .w(frame.width)
                 .h(frame.height)
-                .child(content),
+                .child(content)
+                .when(shows_santa, |el| {
+                    el.child(crate::snow::santa(f32::from(frame.height)))
+                })
+                .when_some(snow, |el, colour| {
+                    el.child(crate::snow::layer(colour, family, amount))
+                }),
         )
     }
 }
 
 impl Launcher {
+    /// The empty query outside any level: the launchpad, or the bar alone.
+    fn at_home(&self, cx: &App) -> bool {
+        self.input.read(cx).text().is_empty() && !self.levels.is_active()
+    }
+
     fn content(
         &mut self,
         th: Arc<Theme>,
@@ -2957,9 +3397,8 @@ impl Launcher {
         self.arm_frost(blur::surfaces_fade(frosted), window, cx);
         let grid_since = self.grid_since.take();
         self.prepare_backdrop(&th, window, cx);
-        let input = self.input.read(cx);
-        let home = input.text().is_empty() && !self.levels.is_active();
-        let focus_handle = input.focus_handle.clone();
+        let home = self.at_home(cx);
+        let focus_handle = self.input.read(cx).focus_handle.clone();
         if self.was_home && !home {
             self.results_epoch += 1;
         }
@@ -2984,7 +3423,7 @@ impl Launcher {
         }
         // Gap 0 with a query: the classic framed panel. The resting home
         // keeps the frosted bar in both modes. Without a compositor neither
-        // floats nor rests: always the panel (layout.js `apply`).
+        // floats nor rests: always the panel.
         let seated = classic() || (!th.floating() && !home);
         // The launchpad is a setting; off, the empty query is the bar alone,
         // or the panel listing the index where the bar cannot rest.
@@ -2998,7 +3437,6 @@ impl Launcher {
             (false, _, Mode::Translate) => self.translate_panel(seated, &th, cx).into_any_element(),
             (false, _, _) => self.results(seated, &th, cx).into_any_element(),
         };
-        let bar_radius = th.bar_radius();
         // A toast floats over the body just under the bar, so neither the
         // bar nor the rows move; the sticky notice stays until dismissed, so
         // it takes a place in the flow between them instead.
@@ -3008,30 +3446,14 @@ impl Launcher {
         } else {
             theme::ROW_INSET
         };
-        let banner = self.banner.render(&th, toast, cx).map(|banner| {
-            div()
-                .on_children_prepainted(move |cards, _, _| mark_cards(&cards, bar_radius))
-                .child(banner)
-        });
+        // Takes the row's width, or the card sizes to its text and a long
+        // notice runs off the edge with its Dismiss button.
+        let banner = self
+            .banner
+            .render(&th, cx)
+            .map(|banner| div().flex_1().min_w_0().child(banner));
         let (toast_card, sticky_card) = match banner {
-            Some(card) if toast => {
-                let top = theme::CONTENT_PADDING
-                    + theme::TOP_ROW_HEIGHT
-                    + 2.0 * theme::INPUT_PADDING_Y
-                    + gap;
-                // Occludes, or a click on it would open the row under it.
-                let card = deferred(
-                    div()
-                        .occlude()
-                        .absolute()
-                        .top(px(top))
-                        .left(px(theme::CONTENT_PADDING))
-                        .right(px(theme::CONTENT_PADDING))
-                        .flex()
-                        .child(card),
-                );
-                (Some(card), None)
-            }
+            Some(card) if toast => (Some(toast_float(card, &th)), None),
             Some(card) => (
                 None,
                 Some(
@@ -3092,6 +3514,7 @@ impl Launcher {
             .track_focus(&focus_handle)
             .capture_key_down(cx.listener(Self::drop_stale_repeat))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .child(blur_commit(frosted))
             .child(div().size_full().child(body).with_animation(
                 "arrive",
@@ -3109,24 +3532,22 @@ impl Launcher {
 }
 
 /// No compositor (bare X11): nothing blends a transparent pixel, so the
-/// Tauri shell's `floatingSupported` is false and it draws the classic framed
-/// panel, flush with the window, in every state.
+/// classic framed panel is drawn, flush with the window, in every state.
 fn classic() -> bool {
     crate::host::opaque()
 }
 
 /// Whether the empty query lists the index under the bar. The bar resting
-/// alone needs real transparency; without a compositor the Tauri shell keeps
-/// its framed panel and searches the empty query (`hidesResultsForEmptyQuery`).
+/// alone needs real transparency; without a compositor the framed panel stays
+/// and the empty query is searched.
 fn home_lists() -> bool {
     classic()
 }
 
-/// The launchpad setting, where the stack can show it. Like the Tauri shell's
-/// (`superactions.applyEnabled`), the classic panel has no launchpad and lists
-/// the index instead; the config value is left alone, so it comes back by
-/// itself under a compositor.
-fn launchpad_shown(th: &Theme) -> bool {
+/// The launchpad setting, where the stack can show it. The classic panel has
+/// no launchpad and lists the index instead; the config value is left alone,
+/// so it comes back by itself under a compositor.
+pub(crate) fn launchpad_shown(th: &Theme) -> bool {
     th.shows_launchpad() && !classic()
 }
 
@@ -3148,7 +3569,7 @@ fn hide_app(name: &str) -> Result<bool, String> {
         key: APP_EXCLUDE_KEY.into(),
         value: config_list::render(&names),
     }])?;
-    engine::reload_config(app_state(), || {});
+    blocks::reload_engine();
     Ok(true)
 }
 
@@ -3163,7 +3584,7 @@ struct Frost {
 thread_local! {
     /// Card bounds gathered during one prepaint pass; the root hands them to
     /// the compositor once every card is placed.
-    static BLUR_FRAME: RefCell<Vec<BlurRect>> = const { RefCell::new(Vec::new()) };
+    static BLUR_FRAME: RefCell<Vec<blur::Patch>> = const { RefCell::new(Vec::new()) };
     static FROST: Cell<Frost> = const { Cell::new(Frost { cards: false, tiles: false }) };
 }
 
@@ -3182,14 +3603,8 @@ fn mark_cards(cards: &[Bounds<Pixels>], radius: f32) {
 
 fn mark_region(cards: &[Bounds<Pixels>], radius: f32) {
     BLUR_FRAME.with_borrow_mut(|frame| {
-        for b in cards {
-            frame.extend(BlurRect::rounded(
-                f32::from(b.origin.x).round() as i32,
-                f32::from(b.origin.y).round() as i32,
-                f32::from(b.size.width).round() as u32,
-                f32::from(b.size.height).round() as u32,
-                radius,
-            ));
+        for card in cards {
+            blur::mark(frame, card, radius);
         }
     });
 }
@@ -3201,7 +3616,7 @@ fn blur_commit(frosted: bool) -> impl IntoElement {
         move |_, _, _| commit_blur_region(frosted),
         |_, _, _, _| {},
     ))
-    .with_priority(usize::MAX)
+    .priority(usize::MAX)
 }
 
 /// The frame's cards to the compositor; none when the frost is off, so the
@@ -3303,13 +3718,11 @@ impl Launcher {
                 }
                 let offset = handle.offset().y;
                 let y = (f32::from(bounds.origin.y + offset) + top).round();
-                let mut quad = fill(
-                    Bounds::new(
-                        point(bounds.origin.x, px(y)),
-                        size(bounds.size.width, px(theme::ROW_HEIGHT)),
-                    ),
-                    colour,
-                );
+                let mut quad = PaintQuad::new(Bounds::new(
+                    point(bounds.origin.x, px(y)),
+                    size(bounds.size.width, px(theme::ROW_HEIGHT)),
+                ))
+                .background(colour);
                 quad.corner_radii = gpui::Corners::all(px(radius));
                 window.paint_quad(quad);
             },
@@ -3366,18 +3779,42 @@ fn panel(el: Div, th: &Theme, radius: f32) -> Div {
         .border_color(th.border)
         .rounded(px(radius))
         .shadow(th.card_shadow())
-        .children(backdrop_layer(radius, th))
+        .children(backdrop_layers(radius, th))
 }
 
-/// This frame's slice of the background picture for a surface with corner
-/// `radius`, when there is a picture.
-pub(crate) fn backdrop_layer(radius: f32, th: &Theme) -> Option<impl IntoElement> {
-    BACKDROP
+/// This frame's layers behind a surface with corner `radius`: its slice of
+/// the background picture when there is one, and of the bokeh when the
+/// decorations bring it.
+pub(crate) fn backdrop_layers(radius: f32, th: &Theme) -> impl Iterator<Item = AnyElement> {
+    let picture = BACKDROP
         .with_borrow(|b| b.clone())
-        .map(|b| bgimage::layer(b, radius, th))
+        .map(|b| bgimage::layer(b, radius, th).into_any_element());
+    let bokeh = crate::snow::bokeh_layer(radius, th).map(IntoElement::into_any_element);
+    picture.into_iter().chain(bokeh)
 }
 
 /// The band's leading at the hint's size.
+/// The toast's place on every screen: just under the bar, over whatever
+/// is below it. Occludes, or a click on it would land on the row under it.
+fn toast_float(card: Div, th: &Theme) -> Deferred {
+    let gap = if th.floating() {
+        th.inner_gap
+    } else {
+        theme::ROW_INSET
+    };
+    let top = theme::CONTENT_PADDING + theme::TOP_ROW_HEIGHT + 2.0 * theme::INPUT_PADDING_Y + gap;
+    deferred(
+        div()
+            .occlude()
+            .absolute()
+            .top(px(top))
+            .left(px(theme::CONTENT_PADDING))
+            .right(px(theme::CONTENT_PADDING))
+            .flex()
+            .child(card),
+    )
+}
+
 fn hint_line_height(th: &Theme) -> f32 {
     (th.font_size - 1.0) * theme::LABEL_LINE_HEIGHT
 }
@@ -3403,7 +3840,7 @@ fn card(el: Div, th: &Theme, radius: f32) -> Div {
         .border_color(th.border)
         .rounded(px(radius))
         .shadow(th.card_shadow())
-        .children(backdrop_layer(radius, th))
+        .children(backdrop_layers(radius, th))
 }
 
 fn muted_text(text: impl Into<SharedString>, th: &Theme) -> Div {
@@ -3443,17 +3880,9 @@ fn icon_chip(picture: AnyElement, declared: bool, th: &Theme) -> Div {
         .child(picture)
 }
 
-fn glyph_icon(path: &'static str, th: &Theme) -> AnyElement {
-    svg()
-        .path(path)
-        .size(px(theme::SEARCH_ICON + 2.0))
-        .text_color(th.accent)
-        .into_any_element()
-}
-
 /// What putting a clip back on the clipboard runs, and what the banner says
 /// once it has.
-type ClipWrite = Box<dyn FnOnce() -> Result<(), String> + Send>;
+type ClipWrite = clipwrite::Write;
 
 fn clip_write(open: &Open) -> Option<(ClipWrite, &'static str)> {
     match open {
@@ -3473,6 +3902,28 @@ fn clip_write(open: &Open) -> Option<(ClipWrite, &'static str)> {
         }
         _ => None,
     }
+}
+
+/// The digit a number key names, None past `DIGIT_KEYS`.
+fn digit_key(key: &str) -> Option<u8> {
+    key.parse().ok().filter(|d| DIGIT_KEYS.contains(d))
+}
+
+/// The row Ctrl+`digit` opens, counted from `first`, the top one in view.
+fn row_at_digit(digit: u8, first: usize) -> usize {
+    first + usize::from(digit) - 1
+}
+
+/// The digit that opens row `i`, None past the nine from `first`.
+fn digit_of_row(i: usize, first: usize) -> Option<u8> {
+    let digit = u8::try_from((i + 1).checked_sub(first)?).ok()?;
+    DIGIT_KEYS.contains(&digit).then_some(digit)
+}
+
+/// Files and folders go out in every form at once, so a file manager pastes
+/// the items and a text field pastes the paths.
+fn files_write(paths: Vec<String>) -> ClipWrite {
+    Box::new(move || files::copy_files_to_clipboard(&paths))
 }
 
 /// Percent-encoding for a query in a URL: letters, digits and the unreserved
@@ -3506,4 +3957,26 @@ fn pace_probe() -> impl IntoElement {
             probe.opacity(t)
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nine_rows_from_the_top_one_in_view_take_a_digit() {
+        assert_eq!(digit_of_row(1, 2), None);
+        assert_eq!(digit_of_row(2, 2), Some(1));
+        assert_eq!(digit_of_row(10, 2), Some(9));
+        assert_eq!(digit_of_row(11, 2), None);
+        assert_eq!(row_at_digit(1, 2), 2);
+        assert_eq!(row_at_digit(9, 2), 10);
+    }
+
+    #[test]
+    fn only_number_keys_one_to_nine_name_a_digit() {
+        assert_eq!(digit_key("9"), Some(9));
+        assert_eq!(digit_key("0"), None);
+        assert_eq!(digit_key("a"), None);
+    }
 }

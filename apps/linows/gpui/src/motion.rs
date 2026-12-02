@@ -1,5 +1,5 @@
-//! Motion, same numbers as src/css/motion.css and the component sheets
-//! minus the scales: a CSS transform scales a finished raster, while gpui
+//! Motion, the same numbers the CSS sheets carried, minus the scales: a CSS
+//! transform scales a finished raster, while gpui
 //! 0.2.2 can only resize the box, which relayouts the text inside it every
 //! frame. So here things fade and rise, by whole pixels, and without the
 //! CSS spring: its overshoot in whole pixels is a one pixel bounce at the
@@ -21,7 +21,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gpui::App;
+use gpui::{App, Lerp, TransitionState};
 
 /// `LOOK_MOTION_SCALE=6` stretches every duration, so a frame strip taken
 /// with a slow grabber still catches an animation mid-flight. Dev only.
@@ -43,20 +43,25 @@ pub fn secs(ms: u64) -> f32 {
     dur(ms).as_secs_f32()
 }
 
-pub const ARRIVE_MS: u64 = 340;
-pub const SPAWN_MS: u64 = 460;
+/// A transition value at rest; the `Transition` built on it brings the motion of each run.
+pub fn rest<T: Lerp + Clone + PartialEq>(value: T) -> TransitionState<T> {
+    TransitionState::new(value, Duration::ZERO)
+}
+
+pub const ARRIVE_MS: u64 = 240;
+pub const SPAWN_MS: u64 = 280;
 pub const SPAWN_RISE: f32 = 8.0;
-pub const TILE_MS: u64 = 460;
-pub const TILE_STAGGER_MS: u64 = 35;
-pub const TILE_MAX_STAGGER_MS: u64 = 340;
+pub const TILE_MS: u64 = 280;
+pub const TILE_STAGGER_MS: u64 = 18;
+pub const TILE_MAX_STAGGER_MS: u64 = 120;
 pub const TILE_RISE: f32 = 10.0;
 
 /// Placeholder from the right, strip from the left, both landing just
 /// behind the bar they sit in.
-pub const SLIDE_MS: u64 = 800;
-pub const SLIDE_DELAY_MS: u64 = 90;
-pub const SLIDE_STAGGER_MS: u64 = 40;
-pub const SLIDE_MAX_STAGGER_MS: u64 = 280;
+pub const SLIDE_MS: u64 = 360;
+pub const SLIDE_DELAY_MS: u64 = 30;
+pub const SLIDE_STAGGER_MS: u64 = 20;
+pub const SLIDE_MAX_STAGGER_MS: u64 = 100;
 pub const PLACEHOLDER_SHIFT: f32 = 20.0;
 pub const STRIP_SHIFT: f32 = -18.0;
 
@@ -73,8 +78,29 @@ pub const ICON_SHIFT: f32 = 2.0;
 
 /// Glyph bounce, the stand-in for symbolEffect(.bounce).
 pub const BOUNCE_MS: u64 = 460;
+
 pub const BOUNCE_SCALE: f32 = 1.18;
 pub const BOUNCE_PEAK: f32 = 0.38;
+
+/// The search field's snowman as the bar spawns: it zooms up and settles
+/// back while it shakes side to side. macOS turns it; text cannot turn here,
+/// so it shakes by whole pixels instead.
+pub const SNOWMAN_MS: u64 = 300;
+pub const SNOWMAN_ZOOM: f32 = 1.35;
+/// Where the zoom peaks, as the macOS spring does.
+pub const SNOWMAN_PEAK: f32 = 0.32;
+pub const SNOWMAN_SHAKE: f32 = 3.0;
+pub const SNOWMAN_SWINGS: f32 = 2.5;
+
+/// The snowman's size share at `t`.
+pub fn snowman_zoom(t: f32) -> f32 {
+    1.0 + (SNOWMAN_ZOOM - 1.0) * hump(t, SNOWMAN_PEAK)
+}
+
+/// The snowman's sideways shake at `t`, dying out by the end.
+pub fn snowman_shake(t: f32) -> f32 {
+    (SNOWMAN_SHAKE * (std::f32::consts::TAU * SNOWMAN_SWINGS * t).sin() * (1.0 - t)).round()
+}
 
 /// A pressed tile dips, 45% of the way through.
 pub const PRESS_MS: u64 = 180;
@@ -234,8 +260,15 @@ mod tests {
 
     #[test]
     fn strip_tiles_wait_their_turn_up_to_the_cap() {
-        assert_eq!(slide_delay(0), Duration::from_millis(90));
-        assert_eq!(slide_delay(2), Duration::from_millis(170));
-        assert_eq!(slide_delay(20), Duration::from_millis(370));
+        let millis = Duration::from_millis;
+        assert_eq!(slide_delay(0), millis(SLIDE_DELAY_MS));
+        assert_eq!(
+            slide_delay(2),
+            millis(SLIDE_DELAY_MS + 2 * SLIDE_STAGGER_MS)
+        );
+        assert_eq!(
+            slide_delay(20),
+            millis(SLIDE_DELAY_MS + SLIDE_MAX_STAGGER_MS)
+        );
     }
 }

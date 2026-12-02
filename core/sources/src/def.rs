@@ -192,6 +192,10 @@ pub enum Producer {
     /// Rows from a command that stays alive and speaks frames, so what it
     /// shows can change without a reload. See `crate::connect`.
     Connect { command: String },
+    /// Not rows at all: a verb the connector that owns the selected row is
+    /// asked to plan and then run. The action menu reaches it through `then`
+    /// or `applies`, exactly as it reaches a `do` block.
+    Ask { verb: String },
     /// Rows from a command's stdout.
     Run {
         command: String,
@@ -209,6 +213,7 @@ impl Producer {
             Self::File { .. } => KEY_FILE,
             Self::Connect { .. } => KEY_CONNECT,
             Self::Run { .. } => KEY_RUN,
+            Self::Ask { .. } => KEY_ASK,
         }
     }
 }
@@ -218,6 +223,7 @@ pub(crate) const KEY_DIR: &str = "dir";
 pub(crate) const KEY_FILE: &str = "file";
 pub(crate) const KEY_RUN: &str = "run";
 pub(crate) const KEY_CONNECT: &str = "connect";
+pub(crate) const KEY_ASK: &str = "ask";
 /// Not a producer: the key that makes a `do` block an action on rows it did
 /// not produce.
 pub(crate) const KEY_APPLIES: &str = "applies";
@@ -303,10 +309,10 @@ pub struct Block {
     /// A yes/no question asked before this block performs anything. Destructive
     /// steps get one, because a launcher makes Enter on the wrong row cheap.
     pub confirm: Option<String>,
-    /// A quick-action control this block's rows carry. The platform table
-    /// names the panes a control hangs from; this is how a declaration names
-    /// one for rows no catalog knows about.
-    pub control: Option<String>,
+    /// A control this block's rows carry, supplied by the declaration rather
+    /// than borrowed from the platform table. Its state and its press go to
+    /// whoever produced the row.
+    pub control: Option<Control>,
     /// The file this block was declared in, so the app can show it and reveal
     /// it. Set by the loader; parsing a string alone has no file to name.
     pub source_file: Option<String>,
@@ -320,6 +326,12 @@ impl Producer {
     pub fn is_bundle(&self) -> bool {
         matches!(self, Self::Bundle { .. })
     }
+
+    /// Acts on a row rather than making rows. A `do` block runs its own steps;
+    /// an `ask` block hands the verb to the connector that owns the row.
+    pub fn performs(&self) -> bool {
+        matches!(self, Self::Bundle { .. } | Self::Ask { .. })
+    }
 }
 
 impl Block {
@@ -327,12 +339,20 @@ impl Block {
         self.producer.is_bundle()
     }
 
+    /// Acts on a row rather than making rows.
+    pub fn performs(&self) -> bool {
+        self.producer.performs()
+    }
+
     /// True when this block only makes sense against a selected row, because
     /// what it produces refers to one. Such a block is reachable through another
     /// block's `then`, never as a top-level row: running `make -C {path} deploy`
     /// with nothing selected would substitute an empty path.
     pub fn needs_row(&self) -> bool {
-        self.builds_rows_ahead_but_wants_an_arg()
+        // A verb names no command to scan for placeholders, but it is only
+        // ever about a selected row, so it is never a top-level row either.
+        matches!(self.producer, Producer::Ask { .. })
+            || self.builds_rows_ahead_but_wants_an_arg()
             || self
                 .producer_text()
                 .iter()
@@ -372,6 +392,8 @@ impl Block {
             Producer::Dir { roots, .. } => roots.iter().map(String::as_str).collect(),
             Producer::File { path, .. } => vec![path.as_str()],
             Producer::Connect { command } => vec![command.as_str()],
+            // A verb names no row of its own: the connector is given the row.
+            Producer::Ask { .. } => Vec::new(),
             Producer::Run { command, cwd, .. } => {
                 let mut text = vec![command.as_str()];
                 text.extend(cwd.as_deref());
@@ -379,6 +401,45 @@ impl Block {
             }
         }
     }
+}
+
+/// A nameless control is a dead one: nothing to ask the connector for and
+/// nothing to put on the pane, so it is dropped the way a blank `confirm` is.
+/// A `#` is refused instead of dropped, because an id is addressed as
+/// `<block>#<control>`: one inside the id would split back into a block that
+/// does not exist, and the press would vanish with a puzzling reason.
+fn control(raw: Option<Control>) -> Result<Option<Control>, String> {
+    let Some(control) = raw.filter(|c| !c.id.trim().is_empty() && !c.title.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    if control.id.contains('#') {
+        return Err(format!("control id \"{}\" cannot contain '#'", control.id));
+    }
+    Ok(Some(control))
+}
+
+/// A control a declaration supplies. `id` is namespaced by the manifest the
+/// same way a block is, so one app cannot name another's.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Control {
+    pub id: String,
+    #[serde(default)]
+    pub kind: ControlKind,
+    pub title: String,
+    /// Captions for a toggle. Ignored by a button.
+    #[serde(default)]
+    pub on: Option<String>,
+    #[serde(default)]
+    pub off: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlKind {
+    #[default]
+    Toggle,
+    Button,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -391,7 +452,7 @@ struct RawBlock {
     scope: Option<bool>,
     preview: Option<String>,
     confirm: Option<String>,
-    control: Option<String>,
+    control: Option<Control>,
 
     #[serde(rename = "do")]
     steps: Option<Vec<String>>,
@@ -412,6 +473,7 @@ struct RawBlock {
 
     run: Option<String>,
     connect: Option<String>,
+    ask: Option<String>,
     cwd: Option<String>,
     timeout: Option<String>,
     format: Option<RowFormat>,
@@ -443,6 +505,11 @@ pub fn parse_file(contents: &str) -> Result<ParsedFile, String> {
 
     let mut parsed = ParsedFile::default();
     for (id, block) in table {
+        // The one top-level name that is not a block: the values the example
+        // asks the installer for. Read by `crate::setup`, skipped here.
+        if id == crate::setup::KEY_SETUP {
+            continue;
+        }
         let Some(block) = block.as_table() else {
             parsed.problems.push(format!(
                 "[{id}] must be a table, like [{id}]\\nname = \"…\""
@@ -494,25 +561,28 @@ fn build(id: &str, raw: RawBlock) -> Result<Block, String> {
     }
     let producer = producer_from(&raw)?;
 
+    // Empty means undeclared, so the user's global tool takes it: how an
+    // example leaves `edit` for an installer to fill in or leave alone.
+    let declared = |verb: Option<String>| verb.filter(|command| !command.trim().is_empty());
     let verbs = Verbs {
-        open: raw.open,
-        edit: raw.edit,
-        terminal: raw.terminal,
-        reveal: raw.reveal,
+        open: declared(raw.open),
+        edit: declared(raw.edit),
+        terminal: declared(raw.terminal),
+        reveal: declared(raw.reveal),
     };
     // A bundle IS the action, so a verb on it would be a second, hidden meaning
     // for Enter.
-    if producer.is_bundle() && !verbs.is_empty() {
+    if producer.performs() && !verbs.is_empty() {
         return Err(format!(
-            "a `{KEY_DO}` block performs its own steps, so it cannot also declare open/edit/terminal/reveal"
+            "a `{KEY_DO}` or `{KEY_ASK}` block acts on a row, so it cannot also declare open/edit/terminal/reveal"
         ));
     }
 
     // Reported rather than ignored: a scope with no rows to narrow would do
     // nothing, and silently doing nothing is how a declaration goes unnoticed.
-    if producer.is_bundle() && raw.scope.unwrap_or(false) {
+    if producer.performs() && raw.scope.unwrap_or(false) {
         return Err(format!(
-            "`{KEY_SCOPE}` narrows a block's own rows, and a `{KEY_DO}` block makes none"
+            "`{KEY_SCOPE}` narrows a block's own rows, and a `{KEY_DO}` or `{KEY_ASK}` block makes none"
         ));
     }
 
@@ -548,7 +618,7 @@ fn build(id: &str, raw: RawBlock) -> Result<Block, String> {
         scope: raw.scope.unwrap_or(false),
         preview: raw.preview,
         confirm: raw.confirm.filter(|question| !question.trim().is_empty()),
-        control: raw.control.filter(|control| !control.trim().is_empty()),
+        control: control(raw.control)?,
         source_file: None,
         unknown_keys: raw.extra.keys().cloned().collect(),
     })
@@ -644,6 +714,7 @@ fn producer_from(raw: &RawBlock) -> Result<Producer, String> {
         (KEY_FILE, raw.file.is_some()),
         (KEY_RUN, raw.run.is_some()),
         (KEY_CONNECT, raw.connect.is_some()),
+        (KEY_ASK, raw.ask.is_some()),
     ]
     .into_iter()
     .filter_map(|(key, present)| present.then_some(key))
@@ -651,7 +722,7 @@ fn producer_from(raw: &RawBlock) -> Result<Producer, String> {
 
     match declared.as_slice() {
         [] => Err(format!(
-            "needs one of {KEY_DO}, {KEY_DIR}, {KEY_FILE}, {KEY_RUN}, or {KEY_CONNECT}"
+            "needs one of {KEY_DO}, {KEY_DIR}, {KEY_FILE}, {KEY_RUN}, {KEY_CONNECT}, or {KEY_ASK}"
         )),
         [KEY_DO] => {
             let steps: Vec<String> = raw
@@ -677,6 +748,13 @@ fn producer_from(raw: &RawBlock) -> Result<Producer, String> {
             path: raw.file.clone().unwrap_or_default(),
             format: raw.format.unwrap_or_default(),
         }),
+        [KEY_ASK] => {
+            let verb = raw.ask.clone().unwrap_or_default();
+            if verb.trim().is_empty() {
+                return Err(format!("`{KEY_ASK}` needs a verb"));
+            }
+            Ok(Producer::Ask { verb })
+        }
         [KEY_CONNECT] => {
             let command = raw.connect.clone().unwrap_or_default();
             if command.trim().is_empty() {
@@ -786,6 +864,16 @@ edit = "nvim {path}"
             block.verbs.declared(),
             [("open", "open {path}"), ("edit", "nvim {path}")]
         );
+    }
+
+    #[test]
+    fn an_empty_verb_leaves_the_action_to_the_global_tool() {
+        let block = one(r#"
+[projects]
+dir  = "~/dev"
+edit = ""
+"#);
+        assert!(block.verbs.declared().is_empty());
     }
 
     #[test]
@@ -984,6 +1072,42 @@ dir = "~/notes"
     }
 
     #[test]
+    fn a_control_carries_its_kind_and_captions() {
+        let block = one(
+            "[notes]\nconnect = \"c\"\ncontrol = { id = \"lamp\", title = \"Lamp\", on = \"Lit\" }\n",
+        );
+        let control = block.control.expect("a control");
+        assert_eq!(control.kind, ControlKind::Toggle, "a toggle by default");
+        assert_eq!(control.on.as_deref(), Some("Lit"));
+        assert_eq!(control.off, None);
+    }
+
+    #[test]
+    fn a_nameless_control_is_no_control() {
+        // Nothing to ask the connector for and nothing to put on the pane.
+        assert!(
+            one("[notes]\nconnect = \"c\"\ncontrol = { id = \" \", title = \"Lamp\" }\n")
+                .control
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_control_id_holding_a_hash_is_refused() {
+        // It is addressed as `<block>#<control>`, so one inside the id splits
+        // back into a block that does not exist and the press goes nowhere.
+        let parsed =
+            parse_file("[notes]\nconnect = \"c\"\ncontrol = { id = \"a#b\", title = \"B\" }\n")
+                .unwrap();
+        assert!(parsed.blocks.is_empty());
+        assert!(
+            parsed.problems[0].contains("cannot contain"),
+            "{:?}",
+            parsed.problems
+        );
+    }
+
+    #[test]
     fn a_producer_emitting_json_is_not_mistaken_for_one_that_needs_a_row() {
         // Every brace used to count as a placeholder, so a `run` command that
         // printed JSON was read as "only meaningful against a selected row" and
@@ -1107,6 +1231,17 @@ run = "git -C {path} branch"
         // A fixed directory names no row, so the block stands on its own.
         let fixed = one("[scripts]\nrun = \"npm run\"\ncwd = \"~/dev/look\"\n");
         assert!(!fixed.needs_row());
+    }
+
+    #[test]
+    fn a_setup_table_is_not_read_as_a_block() {
+        let parsed = parse_file(
+            "[a]\ndo = [\"true\"]\n\n[[setup]]\nlabel = \"L\"\nblock = \"a\"\nkey = \"do\"\n",
+        )
+        .expect("parses");
+        assert_eq!(parsed.blocks.len(), 1);
+        assert_eq!(parsed.blocks[0].id, "a");
+        assert!(parsed.problems.is_empty(), "{:?}", parsed.problems);
     }
 
     #[test]

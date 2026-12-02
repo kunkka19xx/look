@@ -24,11 +24,46 @@ struct SearchInputBar: View {
         /// Matches where `NSTextField` starts drawing its own text, so the
         /// placeholder does not shift sideways as soon as you type.
         static let placeholderLeadingInset: CGFloat = 2
+        static let snowman = "☃️"
+        /// A touch larger than the glass it replaces, so the emoji's detail reads.
+        static let snowmanFontSize: CGFloat = 17
+    }
+
+    /// Plain search with the decorations on: the other icons say
+    /// which mode the bar is in, so they stay.
+    private var showsSnowman: Bool {
+        breadcrumb == nil && !isCommandMode && !isAIMode && themeStore.showsChristmasDecorations()
     }
 
     /// Command mode wins the bar's identity (see the icon below), so the badge
     /// steps aside rather than sitting next to the `/command` capsule.
     private var showsBetaBadge: Bool { isAIMode && !isCommandMode }
+
+    @ViewBuilder
+    private var snowman: some View {
+        let glyph = Text(Layout.snowman)
+            .font(.system(size: Layout.snowmanFontSize))
+            .accessibilityHidden(true)
+        if reducesMotion {
+            glyph
+        } else {
+            glyph.keyframeAnimator(initialValue: Motion.Snowman.Pose(), trigger: revealToken) { content, pose in
+                content
+                    .scaleEffect(pose.scale)
+                    .rotationEffect(.degrees(pose.angle))
+            } keyframes: { _ in
+                KeyframeTrack(\.scale) {
+                    SpringKeyframe(Motion.Snowman.peakScale, duration: Motion.Snowman.zoomInSeconds)
+                    SpringKeyframe(1, duration: Motion.Snowman.settleSeconds)
+                }
+                KeyframeTrack(\.angle) {
+                    for angle in Motion.Snowman.shakeAngles {
+                        LinearKeyframe(angle, duration: Motion.Snowman.shakeStepSeconds)
+                    }
+                }
+            }
+        }
+    }
 
     private var placeholderText: String {
         if breadcrumb != nil {
@@ -43,19 +78,24 @@ struct SearchInputBar: View {
         return themeStore.searchPlaceholder
     }
 
+    @Environment(\.reducesMotion) private var reducesMotion
+
     var body: some View {
         HStack(spacing: 8) {
-            Image(
-                systemName: breadcrumb != nil
-                    ? "chevron.right"
-                    : (isCommandMode ? "terminal" : (isAIMode ? "sparkles" : "magnifyingglass"))
-            )
-            .foregroundStyle(
-                isCommandMode || isAIMode || breadcrumb != nil
-                    ? themeStore.accentColor() : themeStore.secondaryTextColor()
-            )
-            .contentTransition(.symbolEffect(.replace))
-            .symbolEffect(.bounce, value: revealToken)
+            if showsSnowman {
+                snowman
+            } else {
+                Image(
+                    systemName: breadcrumb != nil
+                        ? "chevron.right"
+                        : (isCommandMode ? "terminal" : (isAIMode ? "sparkles" : "magnifyingglass"))
+                )
+                .foregroundStyle(
+                    isCommandMode || isAIMode || breadcrumb != nil
+                        ? themeStore.accentColor() : themeStore.secondaryTextColor()
+                )
+                .contentTransition(.symbolEffect(.replace))
+            }
 
             if let breadcrumb {
                 Text(breadcrumb)
@@ -80,33 +120,33 @@ struct SearchInputBar: View {
                 allowsMultiline: isAIMode,
                 onSubmit: onSubmit
             )
-                // The field's own placeholder is empty, so it would otherwise
-                // reach VoiceOver unnamed. A placeholder configured away
-                // still leaves the field a name.
-                .accessibilityLabel(placeholderText.isEmpty ? "Search" : placeholderText)
-                .frame(maxWidth: .infinity)
-                .overlay(alignment: .leading) {
-                    if text.isEmpty {
-                        Text(placeholderText)
-                            .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize)))
-                            .foregroundStyle(themeStore.placeholderTextColor())
-                            .lineLimit(1)
-                            .padding(.leading, Layout.placeholderLeadingInset)
-                            .allowsHitTesting(false)
-                            // Decorative: the field above carries the name.
-                            // `allowsHitTesting` does not remove it from the
-                            // accessibility tree.
-                            .accessibilityHidden(true)
-                            .placeholderReveal(token: revealToken)
-                    }
+            // The field's own placeholder is empty, so it would otherwise
+            // reach VoiceOver unnamed. A placeholder configured away
+            // still leaves the field a name.
+            .accessibilityLabel(placeholderText.isEmpty ? "Search" : placeholderText)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) {
+                if text.isEmpty {
+                    Text(placeholderText)
+                        .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize)))
+                        .foregroundStyle(themeStore.placeholderTextColor())
+                        .lineLimit(1)
+                        .padding(.leading, Layout.placeholderLeadingInset)
+                        .allowsHitTesting(false)
+                        // Decorative: the field above carries the name.
+                        // `allowsHitTesting` does not remove it from the
+                        // accessibility tree.
+                        .accessibilityHidden(true)
                 }
+            }
 
             if showsBetaBadge {
                 Text("BETA")
                     .font(
                         themeStore.uiFont(
                             size: CGFloat(max(9, themeStore.settings.fontSize - 4)),
-                            weight: .semibold))
+                            weight: .semibold)
+                    )
                     .foregroundStyle(themeStore.accentColor().opacity(0.9))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -172,9 +212,13 @@ struct CommandListView: View {
                             .foregroundStyle(themeStore.accentColor())
                         VStack(alignment: .leading, spacing: 1) {
                             Text("/\(command.title)")
-                                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
+                                .font(
+                                    themeStore.uiFont(
+                                        size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
                             Text(command.detail)
-                                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
+                                .font(
+                                    themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular)
+                                )
                                 .foregroundStyle(themeStore.secondaryTextColor())
                                 .lineLimit(1)
                         }
@@ -231,7 +275,7 @@ struct CommandInputBar: View {
                 focusesOnAppear: true,
                 onSubmit: onSubmit
             )
-                .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity)
 
             Text("/\(command.id)")
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .regular))
@@ -242,7 +286,8 @@ struct CommandInputBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(themeStore.controlFillColor(), in: RoundedRectangle(cornerRadius: themeStore.barRadius, style: .continuous))
+        .background(
+            themeStore.controlFillColor(), in: RoundedRectangle(cornerRadius: themeStore.barRadius, style: .continuous))
     }
 }
 
@@ -271,15 +316,20 @@ struct CommandHeaderBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(themeStore.controlFillColor(), in: RoundedRectangle(cornerRadius: themeStore.barRadius, style: .continuous))
+        .background(
+            themeStore.controlFillColor(), in: RoundedRectangle(cornerRadius: themeStore.barRadius, style: .continuous))
     }
 }
 
 struct ResultsListView: View {
+    typealias RowDigits = AppConstants.Launcher.ResultRowDigits
+
     let results: [LauncherResult]
     let selectedID: String?
     let pickedKeys: Set<String>
     let themeStore: ThemeStore
+    /// The top row in view, which ⌃1 opens. Reported as the list scrolls.
+    @Binding var firstRowInView: String?
     /// See `LauncherRowView.liveDetail`; shown on the selected row only.
     var selectedRowDetail: String? = nil
     let onSelect: (String) -> Void
@@ -289,10 +339,11 @@ struct ResultsListView: View {
     @Namespace private var selectionNamespace
 
     var body: some View {
+        let firstInView = RowDigits.firstInView(results, id: firstRowInView)
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 4) {
-                    ForEach(results) { result in
+                    ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
                         LauncherRowView(
                             result: result,
                             isSelected: selectedID == result.id,
@@ -300,6 +351,7 @@ struct ResultsListView: View {
                             isLast: result.id == results.last?.id,
                             selectionNamespace: selectionNamespace,
                             liveDetail: selectedID == result.id ? selectedRowDetail : nil,
+                            digit: RowDigits.digit(forRow: index, firstInView: firstInView),
                             onOpen: {
                                 onSelect(result.id)
                                 onOpen(result.id)
@@ -309,8 +361,15 @@ struct ResultsListView: View {
                         .id(result.id)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(2)
             }
+            .onScrollTargetVisibilityChange(idType: String.self, threshold: RowDigits.visibleThreshold) { ids in
+                let inView = Set(ids)
+                firstRowInView = results.first { inView.contains($0.id) }?.id
+            }
+            // A list shown again starts at its top, not where the last one was.
+            .onDisappear { firstRowInView = nil }
             .onChange(of: selectedID) { _, newID in
                 guard let newID else { return }
                 // No anchor, so this scrolls the minimum needed to bring the row
@@ -329,7 +388,9 @@ struct ResultsListView: View {
     }
 }
 
-struct PickedItemsPanel: View {
+/// The picks as pills over the results, each with its (x), then Open all
+/// and Clear; the preview column stays with the selection.
+struct PickedPillsBar: View {
     let pickedKeys: [String]
     let pickedByKey: [String: LauncherResult]
     let themeStore: ThemeStore
@@ -337,73 +398,85 @@ struct PickedItemsPanel: View {
     let onClearAll: () -> Void
     let onOpenAll: () -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Picked (\(pickedKeys.count))")
-                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .semibold))
-                    .foregroundStyle(themeStore.fontColor())
-                Spacer()
-                Button(action: onOpenAll) {
-                    HStack(spacing: 6) {
-                        Text("Open all")
-                        Text("⇧↵")
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(themeStore.controlFillColor(), in: RoundedRectangle(cornerRadius: themeStore.microRadius, style: .continuous))
-                            .foregroundStyle(themeStore.mutedTextColor())
-                    }
-                    .font(themeStore.uiFont(size: CGFloat(max(10, themeStore.settings.fontSize - 3)), weight: .regular))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(themeStore.accentColor())
-                Button(action: onClearAll) {
-                    Text("Clear all")
-                        .font(themeStore.uiFont(size: CGFloat(max(10, themeStore.settings.fontSize - 3)), weight: .regular))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(themeStore.secondaryTextColor())
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
+    private enum Layout {
+        static let barSpacing: CGFloat = 8
+        static let barPaddingX: CGFloat = 8
+        static let barPaddingBottom: CGFloat = 4
+        static let pillSpacing: CGFloat = 6
+        static let pillIcon: CGFloat = 14
+        static let pillTitleMaxWidth: CGFloat = 180
+        static let chordPaddingX: CGFloat = 5
+        static let chordPaddingY: CGFloat = 1
+        static let fontSizeDrop: Double = 2
+        static let minFontSize: Double = 10
+    }
 
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(pickedKeys, id: \.self) { key in
-                        if let r = pickedByKey[key] {
-                            HStack(spacing: 8) {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: r.path))
-                                    .resizable()
-                                    .frame(width: 18, height: 18)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(r.title)
-                                        .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .medium))
-                                        .foregroundStyle(themeStore.fontColor())
-                                        .lineLimit(1)
-                                    Text(r.path)
-                                        .font(themeStore.uiFont(size: CGFloat(max(10, themeStore.settings.fontSize - 4)), weight: .regular))
-                                        .foregroundStyle(themeStore.mutedTextColor())
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                Spacer(minLength: 0)
-                                Button(action: { onRemove(key) }) {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(themeStore.mutedTextColor())
-                                }
-                                .buttonStyle(.borderless)
+    private var font: Font {
+        let size = max(Layout.minFontSize, themeStore.settings.fontSize - Layout.fontSizeDrop)
+        return themeStore.uiFont(size: CGFloat(size), weight: .regular)
+    }
+
+    var body: some View {
+        HStack(spacing: Layout.barSpacing) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: Layout.pillSpacing) {
+                        ForEach(pickedKeys, id: \.self) { key in
+                            if let result = pickedByKey[key] {
+                                pill(result, key: key).id(key)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(themeStore.controlFillColor(), in: RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous))
                         }
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 8)
+                .scrollIndicators(.hidden)
+                .onChange(of: pickedKeys.last) { _, last in
+                    guard let last else { return }
+                    withAnimation(Motion.Insert.animation) {
+                        proxy.scrollTo(last, anchor: .trailing)
+                    }
+                }
             }
+            Button(action: onOpenAll) {
+                HStack(spacing: Layout.pillSpacing) {
+                    Text("Open all (\(pickedKeys.count))")
+                    Text("⇧↵")
+                        .padding(.horizontal, Layout.chordPaddingX)
+                        .padding(.vertical, Layout.chordPaddingY)
+                        .background(
+                            themeStore.controlFillColor(),
+                            in: RoundedRectangle(cornerRadius: themeStore.microRadius, style: .continuous)
+                        )
+                        .foregroundStyle(themeStore.mutedTextColor())
+                }
+                .font(font)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(themeStore.accentColor())
+            .fixedSize()
+            Button(action: onClearAll) {
+                Text("Clear").font(font)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(themeStore.secondaryTextColor())
+            .fixedSize()
         }
-        .frame(minWidth: 220)
+        .padding(.horizontal, Layout.barPaddingX)
+        .padding(.bottom, Layout.barPaddingBottom)
+    }
+
+    private func pill(_ result: LauncherResult, key: String) -> some View {
+        RemovablePill(themeStore: themeStore, removeLabel: "Remove \(result.title)") {
+            onRemove(key)
+        } label: {
+            Image(nsImage: RowIconCache.icon(forFile: result.path))
+                .resizable()
+                .frame(width: Layout.pillIcon, height: Layout.pillIcon)
+            Text(result.title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: Layout.pillTitleMaxWidth, alignment: .leading)
+        }
+        .help(result.path)
     }
 }
 
@@ -608,10 +681,12 @@ struct RecentEmptyStateView: View {
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .medium))
                 .foregroundStyle(themeStore.secondaryTextColor())
 
-            Text("Open files/folders through Look, or download/create some - newest activity shows here. Type rc\"word to filter.")
-                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .regular))
-                .foregroundStyle(themeStore.secondaryTextColor())
-                .lineLimit(3)
+            Text(
+                "Open files/folders through Look, or download/create some - newest activity shows here. Type rc\"word to filter."
+            )
+            .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .regular))
+            .foregroundStyle(themeStore.secondaryTextColor())
+            .lineLimit(3)
 
             Spacer(minLength: 0)
         }

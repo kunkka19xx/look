@@ -1,6 +1,6 @@
 //! Focus and window control on niri via its own IPC socket.
 //!
-//! niri exposes a line-oriented JSON protocol on `$NIRI_SOCKET`: write one
+//! niri exposes a line-oriented JSON protocol on its socket (see `wm::ipc`): write one
 //! serialised request, read one reply. Talking to the socket directly avoids
 //! spawning `niri msg` per call, and unlike the generic
 //! `wlr-foreign-toplevel` `activate` request, `FocusWindow` also scrolls the
@@ -17,7 +17,7 @@ use std::time::Duration;
 /// where blocking the caller would freeze the launcher.
 const IPC_TIMEOUT: Duration = Duration::from_millis(300);
 
-/// `app_id` niri sees for Look's own window (matches the Tauri identifier).
+/// `app_id` niri sees for Look's own window (the one the shell sets).
 const SELF_APP_ID: &str = "lookapp";
 
 /// How long to wait for niri to map Look's toplevel after `show()`.
@@ -45,8 +45,7 @@ pub struct Timestamp {
 }
 
 fn request(payload: &serde_json::Value) -> Option<serde_json::Value> {
-    let path = std::env::var_os("NIRI_SOCKET")?;
-    let stream = UnixStream::connect(path).ok()?;
+    let stream = UnixStream::connect(super::wm::niri_socket()?).ok()?;
     stream.set_read_timeout(Some(IPC_TIMEOUT)).ok()?;
     stream.set_write_timeout(Some(IPC_TIMEOUT)).ok()?;
 

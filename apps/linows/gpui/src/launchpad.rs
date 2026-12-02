@@ -1,12 +1,11 @@
 //! The home launchpad: the bento the empty query shows, drawn from the shared
 //! catalog (`core/qactions`, or the user's `~/.look/super-actions.toml`) the
-//! way `superactions.js` and the macOS `EmptyStateLaunchpadView` draw it.
+//! way the macOS `EmptyStateLaunchpadView` draws it.
 //! Live state comes from the backend adapters off the UI thread; a press
 //! flips the tile at once and the adapter's answer reconciles it.
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,10 +26,12 @@ use linows_backend::qactions::{
 use linows_backend::weather::{self, WeatherSnapshot};
 use linows_backend::{lunar, sysinfo, todo};
 
+use crate::banner::Message;
 use crate::bg;
 use crate::confirm::CONFIRM_FALLBACK;
 use crate::glyphs;
 use crate::icons;
+use crate::launcher;
 use crate::motion;
 use crate::pomo;
 use crate::theme::{self, Theme};
@@ -100,7 +101,7 @@ const NOTICE_OK: f32 = 1.2;
 const NOTICE_INFO: f32 = 2.2;
 const NOTICE_ERROR: f32 = 1.6;
 /// Long enough to read a config error, which is longer than a toast.
-const NOTICE_WARNING: f32 = 5.0;
+pub(crate) const NOTICE_WARNING: f32 = 5.0;
 
 const PLACEHOLDER: &str = "--";
 const TEMP_PLACEHOLDER: &str = "--°";
@@ -114,8 +115,6 @@ const UPTIME: &str = "Uptime";
 const PLAYPAUSE: &str = "playpause";
 const NEXT: &str = "next";
 const PREVIOUS: &str = "previous";
-/// The todo store keys days like this.
-const DAY_KEY: &str = "%Y-%m-%d";
 const TIME_FORMAT: &str = "%H:%M";
 /// "Mon, Oct 6", what the webview's short locale date gives.
 const DATE_FORMAT: &str = "%a, %b %-d";
@@ -126,6 +125,17 @@ pub struct Notice {
     pub text: String,
     pub tone: Tone,
     pub seconds: f32,
+    pub copy: Option<String>,
+}
+
+impl Notice {
+    pub fn message(&self) -> Message {
+        Message {
+            text: self.text.clone(),
+            tone: self.tone,
+            copy: self.copy.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -149,13 +159,6 @@ struct Control {
     reason: Option<String>,
 }
 
-#[derive(Default)]
-struct TodoToday {
-    done: usize,
-    total: usize,
-    open: Vec<String>,
-}
-
 /// What the L slot shows, by priority: a running Pomodoro, today's open
 /// tasks, the clock.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -174,10 +177,48 @@ const POMO_SUB_MARGIN: f32 = 6.0;
 const SLOT_TIME_LINE_HEIGHT: f32 = 1.05;
 const POMO_ARTIST: &str = "Pomodoro";
 
+/// Diagnostics last shown on a live launchpad. A valid drawing is stored
+/// empty, so the same mistake can be reported again after it is fixed.
+#[derive(Default)]
+struct DeliveredWarnings(Vec<String>);
+
+impl DeliveredWarnings {
+    /// The banner line for a set that has not been shown, remembering it
+    /// either way. A repeat is quiet. Nothing to show also clears what was
+    /// remembered.
+    fn deliver(&mut self, warnings: &[String]) -> Option<String> {
+        if self.0.as_slice() == warnings {
+            return None;
+        }
+        self.record(warnings)
+    }
+
+    /// The banner line, repeat or not: the reload chord asked to hear it.
+    fn record(&mut self, warnings: &[String]) -> Option<String> {
+        self.0 = warnings.to_vec();
+        let (first, rest) = warnings.split_first()?;
+        Some(if rest.is_empty() {
+            first.clone()
+        } else {
+            format!("{first} (+{} more)", rest.len())
+        })
+    }
+}
+
 /// The layout survives the window, so a summon never waits on the file.
 static LAYOUT: Mutex<Option<Arc<LayoutPayload>>> = Mutex::new(None);
-/// A broken drawing is reported once per process, not once per summon.
-static WARNED: AtomicBool = AtomicBool::new(false);
+/// A warning counts as delivered only when a live launchpad shows it.
+static DELIVERED: Mutex<DeliveredWarnings> = Mutex::new(DeliveredWarnings(Vec::new()));
+
+/// The summarised line as a banner, with every warning behind its Copy
+/// button: the banner is not a log, and the rest are only on stderr.
+fn warning_message(text: String, warnings: &[String]) -> Message {
+    Message {
+        text,
+        tone: Tone::Warning,
+        copy: Some(warnings.join("\n")),
+    }
+}
 
 fn cached_layout() -> Option<Arc<LayoutPayload>> {
     LAYOUT.lock().unwrap_or_else(|p| p.into_inner()).clone()
@@ -201,12 +242,14 @@ pub struct Launchpad {
     last_internal: bool,
     lunar: Option<LunarDate>,
     lunar_day: Option<NaiveDate>,
-    todo: TodoToday,
+    todo: crate::todo::Today,
     task_cursor: usize,
     /// None until the first read; a tile with no entry after that is hidden.
     custom: Option<HashMap<String, TileValue>>,
     /// Decoded user icons by data URL.
     images: HashMap<String, Option<Arc<Image>>>,
+    /// Decoded user SVGs by data URL, the bytes the element takes.
+    vectors: HashMap<String, Option<Arc<[u8]>>>,
     /// The destructive tile awaiting its second press.
     confirm: Option<String>,
     _confirm_timer: Option<Task<()>>,
@@ -252,17 +295,18 @@ impl Launchpad {
             last_internal: false,
             lunar: None,
             lunar_day: None,
-            todo: TodoToday::default(),
+            todo: crate::todo::Today::default(),
             task_cursor: 0,
             custom: None,
             images: HashMap::new(),
+            vectors: HashMap::new(),
             confirm: None,
             _confirm_timer: None,
             applying: false,
             token: 0,
             shown: true,
             pressed: None,
-            bar: cx.new(|_| TransitionState::new(0.0)),
+            bar: cx.new(|_| motion::rest(0.0)),
             bar_fill: 0.0,
             slot_since: None,
             slot_opacity: 1.0,
@@ -285,6 +329,7 @@ impl Launchpad {
         self.shown = shown;
         if shown {
             self.refresh_all(cx);
+            self.report_warnings(cx);
         } else {
             self.clear_confirm(cx);
         }
@@ -361,40 +406,69 @@ impl Launchpad {
     fn load_layout(&mut self, cx: &mut Context<Self>) {
         let token = self.token;
         cx.spawn(async move |this, cx| {
-            let fresh = bg::blocking(move || {
-                let layout = Arc::new(qactions::launchpad_layout());
-                let warnings = if WARNED.swap(true, Ordering::Relaxed) {
-                    Vec::new()
-                } else {
-                    qactions::launchpad_warnings()
-                };
-                (layout, warnings)
-            })
-            .get()
-            .await;
+            // Delivery is decided on the live launchpad, from this one read.
+            let fresh = bg::blocking(qactions::launchpad_layout).get().await;
             let _ = this.update(cx, |this, cx| {
-                let (layout, warnings) = fresh;
-                *LAYOUT.lock().unwrap_or_else(|p| p.into_inner()) = Some(layout.clone());
-                let first = this.layout.is_none();
-                if first || this.layout.as_deref() != Some(&layout) {
-                    this.layout = Some(layout);
-                    this.clear_confirm(cx);
-                    if first || this.token == token {
-                        this.refresh_all(cx);
-                    }
-                    cx.notify();
-                }
-                if let Some((first, rest)) = warnings.split_first() {
-                    let text = if rest.is_empty() {
-                        first.clone()
-                    } else {
-                        format!("{first} (+{} more)", rest.len())
-                    };
-                    this.notify(text, Tone::Warning, NOTICE_WARNING, cx);
-                }
+                this.apply_layout(Arc::new(fresh), token, cx);
+                this.report_warnings(cx);
             });
         })
         .detach();
+    }
+
+    /// The reload chord: the drawing was read again off the UI thread and is
+    /// applied here. Its warnings come back as the caller's one reload
+    /// banner, repeat or not, and count as delivered.
+    pub fn reloaded(&mut self, layout: LayoutPayload, cx: &mut Context<Self>) -> Option<Message> {
+        let layout = Arc::new(layout);
+        self.apply_layout(layout.clone(), self.token, cx);
+        DELIVERED
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .record(&layout.warnings)
+            .map(|text| warning_message(text, &layout.warnings))
+    }
+
+    /// A fresh read replaces the cache and, when the tiles moved, the grid.
+    /// `token` is the refresh generation at the read; a later refresh has
+    /// already covered the new tiles.
+    fn apply_layout(&mut self, layout: Arc<LayoutPayload>, token: u64, cx: &mut Context<Self>) {
+        *LAYOUT.lock().unwrap_or_else(|p| p.into_inner()) = Some(layout.clone());
+        let first = self.layout.is_none();
+        if first || self.layout.as_deref() != Some(&layout) {
+            self.layout = Some(layout);
+            self.clear_confirm(cx);
+            if first || self.token == token {
+                self.refresh_all(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Announces the drawing's warnings only while the bento is on screen. A
+    /// clean drawing clears what was remembered even when hidden, so the same
+    /// mistake made again is reported again.
+    fn report_warnings(&mut self, cx: &mut Context<Self>) {
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        let visible = self.shown && launcher::launchpad_shown(&theme::get());
+        if !visible && !layout.warnings.is_empty() {
+            return;
+        }
+        let text = DELIVERED
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .deliver(&layout.warnings);
+        if let Some(text) = text {
+            let message = warning_message(text, &layout.warnings);
+            cx.emit(Notice {
+                text: message.text,
+                tone: message.tone,
+                seconds: NOTICE_WARNING,
+                copy: message.copy,
+            });
+        }
     }
 
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
@@ -430,17 +504,7 @@ impl Launchpad {
                 cx,
                 || todo::todo_list().unwrap_or_default(),
                 |this, tasks, _| {
-                    let today = Local::now().format(DAY_KEY).to_string();
-                    let mine: Vec<_> = tasks.into_iter().filter(|t| t.due_date == today).collect();
-                    this.todo = TodoToday {
-                        done: mine.iter().filter(|t| t.done).count(),
-                        total: mine.len(),
-                        open: mine
-                            .into_iter()
-                            .filter(|t| !t.done)
-                            .map(|t| t.name)
-                            .collect(),
-                    };
+                    this.todo = crate::todo::Today::of(tasks);
                     this.task_cursor = 0;
                 },
             );
@@ -795,6 +859,7 @@ impl Launchpad {
             text,
             tone,
             seconds,
+            copy: None,
         });
     }
 
@@ -994,7 +1059,7 @@ impl Launchpad {
             .border_color(border)
             .shadow(th.card_shadow())
             .rounded(px(radius))
-            .children(crate::launcher::backdrop_layer(radius, th))
+            .children(crate::launcher::backdrop_layers(radius, th))
             .children(wash.map(|wash| {
                 div()
                     .absolute()
@@ -1562,8 +1627,8 @@ impl Launchpad {
     }
 
     /// A user icon: one of the shell's glyph names, or a file the backend
-    /// inlined as a data URL. An SVG goes through the asset source so it takes
-    /// the tile's colour like the glyphs beside it; a raster draws as it is.
+    /// inlined as a data URL. An SVG is handed over as bytes so it takes the
+    /// tile's colour like the glyphs beside it; a raster draws as it is.
     fn custom_icon(
         &mut self,
         index: usize,
@@ -1576,9 +1641,14 @@ impl Launchpad {
             return Some(bouncing(index, glyph(path, size, colour)));
         }
         if name.starts_with(glyphs::INLINE_SVG_PREFIX) {
+            let bytes = self
+                .vectors
+                .entry(name.to_string())
+                .or_insert_with(|| glyphs::inline_svg(name).map(Arc::from))
+                .clone()?;
             return Some(
                 svg()
-                    .path(SharedString::from(name.to_string()))
+                    .data(&bytes)
                     .size(px(size))
                     .text_color(colour)
                     .flex_shrink_0()
@@ -1655,7 +1725,7 @@ fn glyph(path: &'static str, size: f32, colour: Rgba) -> gpui::Svg {
         .flex_shrink_0()
 }
 
-/// The glyph a built-in control wears, keyed as `superactions.js` keys them.
+/// The glyph a built-in control wears, keyed by action id.
 fn glyph_for(action_id: &str) -> &'static str {
     match action_id {
         action_id::BLUETOOTH => glyphs::BLUETOOTH,
@@ -1782,5 +1852,44 @@ mod tests {
     fn user_tiles_may_name_the_built_in_glyphs() {
         assert_eq!(named_glyph("battery"), Some(glyphs::BATTERY));
         assert_eq!(named_glyph("data:image/svg+xml;base64,"), None);
+    }
+
+    /// The decision `load_layout` applies once the launchpad is still alive.
+    /// A dropped entity never calls it, so the next live one can still report.
+    #[test]
+    fn a_new_warning_set_is_announced_and_a_repeat_is_not() {
+        let mut delivered = DeliveredWarnings::default();
+        // A valid first summon remembers nothing.
+        assert_eq!(delivered.deliver(&[]), None);
+
+        let ragged = vec![
+            "super-actions.toml row 2 has 6 tokens but row 1 has 5, using the default layout"
+                .to_string(),
+        ];
+        let shown = delivered.deliver(&ragged).expect("the invalid summon");
+        assert_eq!(shown, ragged[0]);
+        assert_eq!(
+            delivered.deliver(&ragged),
+            None,
+            "the same set does not nag"
+        );
+        assert_eq!(
+            delivered.record(&ragged).as_deref(),
+            Some(ragged[0].as_str()),
+            "a reload repeats it on request"
+        );
+
+        let other = vec![
+            "super-actions.toml is not valid TOML, using the default layout".to_string(),
+            "super-actions.toml has no `layout` drawing, using the default layout".to_string(),
+        ];
+        assert_eq!(
+            delivered.deliver(&other).as_deref(),
+            Some("super-actions.toml is not valid TOML, using the default layout (+1 more)")
+        );
+
+        // Fixed, then broken the same way: the warning comes back.
+        assert_eq!(delivered.deliver(&[]), None);
+        assert!(delivered.deliver(&ragged).is_some());
     }
 }

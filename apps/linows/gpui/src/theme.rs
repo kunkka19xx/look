@@ -1,7 +1,5 @@
-//! The look, resolved from `~/.look/config` the way `src/js/theme-defaults.js`
-//! and `src/css/theme.css` resolve it for the webview: a preset names the
-//! palette, the `ui_*` keys the user owns override it, and `custom` is the
-//! keys alone.
+//! The look, resolved from `~/.look/config`: a preset names the palette, the
+//! `ui_*` keys the user owns override it, and `custom` is the keys alone.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,6 +11,7 @@ use gpui::{
 use linows_backend::config::{self, LauncherLayout};
 use linows_backend::geometry;
 use linows_backend::highlight::TokenType;
+use linows_backend::look_snow::SNOW_AMOUNTS;
 use palette::IntoColor;
 
 pub const FONT_SIZE_DEFAULT: f32 = 14.0;
@@ -23,9 +22,8 @@ pub const TILE_VALUE_SIZE: f32 = 20.0;
 /// Starts at the 1440p rung, the size before the first fit.
 static WINDOW_SIZE: RwLock<(f32, f32)> = RwLock::new((1008.0, 672.0));
 
-/// The split size on the shared geometry ladder, so the panel is the one the
-/// Tauri shell opens on the same screen: 840x560 up to 1080 logical rows,
-/// growing to 1.3x past 1440.
+/// The split size on the shared geometry ladder: 840x560 up to 1080 logical
+/// rows, growing to 1.3x past 1440.
 pub fn fit_window(screen_h: f32) {
     let ratio = geometry::screen_ratio(screen_h.round() as u32, 1.0);
     let size = (
@@ -70,6 +68,10 @@ pub const INPUT_PADDING_Y: f32 = 14.0;
 pub const TOP_ROW_HEIGHT: f32 = 26.0;
 pub const SEARCH_GAP: f32 = 10.0;
 pub const SEARCH_ICON: f32 = 16.0;
+/// The snowman that stands in for the search glass, in a box the glass's
+/// size, drawn a touch larger so the emoji's detail reads.
+pub const SNOWMAN_BOX: f32 = SEARCH_ICON;
+pub const SNOWMAN_SIZE: f32 = 17.0;
 pub const ROW_HEIGHT: f32 = 48.0;
 pub const ROW_PADDING_X: f32 = 10.0;
 pub const ROW_SPACING: f32 = 4.0;
@@ -103,6 +105,7 @@ const DIVIDER_ALPHA: f32 = 0.32;
 pub const DEFAULT_THEME: &str = "kanagawa";
 /// Off unless the user turned it on, as the webview reads it.
 const LAUNCHPAD_KEY: &str = "super_actions_enabled";
+pub const ROW_DIGITS_KEY: &str = "row_digits";
 pub const CUSTOM_THEME: &str = "custom";
 const LAYOUT_KEY: &str = "layout";
 pub const BG_IMAGE_KEY: &str = "ui_bg_image";
@@ -116,6 +119,10 @@ pub const DEFAULT_BG_BLUR: f32 = 10.3;
 /// frozen copy of the wallpaper behind every window.
 pub const COMPOSITOR_BLUR_KEY: &str = "ui_compositor_blur";
 const ANIMATIONS_KEY: &str = "animations_enabled";
+/// Off unless the user turned it on.
+const DECORATIONS_KEY: &str = "christmas_decorations";
+/// How much snow falls with them, against the default.
+pub const SNOW_AMOUNT_KEY: &str = "christmas_snow";
 /// The hint lines and the author link, on unless the user turned them off.
 const HINTS_KEY: &str = "hints_enabled";
 /// No fallback: the default text is written in the config file, so
@@ -144,8 +151,7 @@ const PLATFORM_MONO: &str = "Adwaita Mono";
 #[cfg(not(target_os = "linux"))]
 const PLATFORM_MONO: &str = "Cascadia Code";
 
-/// One preset's palette, the `:root[data-theme]` block of theme.css plus the
-/// triplets theme-defaults.js seeds the config with.
+/// One preset's palette, plus the triplets the config is seeded with.
 #[derive(Clone)]
 struct Preset {
     id: &'static str,
@@ -228,6 +234,21 @@ fn luminance(c: Rgba) -> f32 {
     0.2126 * c.color.red + 0.7152 * c.color.green + 0.0722 * c.color.blue
 }
 
+/// Ink that reads on a solid fill: the dark presets' panel tone on a light
+/// one, white on a dark one.
+pub fn on_fill(fill: Rgba) -> Rgba {
+    if luminance(fill) > 0.5 {
+        Rgba::new(
+            ON_LIGHT_ACCENT[0],
+            ON_LIGHT_ACCENT[1],
+            ON_LIGHT_ACCENT[2],
+            1.0,
+        )
+    } else {
+        Rgba::new(1.0, 1.0, 1.0, 1.0)
+    }
+}
+
 /// The pole a scrim under `text` leans to: black under light text, white
 /// under dark, so the ink keeps its contrast in light themes.
 pub fn scrim_for(text: Rgba) -> Rgba {
@@ -256,16 +277,7 @@ fn custom_preset(text: Rgba) -> Preset {
         text.color.blue,
         CUSTOM_ACCENT_ALPHA,
     );
-    let on_accent = if luminance(accent) > 0.5 {
-        Rgba::new(
-            ON_LIGHT_ACCENT[0],
-            ON_LIGHT_ACCENT[1],
-            ON_LIGHT_ACCENT[2],
-            1.0,
-        )
-    } else {
-        Rgba::new(1.0, 1.0, 1.0, 1.0)
-    };
+    let on_accent = on_fill(accent);
     Preset {
         id: CUSTOM_THEME,
         tint: [0.0; 3],
@@ -505,6 +517,8 @@ pub struct Theme {
     pub layout: LauncherLayout,
     /// `super_actions_enabled`: whether the empty query shows the launchpad.
     pub launchpad: bool,
+    /// `row_digits`: the Ctrl+digit badges on the rows, on unless turned off.
+    pub row_digits: bool,
     /// `ui_bg_image`: a picture under the cards, above the tint.
     pub bg_image: Option<PathBuf>,
     pub bg_layout: BgLayout,
@@ -519,6 +533,10 @@ pub struct Theme {
     pub hints: bool,
     /// `search_placeholder`: what the empty search field says.
     pub placeholder: SharedString,
+    /// `christmas_decorations`: snow, bokeh, Santa and the snowman.
+    pub decorations: bool,
+    /// `christmas_snow`: times the default snow, which the core holds in range.
+    pub snow_amount: f32,
     syntax: [Rgba; 4],
 }
 
@@ -558,7 +576,7 @@ pub fn compositor_blur_default() -> bool {
 /// keeps it.
 static FILE: RwLock<Option<Arc<HashMap<String, String>>>> = RwLock::new(None);
 
-fn read_entries() -> Arc<HashMap<String, String>> {
+pub(crate) fn read_entries() -> Arc<HashMap<String, String>> {
     Arc::new(clean(config::get_config().entries))
 }
 
@@ -677,6 +695,7 @@ impl Theme {
                     .unwrap_or_default(),
             ),
             launchpad: get(LAUNCHPAD_KEY) == Some("true"),
+            row_digits: get(ROW_DIGITS_KEY) != Some("false"),
             bg_image: get(BG_IMAGE_KEY).map(PathBuf::from),
             bg_layout: get(BG_LAYOUT_KEY)
                 .and_then(BgLayout::parse)
@@ -687,6 +706,8 @@ impl Theme {
             animations: get(ANIMATIONS_KEY) != Some("false"),
             hints: get(HINTS_KEY) != Some("false"),
             placeholder: get(PLACEHOLDER_KEY).unwrap_or_default().to_string().into(),
+            decorations: get(DECORATIONS_KEY) == Some("true"),
+            snow_amount: num(SNOW_AMOUNT_KEY, SNOW_AMOUNTS[0] as f32),
             syntax: preset.syntax,
         }
     }
@@ -714,6 +735,29 @@ impl Theme {
     pub fn divider(&self) -> Rgba {
         let c = self.selection_fill;
         Rgba::new(c.color.red, c.color.green, c.color.blue, DIVIDER_ALPHA)
+    }
+
+    /// Light text, so the panel under it is dark.
+    fn is_dark(&self) -> bool {
+        luminance(self.text) > 0.5
+    }
+
+    /// White on a dark theme; the muted text on a light one, where white
+    /// snow would vanish into the panel. None with decorations off.
+    pub fn snow(&self) -> Option<Rgba> {
+        let white = Rgba::new(1.0, 1.0, 1.0, 1.0);
+        self.decorations.then(|| {
+            if self.is_dark() {
+                white
+            } else {
+                self.text_muted
+            }
+        })
+    }
+
+    /// Bokeh only over a dark theme.
+    pub fn bokeh(&self) -> bool {
+        self.decorations && self.is_dark()
     }
 
     /// Whether the preview column is shown beside the results.
@@ -803,7 +847,7 @@ impl Theme {
             return Vec::new();
         }
         vec![BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, SHADOW_ALPHA),
+            color: hsla(0.0, 0.0, 0.0, SHADOW_ALPHA).into(),
             offset: point(px(0.0), px(SHADOW_OFFSET_Y)),
             blur_radius: px(SHADOW_BLUR),
             spread_radius: px(0.0),

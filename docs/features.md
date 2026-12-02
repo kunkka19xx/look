@@ -15,13 +15,14 @@ This document tracks what `look` supports today and what is planned next.
 ### Core search and launch
 
 - app/file/folder search from one input
-- scoped query prefixes: `a"`, `f"`, `d"`, `r"`, and `rc"` (recent files/folders, newest first - blends opened-through-Look with recently added/changed on disk; macOS for now)
+- scoped query prefixes: `a"`, `f"`, `d"`, `r"`, and `rc"` (recent files/folders, newest first - blends opened-through-Look with recently added/changed on disk)
 - path-fragment friendly matching (slash-biased queries)
 - URL-like queries (no prefix): typing a URL offers an **Open in browser** row (structural URLs rank first, a bare `host.tld` after local results); opened URLs return as frecency-ranked **Recently opened** rows
 - arithmetic queries (no prefix): typing an expression (`2+2`, `sqrt(16)`, `200*15%`) pins a **Calculator** row above every other result; shape decides whether something counts as math, not spacing, so a date, a resolution, or a ratio (`20-05-2026`, `1920x1080`, `16:9`) is left alone. `Enter` or a click copies the value and hides the launcher; clipboard history shows the worked expression (`2+2 = 4`) but still pastes just the value. Shared `core/calc` engine on macOS, Linux, and Windows
 - open with `Enter`, reveal in Finder with `Cmd+F`
 - copy selected file/folder path/content handle with `Cmd+C`
 - multi-pick files/folders with `Cmd+P` (toggle); picked set is mirrored to the system pasteboard for paste anywhere. `Cmd+Shift+P` clears the set
+- paste the selected file/folder, or the whole picked set, straight into the app you came from with `Cmd+I` / `Ctrl+I`: a file manager or chat app gets the items, a text field gets the paths
 - move selected file/folder (or all picked items) to the Trash with `Cmd+D` - recoverable, no confirmation (macOS only for now)
 - pinned **Trash** quick folder (type `trash`): `Enter` opens it in Finder, its preview shows the item count with an icon that reads empty or full to match (macOS), and `Cmd+D` empties it via Finder (confirmed, since it's permanent)
 - preview pane: text/image file previews, markdown drawn as headings, lists and fenced code rather than shown as source, plus folder previews listing the immediate children (folders first, capped at 30, click to open)
@@ -32,8 +33,8 @@ This document tracks what `look` supports today and what is planned next.
 ### Clipboard and translation
 
 - clipboard history mode with `c"` prefix
-- clipboard history (recent text clips, size set by `clipboard_history_limit`, default 10, range 10 to 100); file/folder copies are excluded. Kept in memory on macOS, on disk on Linux and Windows
-- copied-image history with `ci"` prefix: thumbnail rows named after the app the copy came from, or `Image from screen` on a session that will not say which window was in front (GNOME and KDE Wayland); each image is stored as a PNG beside the database, size set by `clipboard_image_limit` (default 20, range 5 to 50)
+- clipboard history (recent text clips, size set by `clipboard_history_limit`, default 10, range 10 to 100); file/folder copies are excluded. History survives a quit: macOS keeps it in the shared `look.db`, Linux and Windows in `look/clipboard.json` under the user data directory
+- copied-image history with `ci"` prefix: thumbnail rows named after the app the copy came from, or `Image from screen` on a session that will not say which window was in front (GNOME and KDE Wayland); each image is stored as a PNG in a `clipboard-images` folder in Look's data directory, size set by `clipboard_image_limit` (default 20, range 5 to 50)
 - paste the selected clip straight into the app you came from with `Cmd+I` / `Ctrl+I`, text and images alike; the clip stays on the clipboard
 - remove the selected clipboard history item with `Cmd+D` / `Ctrl+D`
 - quick translation with `t"...`
@@ -43,11 +44,11 @@ This document tracks what `look` supports today and what is planned next.
 
 - optional, **on by default**; toggle with `ai_enabled` in `~/.look/config` or the Settings panel
 - **answer card**: a question, an entity with no local match (e.g. `sir alex ferguson`), or an instant-answer pattern (weather/currency/crypto) shows a Spotlight-style card. Sources resolve concurrently and render as they arrive - DuckDuckGo, then Wikipedia (arithmetic no longer answers here; it has its own pinned row above the results - see Core search and launch). On macOS it falls back to a streaming on-device **Apple Intelligence** answer when no web source hits. In the knowledge-lookup view the card sits in a two-column layout with the suggestion list
-- **search suggestions**: Google autocomplete rows appear under the results for plain text queries (2+ chars); `Enter` on one runs a web search, as does `Cmd+Enter` on the query
+- **search suggestions**: DuckDuckGo autocomplete rows appear under the results for plain text queries (2+ chars); `Enter` on one runs a web search, as does `Cmd+Enter` on the query. `web_search_engine` picks `google`, `duckduckgo`, `bing`, or an `http(s)://` URL template with `%s` (Google by default; a value Look does not accept is shown in red in Settings and searches use Google until it is fixed)
 - **model interpretation** *(macOS)*: when a natural-language query finds nothing locally, the model turns the phrasing into a *structured* file query (type, time, place) and re-searches - never a rewritten query string, never overriding results already on screen. Results say when they were interpreted, or when the search had to be relaxed to find near-misses
 - **personal answers**: schedule questions ("what's on my calendar this week?") answer from your calendar itself - deterministic, instant, and never sent to a web source
-- **platform note**: the web answer card and Google suggestions run on macOS, Linux, and Windows (the latter two via the gpui `apps/linows/` app), sharing the `look-answers` core engine. The on-device LLM (query rewrite + the Apple Intelligence answer fallback) is **macOS-only** - there is no on-device model on Linux/Windows. The `ai_enabled` key is shared so the same toggle gates web answers on Linux/Windows and both web + on-device features on macOS
-- network note: while AI is on, the answer card's web sources and the Google suggestions send the typed query to those services; the on-device model itself makes no network calls. All of it is off when `ai_enabled = false`
+- **platform note**: the web answer card and search suggestions run on macOS, Linux, and Windows (the latter two via the gpui `apps/linows/` app), sharing the `look-answers` core engine. The on-device LLM (model interpretation + the Apple Intelligence answer fallback) is **macOS-only** - there is no on-device model on Linux/Windows. The `ai_enabled` key is shared so the same toggle gates web answers on Linux/Windows and both web + on-device features on macOS
+- network note: while AI is on, the answer card's web sources and the search suggestions send the typed query to those services. The on-device model itself makes no network calls. `ai_enabled = false` turns off the answer card's web sources and the search suggestions; an explicit web search (`Cmd+Enter` / `Ctrl+Enter`) still opens the engine chosen by `web_search_engine`, whatever the AI setting
 
 ### AI actions and chat (macOS)
 
@@ -68,9 +69,9 @@ This document tracks what `look` supports today and what is planned next.
 - `Cmd+/` command mode entry, or inline `:cmdid` shortcut from the home screen (e.g. `:calc 2+2`, `:kill chrome`, `:pomo`); space after a known command id triggers a live switch with args pre-filled
 - built-in commands: `calc`, `pomo`, `todo`, `speed`, `kill`, `shell`, `sys`
 - `pomo`: pomodoro focus timer with editable session list, three timer styles (Modern Ring / Vintage Dial / Minimal Text), shuffled background-music folder, menu-bar mini-timer, 5s standby fade, "ending soon" alert at 10s remaining
-- `todo`: daily tasks grouped by date (3 unfinished per day, 3 upcoming groups, past days stay non-editable, unfinished tasks 1-3 days late show an `EXTENDED` badge and can still be completed, tasks more than 3 days late show `OVERDUE`, fuzzy search over tasks and dates, manual save) plus a Stats page: weekly/monthly completion donuts, streak, 30-day trend, GitHub-style year heatmap. Today's done/total shows as a clickable stat in the home hint bar. Undo and redo with `Cmd+Z` / `Cmd+Shift+Z` over the last 50 task changes, saved or not. Stored in the shared `look.db` (`core/todo`), one-year retention
+- `todo`: daily tasks grouped by date (3 unfinished per day by default, `todo_task_limit` in the config picks 1 to 20, 3 upcoming groups, past days stay non-editable, unfinished tasks 1-3 days late show an `EXTENDED` badge and can still be completed, tasks more than 3 days late show `OVERDUE`, fuzzy search over tasks and dates, manual save) plus a Stats page: weekly/monthly completion donuts, streak, 30-day trend, GitHub-style year heatmap. Today's done/total shows as a clickable stat in the home hint bar. Undo and redo with `Cmd+Z` / `Cmd+Shift+Z` over the last 50 task changes, saved or not. Stored in the shared `look.db` (`core/todo`), one-year retention
 - `speed`: internet speed test on a live dial - download and upload as counter-rotating comets on a log scale (1 Mbps to 1 Gbps), latency at the centre pulsing once per round trip, plus LAN/public addresses (public masked by default, both click-to-copy), ISP, location, and a plain-language read of the result. Measurement is shared (`core/netspeed`): a latency probe plus four parallel curl streams per direction against Cloudflare's keyless endpoints, falling back to the nearest of several public test mirrors when Cloudflare rate-limits the connection. Runs on open (reusing a reading under a minute old) and on `R`, never on a timer
-- calc parser (`core/calc`, shared by every shell) supports exponent (`^`), factorial (`!`), constants (`pi`, `e`), math functions (`sqrt`, `abs`, `round`, `floor`, `ceil`), `%` shorthand while keeping modulo, implicit multiplication (`2pi`, `3sqrt(9)`), comma-grouped and scientific-notation input (`1,500`, `1e6`), and aliases `x`/`:`/leading `v` (multiply, divide, `sqrt`) honored wherever they land inside `/calc` (`1920x1080`, `16:9`) - results are limited only by what an `f64` can represent, not an artificial ceiling
+- calc parser (`core/calc`, shared by every shell) supports exponent (`^`), factorial (`!`), constants (`pi`, `e`), math functions (`sqrt`, `abs`, `round`, `floor`, `ceil`), `%` shorthand while keeping modulo, implicit multiplication (`2pi`, `3sqrt(9)`), comma-grouped and scientific-notation input (`1,500`, `1e6`), typographic operators and fractions (`3 × 4`, `10 ÷ 2`, `5 − 1`, `1½ + ¼`), and aliases `x`/`:`/leading `v` (multiply, divide, `sqrt`) honored wherever they land inside `/calc` (`1920x1080`, `16:9`) - results are limited only by what an `f64` can represent, not an artificial ceiling
 - kill flow with explicit confirmation and process-by-port lookup (`:3000` / `port 3000`)
 - warning cue when shell input contains `sudo`
 
@@ -84,8 +85,9 @@ This document tracks what `look` supports today and what is planned next.
 - badge labels follow an ergonomic outer-first layout: with N running apps we consume the easiest-to-reach keys first (`1, 2, 3, 9, 8` before `4`, then `7`, then `6`, then `5`). 5 running apps → badges `1, 2, 3, 8, 9`; 9 running apps → all of `1`..`9`
 - focus paths: macOS = `NSRunningApplication.activate()` with Dock-style reopen for windowless apps; Linux = GNOME Shell extension D-Bus on GNOME Wayland, `wlr-foreign-toplevel-management` on sway/Hyprland, niri IPC on niri (focuses and scrolls to the window's workspace), `i3-msg` on i3, `_NET_ACTIVE_WINDOW` (x11rb) on other X11 WMs; Windows = `SetForegroundWindow` via window handle
 - click on an icon also switches; hover shows app name + shortcut tooltip; active app has an accent ring
-- toggled on/off via `Settings > Appearance > Running Apps`. Persisted as `running_apps_placement` in `~/.look/config` (`none` = off, any other value = on; legacy `top`/`right`/`bottom` still load as "on"). The window is a single fixed size and never resizes for the row
-- off hides the row and disables the activation shortcut
+- the row is one of several things that end of the bar can hold. `Settings > Appearance > Search Bar` picks between the running apps, up to nine apps pinned from their rows' actions menu (`Pin to bar`), one of today's unfinished tasks with the day's count (a click opens `/todo`), the first line a command of yours prints, or nothing. Saved as `bar_slot` (`running`, `pinned`, `todo`, `script`, `none`), `pinned_apps` and `bar_script`. A config without `bar_slot` keeps what `running_apps_placement` gave it (`none` = nothing, any other value = running apps). The window is a single fixed size and never resizes for the slot
+- only the running and pinned apps take the activation digits; `Nothing` gives the search field the whole bar
+- the script runs each time the launcher opens and each time the config is reloaded or saved, for 2 seconds at most; a trigger that arrives while the same command runs joins that run; the bar shows its last line until the new one arrives, and stays empty when it fails or prints nothing
 - AI mode (`>`) hides the row too, and hands `Cmd+1`..`Cmd+9` plus `Cmd+0` to the conversation list: the digit opens the session carrying that chip. Ten chips is the ceiling (a `Cmd` chord is one keypress), so the list shows ten and older sessions are found by typing
 
 ### Super actions
@@ -112,7 +114,7 @@ This document tracks what `look` supports today and what is planned next.
 - `file_manager` retargets `Cmd+F` to the containing folder; left undeclared, the platform's own manager selects the file itself
 - declare nothing and nothing changes: every undeclared key means the system default
 - a value that cannot work explains itself (a terminal editor with no `terminal`, a terminal named as `text_editor`, Warp/Hyper which cannot be told to run a command)
-- shared `core/tools` catalog and command composition on macOS, Linux, and Windows; resolving a tool to an installed app and spawning it are native per shell. See [`docs/user-guide.md`](user-guide.md#preferred-tools)
+- shared `core/tools` catalog and command composition on macOS, Linux, and Windows; resolving a tool to an installed app and spawning it are native per shell. See [Preferred tools](https://noah-code.com/docs/look#configuration-preferred-tools)
 
 ### User-declared sources (v0.6.12)
 
@@ -134,19 +136,25 @@ This document tracks what `look` supports today and what is planned next.
 - `aliases`, `bias`, `icon`, and `enabled` per block; unknown keys reported, never fatal
 - `run` rows are refreshed on reload (`Cmd+Shift+;`) and cached in `~/.look/cache/rows/`, so a failed command keeps the last good rows and their ranking
 - a second directory, `~/.look/connectors/`, read with the same schema, for manifests an app installs rather than ones you write. A manifest's blocks are namespaced by its file name (`[notes]` in `myapp.toml` is `myapp.notes`), so an app cannot collide with your own blocks and uninstalling it is one file. `LOOK_CONNECTORS_DIR` repoints it
-- shared `core/sources` engine on macOS, Linux, and Windows. See [`docs/user-sources.md`](user-sources.md), and [lookbook](https://github.com/kunkka19xx/lookbook) for ready-made sources to copy
+- `Settings > Extend` lists every declaration loaded from both directories with what each block needs to work here, a connector's recent trouble in its own words (so a connector that is down says why, rather than only on stderr), and turns one off (`enabled = false`, written into the file) or moves it to the Trash. Removing is offered for your own files only, since an app rewrites its own manifest
+- **Browse lookbook** in `Settings > Extend` (macOS, Linux, Windows): the [lookbook](https://github.com/kunkka19xx/lookbook) catalog as cards, each saying whether it works on this platform, which required programs are missing, and linking its README. Install reads the declaration first (its commands, what will need changing here, the values its `[[setup]]` fields ask for), writes declarations to `~/.look/sources/` and helper scripts to `~/.look/bin/`, and reloads; an entry already present reads Reconfigure and names the files it would replace. The catalog is fetched only while the tab is open
+- `[[setup]]` fields in a shared declaration name the values the install sheet asks for (folder, file, text, or choice), filled in by rewriting only that value so comments survive
+- a `preview` that prints a JSON array of `fields` / `list` / `text` / `code` / `markdown` blocks is drawn as a layout; any other output stays text
+- on Linux and Windows, `~/.look/sources/` and `~/.look/connectors/` are watched and a changed `.toml` reloads the sources by itself; macOS reloads on `Cmd+Shift+;`
+- shared `core/sources` engine on macOS, Linux, and Windows. See [`docs/user-sources.md`](user-sources.md)
 
 ### Settings and runtime config
 
 - launch modes: `lookapp <mode> [term]` opens straight into a mode from a keybinding (18 modes with aliases, `lookapp clipboard`, `lookapp calc 2+2`), plus `--toggle`, `--mode`/`--query`, `--list-modes`, and `reload-config`. Parsed in `core/engine/src/modes.rs` so a name means the same thing on every platform
-- in-app settings panel (`Cmd+Shift+,`)
+- in-app settings panel (`Cmd+,`, or the `Cmd+Shift+,` it shipped with)
 - local config file `~/.look/config`
 - runtime reload (`Cmd+Shift+;`)
 - rebindable launcher hotkey: record one in `Settings > Shortcuts` (macOS, Windows) or set `launcher_hotkey` in `~/.look/config`; `none` frees the key for your own binding of `lookapp --toggle`
 - rebindable in-app shortcuts (macOS, and the gpui build on Linux and Windows): every modifier chord in `Settings > Shortcuts`, grouped as the help screen is - click a key capsule, press a new chord, Save Config. Stored as `shortcut_<group>_<action>` in `~/.look/config`, the same keys on every platform, and only what you changed is written. Structural keys (Enter, Esc, Tab, arrows, Y/N confirmations) stay fixed
 - 9 built-in theme presets (Catppuccin, Tokyo Night, Rose Pine, Gruvbox, Dracula, Kanagawa, Kindle, Liquid, Custom)
+- Christmas decorations over any theme: snow, lights, a snowman in the search bar (`christmas_decorations`, amount of snow in `christmas_snow`)
 - two window layouts, `layout=split` (results beside a preview) and `layout=compact` (Spotlight-width, results list alone)
-- Behind-window blur requested from the compositor where it exists (macOS material; KDE / Hyprland / Niri on Linux), clear glass everywhere else
+- Behind-window blur requested from the compositor where it exists (macOS material; KDE / Hyprland / Niri on Linux; Windows 11 with transparency effects on), clear glass everywhere else
 - query alias presets in `~/.look/config` for app + System Settings intent expansion (`alias_note`, `alias_code`, `alias_term`, `alias_chat`, `alias_music`, `alias_brow`)
 - in-app config reset (`Settings > Advanced > Create Fresh Config`) with confirmation popup
 - semantic color system with auto-derived text colors in Custom mode

@@ -1,5 +1,5 @@
-//! The glyphs the shell draws itself: Lucide outlines, the same set
-//! `src/js/icons.js` inlines for the webview. Served to `svg()` by path.
+//! The glyphs the shell draws itself: Lucide outlines, served to `svg()` by
+//! path.
 
 use std::borrow::Cow;
 
@@ -60,6 +60,7 @@ pub const EXTERNAL_LINK: &str = "icons/external-link.svg";
 pub const HISTORY: &str = "icons/history.svg";
 pub const ZAP: &str = "icons/zap.svg";
 pub const X_CIRCLE: &str = "icons/x-circle.svg";
+pub const X: &str = "icons/x.svg";
 pub const LOADER: &str = "icons/loader.svg";
 pub const TERMINAL: &str = "icons/terminal.svg";
 pub const INFO: &str = "icons/info.svg";
@@ -78,6 +79,14 @@ pub const CALENDAR: &str = "icons/calendar.svg";
 pub const ACTIVITY: &str = "icons/activity.svg";
 pub const CHEVRON_RIGHT: &str = "icons/chevron-right.svg";
 pub const CHEVRON_DOWN: &str = "icons/chevron-down.svg";
+pub const TRIANGLE_ALERT: &str = "icons/triangle-alert.svg";
+
+// Christmas figures, a layer per colour
+pub const GIFT_BOX: &str = "icons/gift-box.svg";
+pub const GIFT_RIBBON: &str = "icons/gift-ribbon.svg";
+pub const SANTA_HAT: &str = "icons/santa-hat.svg";
+pub const SANTA_FACE: &str = "icons/santa-face.svg";
+pub const SANTA_TRIM: &str = "icons/santa-trim.svg";
 
 /// A Lucide body in the shared 24-unit frame.
 macro_rules! lucide {
@@ -94,6 +103,21 @@ macro_rules! lucide {
     };
 }
 
+/// A filled body in the same frame.
+macro_rules! solid {
+    ($path:expr, $body:literal) => {
+        (
+            $path,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">"##,
+                $body,
+                "</svg>"
+            )
+            .as_bytes(),
+        )
+    };
+}
+
 const GLYPHS: &[(&str, &[u8])] = &[
     (
         LOADER,
@@ -102,6 +126,26 @@ const GLYPHS: &[(&str, &[u8])] = &[
     (
         SEARCH,
         br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>"##,
+    ),
+    solid!(
+        GIFT_BOX,
+        r#"<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12h14v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"/>"#
+    ),
+    solid!(
+        GIFT_RIBBON,
+        r#"<g fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v13"/><path d="M5 12h14"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/></g>"#
+    ),
+    solid!(
+        SANTA_HAT,
+        r#"<path d="M6.5 9C7 5 9.8 2.3 13.2 2.5C16.5 2.7 18.8 5.6 19.6 10.8L18 11.4C17.4 9.6 16.6 8.4 15.6 7.6L17.5 9Z"/>"#
+    ),
+    solid!(
+        SANTA_FACE,
+        r#"<path fill-rule="evenodd" d="M12 7.5a5 5 0 1 0 0 10a5 5 0 0 0 0-10zM10 12.2a.8.8 0 1 0 0 1.6a.8.8 0 0 0 0-1.6zM14 12.2a.8.8 0 1 0 0 1.6a.8.8 0 0 0 0-1.6z"/>"#
+    ),
+    solid!(
+        SANTA_TRIM,
+        r#"<rect x="5.5" y="8.5" width="13" height="3" rx="1.5"/><circle cx="19" cy="12.5" r="1.8"/><path d="M6.3 13.5c1.2 1.6 3.2 2.4 5.7 2.4s4.5-.8 5.7-2.4c0 5-2.3 8.5-5.7 8.5s-5.7-3.5-5.7-8.5z"/>"#
     ),
     lucide!(
         FILE,
@@ -305,6 +349,7 @@ const GLYPHS: &[(&str, &[u8])] = &[
         X_CIRCLE,
         r#"<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>"#
     ),
+    lucide!(X, r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#),
     lucide!(
         TERMINAL,
         r#"<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>"#
@@ -335,24 +380,39 @@ const GLYPHS: &[(&str, &[u8])] = &[
     ),
     lucide!(CHEVRON_RIGHT, r#"<polyline points="9 18 15 12 9 6"/>"#),
     lucide!(CHEVRON_DOWN, r#"<polyline points="6 9 12 15 18 9"/>"#),
+    lucide!(
+        TRIANGLE_ALERT,
+        r#"<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>"#
+    ),
 ];
 
+/// The bytes of a user's SVG the backend inlined as a data URL.
+pub fn inline_svg(url: &str) -> Option<Vec<u8>> {
+    let payload = url.strip_prefix(INLINE_SVG_PREFIX)?;
+    base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .ok()
+}
+
+/// The glyphs, served to gpui's asset registry. The registry is built from
+/// `list` at startup and only ever loads a path it listed, so an unlisted
+/// glyph paints nothing, with no error.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        if let Some(payload) = path.strip_prefix(INLINE_SVG_PREFIX) {
-            let bytes = base64::engine::general_purpose::STANDARD.decode(payload)?;
-            return Ok(Some(Cow::Owned(bytes)));
-        }
         Ok(GLYPHS
             .iter()
             .find(|(name, _)| *name == path)
             .map(|(_, bytes)| Cow::Borrowed(*bytes)))
     }
 
-    fn list(&self, _path: &str) -> anyhow::Result<Vec<SharedString>> {
-        Ok(Vec::new())
+    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
+        Ok(GLYPHS
+            .iter()
+            .map(|(name, _)| SharedString::from(*name))
+            .filter(|name| name.starts_with(path))
+            .collect())
     }
 }
 
@@ -361,14 +421,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_inlined_svg_is_served_decoded() {
+    fn an_inlined_svg_is_decoded() {
         let url = format!(
             "{INLINE_SVG_PREFIX}{}",
             base64::engine::general_purpose::STANDARD.encode(b"<svg/>")
         );
-        let served = Assets.load(&url).expect("decodes").expect("served");
-        assert_eq!(&*served, b"<svg/>");
+        assert_eq!(inline_svg(&url).as_deref(), Some(&b"<svg/>"[..]));
+        assert!(inline_svg("data:image/png;base64,AA==").is_none());
         assert!(Assets.load("icons/none.svg").expect("ok").is_none());
+    }
+
+    #[test]
+    fn every_glyph_is_listed() {
+        let listed = Assets.list("").expect("lists");
+        for (path, _) in GLYPHS {
+            assert!(listed.iter().any(|p| p == path), "{path} not listed");
+            assert!(
+                Assets.load(path).expect("ok").is_some(),
+                "{path} not served"
+            );
+        }
+        assert_eq!(Assets.list("icons/").expect("lists").len(), listed.len());
     }
 
     #[test]

@@ -9,7 +9,7 @@ It intentionally merges architecture explanation and diagrams into one place, so
 `look` is a keyboard-first launcher (shipping on macOS, Windows, and Linux) designed for low-latency local search. The architecture separates UI concerns from search/index/ranking concerns (Rust), joined through a small FFI/command boundary. The UI layer is platform-specific:
 
 - **macOS:** Swift / AppKit / SwiftUI under `apps/macos/` (Xcode project), talking to the Rust core via the C ABI (`bridge/ffi`).
-- **Windows + Linux:** a GPU-drawn [gpui](https://www.gpui.rs) shell under `apps/linows/gpui/` (binary `lookapp`), talking to the Rust core through `apps/linows/backend/` in-process, with no browser engine in the process. The Tauri 2 shell in `apps/linows/src-tauri/` is kept only as a fallback. The macOS SwiftUI app is the design source of truth.
+- **Windows + Linux:** a GPU-drawn [gpui](https://www.gpui.rs) shell under `apps/linows/gpui/` (binary `lookapp`), talking to the Rust core through `apps/linows/backend/` in-process, with no browser engine in the process. The macOS SwiftUI app is the design source of truth.
 
 Every shell talks to the same Rust core, so search, indexing, ranking, and storage behave identically across platforms.
 
@@ -29,7 +29,7 @@ flowchart LR
     App --> Clipboard[ClipboardHistoryStore\nSupport/Launcher/ in-memory history]
     App --> Theme[ThemeStore\n.look/config + UserDefaults]
     App --> Bridge[EngineBridge.swift\nSupport/Launcher/]
-    App --> Services[LauncherSearchCoordinator\nLauncherTranslationService]
+    App --> Services[LauncherSearchCoordinator]
 
     Bridge --> FFI[bridge/ffi\nC ABI]
     FFI --> Engine[core/engine\nQueryEngine]
@@ -41,6 +41,7 @@ flowchart LR
 
     Engine --> Sources[core/sources\n~/.look/sources blocks]
     Sources --> Shell[Login shell\nrun producers, do steps, verbs]
+    Engine --> Connectors[core/engine connectors\nconnect blocks: long-lived child processes]
 
     App --> OS[macOS APIs\nAppKit / NSWorkspace / Carbon]
     OS --> User
@@ -53,22 +54,26 @@ flowchart LR
 - `apps/macos/look-app`: launcher window, keyboard input, global hotkey, action dispatch, clipboard/history mode, command mode, theme/settings UX.
 - `Support/Launcher/`: launcher-specific services and utilities:
   - `LauncherSearchCoordinator`: debounce + async search lifecycle
-  - `LauncherTranslationService`: translation lookup
   - `EngineBridge`: search engine communication
   - `ClipboardHistoryStore`, `KeyboardSelectionMonitor`, `GlobalHotKeyManager`
 - `Themes/`: builtin theme presets (Catppuccin, Tokyo Night, Rose Pine, Gruvbox, Dracula, Kanagawa, Kindle, Liquid) and semantic color tokens
 - `Support/UI/`: shared UI primitives - `Motion` (all animation constants and the reveal modifiers), `ToggleSwitch`, `HoverTooltip`, `HoverBubble`
-- `bridge/ffi`: narrow C ABI surface for search, usage recording, config reload, translation, todo load/save, speed test, and error payloads.
+- `bridge/ffi`: narrow C ABI surface for search, usage recording, config reload, translation, todo load/save, speed test, declared sources and connectors (`sources_api.rs`, `connectors_api.rs`), lookbook preview and install (`lookbook_api.rs`), markdown (`markdown_api.rs`), and error payloads.
 - `core/answers`: platform-agnostic, network-backed "web answer" lookups shared by every shell (macOS via `bridge/ffi`, Windows/Linux via the linows backend). Instant answers (currency/weather/crypto), search suggestions, knowledge sources, and translation. Best-effort and panic-free: every entry point returns "no answer" on failure, with cheap network-free pattern-gating (`has_match`) so callers can fire speculatively while typing. No async runtime - HTTP is a blocking `curl` subprocess.
-- `core/ai`: the AI brain - one place for prompts, parsers, and precedence so they cannot drift as tiers are added. The routing ladder (`route.rs`), the planner prompt/aliases/mapping (`planner.rs`, `plan.rs`), tool resolution with the ambiguity gate, dates, previews, and undo recipes (`resolve.rs`), the `@` grammar (`explicit.rs`), the date/word lexicon and window grammar (`lexicon.rs`, `window.rs`), natural-language file recall (`files.rs`), clipboard text-ops, conversations and long-term memory (crash-safe JSON stores), markdown segmentation, and the streamed chat transport (`chat.rs`: a curl child plus a reader thread, polled by the shell - chosen because polling crosses a C ABI without an async runtime). Data-only across the boundary: JSON in, JSON out, no closures. **This crate's surface is macOS-only and no linows `core/ai` is being built** (wanted on Linux/Windows? open an issue - but local inference needs hardware those machines may not have, and Linux has no unified system calendar); the shared `core/answers` features above do run on linows. The crate is Rust so the logic is testable without a UI and prompts/parsers live in one place, not because a port is scheduled. See `docs/ai-architecture.md`.
-- `core/sources`: user-declared source blocks. Parsing (`def.rs`), reading the sources directory (`load.rs`), turning a block into rows (`collect.rs`, `rows.rs`), performing steps through the user's login shell with shell-escaped placeholder substitution (`run.rs`), and the block-verb-before-preferred-tool rule (`tools.rs`). Parsing and collection are pure; process execution is the shell's seam, so a `run` block's command is spawned by the shell and its rows handed back through `core/engine`'s row cache. `example.toml` is the annotated format reference, asserted against the parser by a test. See `docs/user-sources.md`.
+- `core/ai`: the AI brain - one place for prompts, parsers, and precedence so they cannot drift as tiers are added. The routing ladder (`route.rs`), the planner prompt/aliases/mapping (`planner.rs`, `plan.rs`), tool resolution with the ambiguity gate, dates, previews, and undo recipes (`resolve.rs`), the `@` grammar (`explicit.rs`), the date/word lexicon and window grammar (`lexicon.rs`, `window.rs`), natural-language file recall (`files.rs`), clipboard text-ops, conversations and long-term memory (crash-safe JSON stores), and the streamed chat transport (`chat.rs`: a curl child plus a reader thread, polled by the shell - chosen because polling crosses a C ABI without an async runtime). Data-only across the boundary: JSON in, JSON out, no closures. **This crate's surface is macOS-only and no linows `core/ai` is being built** (wanted on Linux/Windows? open an issue - but local inference needs hardware those machines may not have, and Linux has no unified system calendar); the shared `core/answers` features above do run on linows. The crate is Rust so the logic is testable without a UI and prompts/parsers live in one place, not because a port is scheduled. See `docs/ai-architecture.md`.
+- `core/sources`: user-declared source blocks. Parsing (`def.rs`), reading the sources and connectors directories (`load.rs`), turning a block into rows (`collect.rs`, `rows.rs`), performing steps through the user's login shell with shell-escaped placeholder substitution (`run.rs`), the block-verb-before-preferred-tool rule (`tools.rs`), the connector wire protocol (`connect.rs`), preview layouts (`detail.rs`), whether a declaration can work on this machine (`check.rs`), and writing one into place: installing (`install.rs`), filling `[[setup]]` values (`setup.rs`), and turning it off (`toggle.rs`). Parsing and collection are pure; process execution is the shell's seam, so a `run` block's command is spawned by the shell and its rows handed back through `core/engine`'s row cache. `example.toml` is the annotated format reference, asserted against the parser by a test. See `docs/user-sources.md`.
+- `core/markdown`: the one markdown reader every surface uses (the preview pane, the AI answer views, a connector's preview). Deliberately not CommonMark: anything it does not recognise stays literal. Data only; each shell decides how a heading or a link looks.
 - `core/indexing`: candidate model and indexing helpers used by engine/storage flows.
 - `core/matching`: exact/prefix/fuzzy matching primitives.
 - `core/ranking`: ranking helpers (usage/recency-aware adjustments and score composition).
 - `core/storage`: SQLite integration, schema/migrations, candidate/usage persistence.
 - `core/todo`: shared store for the `/todo` command. Owns the `todo_tasks` table inside the app's existing `look.db` (full-set load/save, one-year retention). macOS reaches it via `bridge/ffi`, linows via its backend layer. `examples/seed.rs` fills a dev database with demo history, including near-today extension-window cases for `/todo` UI testing.
 - `core/netspeed`: the `/speed` measurement, shared by every shell. A latency probe (the best of several TCP handshakes against a pre-resolved address, rather than a subtraction of two of curl's cumulative timers, whose order is not portable across curl builds), download and upload phases (four parallel `curl` streams each), and the plain-language verdicts and display strings both shells print, so a reading reads identically everywhere. Cloudflare's keyless endpoints are the primary source; when they rate-limit a connection the download phase falls back to the nearest of several public test mirrors, ranked by a round-trip probe. No async runtime, and every phase is timeout-bounded. macOS reaches it via `bridge/ffi`, linows via its backend layer.
-- `core/engine`: query parsing, indexing orchestration, scoring, top-k retrieval, in-memory cache management.
+- `core/calc`: expression evaluation behind the pinned Calculator row and `/calc`. `eval` answers or errors, never guesses; `is_math` decides by shape, so a folder named `20-05-2026` or a ratio like `16:9` is not read as arithmetic. Spacing matters only where it changes the shape: a standalone `:` or `x` is an operator (`10 : 2`, `3 x 4`), and `20 - 05 - 2026` is a subtraction.
+- `core/qactions`: the platform-neutral half of the super-actions strip - which tiles exist, their labels, roles, minimum spans and mnemonics, plus the default layout. Resolving `~/.look/super-actions.toml` into grid coordinates is `core/engine` (`launchpad.rs::resolve`). Executing a tile is a native adapter per shell, keyed by `action_id`. See `docs/writing-controls.md`.
+- `core/tools`: the preferred-tools verbs. The user declares the nouns (`terminal = ghostty`); this crate owns how an action plus an object become one thing the platform can launch, and never reads a command string out of config.
+- `core/lunar`: solar-to-lunar conversion for the East Asian lunisolar calendar, pure arithmetic over the viewer's UTC offset, so every shell shows the same date.
+- `core/engine`: query parsing, indexing orchestration, scoring, top-k retrieval, in-memory cache management. Also hosts the processes behind `connect` blocks (`connectors.rs`: one long-lived child per block, rows into the same cache a `run` block uses), what a declared row does (`sources.rs`), reading a lookbook entry before installing it (`lookbook.rs`, which never fetches: the shell does), and the reference connector `refcon` (`refcon.rs`).
 
 ```mermaid
 flowchart TB
@@ -174,6 +179,7 @@ Watcher policy (linows, see `apps/linows/backend/src/state.rs`):
 - **scoped refresh** - `QueryEngine::bootstrap_sqlite_scoped(path, scope)` re-walks only the dirty source family (apps-only / files-only / all). Stale deletion is scoped to the same id prefixes so unrelated rows survive,
 - **off-thread reindex** - the watcher loop spawns a worker thread to run the bootstrap, so subsequent events keep draining instead of queuing in the kernel buffer,
 - **RAII slot guard** ensures a panic inside the worker still releases the in-progress flag.
+- **source directories** (`~/.look/sources`, `~/.look/connectors`) have a watcher of their own (`apps/linows/backend/src/sources_watch.rs`), outside the index watcher: a settled change to a `.toml` there means a sources reload (connectors restarted, `run` blocks re-run), not an index pass. macOS has no equivalent and reloads on `Cmd+Shift+;`.
 
 Benchmarks for this path live in `tools/perf/` (see [tools/perf/WATCHER_PERF.md](../tools/perf/WATCHER_PERF.md)).
 
@@ -240,8 +246,9 @@ erDiagram
 program reads them through a contract, never directly:
 
 - rows and actions come from the user-declared sources contract
-  (`core/sources`, documented in `user-sources.md`), which is the public,
-  versioned surface,
+  (`core/sources`, documented in `user-sources.md`), and for an app from the
+  connector protocol (`core/sources/src/connect.rs`, documented in
+  `integrating.md`), which are the public, versioned surfaces,
 - inside the repo, `core/storage` owns the schema and every other crate goes
   through it,
 - `LOOK_CONFIG_PATH`, `LOOK_DB_PATH` and `LOOK_SOURCES_DIR` exist for tests and
@@ -413,6 +420,8 @@ The region is the shell's to compute, because only it knows which surfaces are p
 
 The switch is `ui_compositor_blur` (Settings > Advanced > Rendering > Blur behind window): unset means on in a Plasma session (`XDG_CURRENT_DESKTOP` names KDE) and off on every other Linux desktop, since granting the request and drawing it well are two different things. With frost present, `Blur Opacity` thins the tint the way it does over a background image; with neither, tint opacity alone decides the window alpha.
 
+Windows has no protocol to ask through, and the DWM window backdrop blurs the whole window, so the shell builds the frost itself (`gpui/src/blur/windows.rs`): a `Windows.UI.Composition` layer on Look's hwnd, under gpui's swap chain, with one sprite per card painted by the host backdrop brush and clipped to the card's rounded shape. No rectangle strips are needed there, the clip is anti-aliased. The layer is built on the first open and lives as long as the window, which is kept across hides; a hide only clears the cards. It needs Windows 11 and the system `Transparency effects` setting, read again on every open. An unset `ui_compositor_blur` means on, and without the layer the switch is hidden.
+
 ### Motion
 
 Every animated surface reads its physics from `Support/UI/Motion.swift`, so the feel is tuned in one place: `Spawn` (the launchpad cascade), `Selection` (the gliding pill and the one-shot zoom), `Slide` (horizontal entrances), `Surface` (the panel arriving), `Press`, `Value` (digit rolls) and `Caret`.
@@ -464,7 +473,7 @@ All settings are persisted to `.look/config`:
 **File Scanning:**
 
 - `file_scan_depth` - max depth (1-12), default: 4
-- `file_scan_limit` - max files (500-50000), default: 4000
+- `file_scan_limit` - max files (500-50000), default: 8000
 - `file_exclude_paths` - comma-separated paths to exclude
 
 **Runtime:**

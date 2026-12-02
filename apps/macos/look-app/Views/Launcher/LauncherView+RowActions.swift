@@ -14,9 +14,8 @@ extension LauncherView {
         static let terminal = "\(prefix)terminal"
         static let reveal = "\(prefix)reveal"
         static let copyPath = "\(prefix)copypath"
-        static let openAllPicked = "\(prefix)openallpicked"
-        static let clearPicked = "\(prefix)clearpicked"
         static let deleteClipboard = "\(prefix)deleteclipboard"
+        static let togglePin = "\(prefix)togglepin"
 
         static func isOne(_ actionID: String) -> Bool {
             actionID.hasPrefix(prefix)
@@ -77,20 +76,24 @@ extension LauncherView {
         }
         let tools = resolvedTools(for: result, entries: offered)
 
-        return offered.map { entry in
+        var entries = offered.map { entry in
             Self.menuEntry(entry.id, title: Self.label(for: entry, tools: tools), chord: entry.chord)
         }
+        if isPinnable(result) {
+            let pinned = themeStore.pinnedAppIDs.contains(result.id)
+            entries.append(
+                Self.menuEntry(RowAction.togglePin, title: pinned ? Self.unpinTitle : Self.pinTitle, chord: nil))
+        }
+        return entries
     }
 
-    /// What the split layout's side panels offer, which compact has no room for:
-    /// the picked items' verbs and a clipboard row's delete.
+    private static let pinTitle = "Pin to bar"
+    private static let unpinTitle = "Unpin from bar"
+
+    /// A clipboard row's delete, which compact has no side panel to offer.
     var compactPanelDescriptors: [QuickActionDescriptor] {
         guard isCompactLayout else { return [] }
         var entries: [QuickActionDescriptor] = []
-        if !pickedKeys.isEmpty {
-            entries.append(Self.menuEntry(RowAction.openAllPicked, title: "Open picked", chord: "⇧⏎"))
-            entries.append(Self.menuEntry(RowAction.clearPicked, title: "Clear picked", chord: "⇧⌘P"))
-        }
         if selectedClipboardResult != nil {
             entries.append(Self.menuEntry(RowAction.deleteClipboard, title: "Delete from history", chord: "⌘⌫"))
         }
@@ -101,7 +104,7 @@ extension LauncherView {
         displayedResults.first { $0.id == selectedResultID && $0.kind == .clipboard }
     }
 
-    private static func menuEntry(_ id: String, title: String, chord: String) -> QuickActionDescriptor {
+    private static func menuEntry(_ id: String, title: String, chord: String?) -> QuickActionDescriptor {
         QuickActionDescriptor(
             actionId: id, title: title, control: .button,
             onLabel: nil, offLabel: nil, info: [], shortcut: chord)
@@ -148,10 +151,8 @@ extension LauncherView {
             revealSelectedResult()
         case RowAction.copyPath:
             _ = copySelectedResultToPasteboard()
-        case RowAction.openAllPicked:
-            openAllPicked()
-        case RowAction.clearPicked:
-            clearAllPicked()
+        case RowAction.togglePin:
+            toggleSelectedPin()
         case RowAction.deleteClipboard:
             if let result = selectedClipboardResult {
                 deleteClipboardResult(resultID: result.id)

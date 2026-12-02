@@ -1,6 +1,6 @@
 //! Linux host: a centred layer shell surface on Wayland (a plain toplevel where
-//! the compositor has none, as on GNOME), a borderless floating dialog on X11
-//! (as the Tauri shell's window), commands over a Unix socket.
+//! the compositor has none, as on GNOME), a borderless floating dialog on
+//! X11, commands over a Unix socket.
 
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    App, Bounds, Pixels, Size, Window, WindowBackgroundAppearance, WindowKind,
+    App, Bounds, LinuxWindowBackground, Pixels, Size, Window, WindowKind, WindowOptions,
     layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions},
     point, px,
 };
@@ -18,7 +18,12 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use linows_backend::platform::linux::{outputs, wm};
 
 /// Blur behind comes from the compositor over its own protocol, see blur/wayland.rs.
-pub const BACKGROUND: WindowBackgroundAppearance = WindowBackgroundAppearance::Transparent;
+pub fn with_background(options: WindowOptions) -> WindowOptions {
+    WindowOptions {
+        linux_window_background: LinuxWindowBackground::Transparent,
+        ..options
+    }
+}
 
 /// A hide drops the surface; a layer surface cannot be unmapped and kept.
 pub const KEEP_WINDOW: bool = false;
@@ -54,6 +59,12 @@ pub fn bind(summon: &str) -> std::io::Result<UnixListener> {
 /// gpui's own pick between its two Linux backends (`guess_compositor`).
 fn is_x11() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_none_or(|d| d.is_empty())
+}
+
+/// The window is a layer surface, which outranks every toplevel: a dialog
+/// can only come up behind it.
+pub fn layered() -> bool {
+    !is_x11() && wm::has_layer_shell()
 }
 
 static OPAQUE: AtomicBool = AtomicBool::new(false);
@@ -199,7 +210,7 @@ fn x11_sync(conn: &impl x11rb::protocol::xproto::ConnectionExt) {
 /// X11, after gpui has asked for the map: drop the frame gpui requested and
 /// move the window where `bounds` says, since a tiling WM (i3) places a window
 /// itself on map and only takes a position from a mapped one. Then ask for
-/// focus, as the Tauri shell's toggle does.
+/// focus.
 ///
 /// gpui writes its own `_MOTIF_WM_HINTS` (a frame) on its connection, which
 /// may not be flushed yet, so the fix-up waits off thread for the map.
@@ -213,7 +224,7 @@ pub fn decorate(window: &Window, bounds: Bounds<Pixels>) {
         let y = (f32::from(bounds.origin.y) * scale).round() as i32;
         std::thread::spawn(move || x11_undecorate_and_place(wid, x, y));
     }
-    window.activate_window();
+    window.activate();
 }
 
 fn x11_window(window: &Window) -> Option<u32> {
@@ -280,8 +291,8 @@ fn x11_undecorate_and_place(wid: u32, x: i32, y: i32) {
 
 /// On X11 a layer shell kind falls back to a normal toplevel, which a tiling
 /// WM such as i3 tiles. A dialog stays managed (focus, stacking) but floats:
-/// the role min == max size hints play for the Tauri window, which gpui does
-/// not let a caller set.
+/// the role min == max size hints play, which gpui does not let a caller
+/// set.
 ///
 /// Mutter has no layer shell, and gpui fails the open rather than fall back,
 /// so a normal toplevel stands in; GNOME places it.
@@ -289,7 +300,7 @@ pub fn kind() -> WindowKind {
     if is_x11() {
         return WindowKind::Dialog;
     }
-    if !wm::has_layer_shell() {
+    if !layered() {
         return WindowKind::Normal;
     }
     WindowKind::LayerShell(LayerShellOptions {

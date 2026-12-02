@@ -4,29 +4,52 @@ Look indexes apps, files, and System Settings out of the box. **Sources** are ho
 
 No plugin to install, no API to learn. One directory, one file format, four keys to remember.
 
-**In a hurry?** [lookbook](https://github.com/kunkka19xx/lookbook) is a collection of ready-made sources: git branches, SSH hosts, docker containers, project folders. Copy one in, reload, done. Come back here when you want to change it.
+**In a hurry?** [lookbook](https://github.com/kunkka19xx/lookbook) is a collection of ready-made sources: git branches, SSH hosts, docker containers, project folders. Browse it from `Settings > Extend` (**Browse lookbook**, under what you already have), or copy one in by hand and reload. Come back here when you want to change it.
 
-> **Needs Look v0.6.12 or newer.** Earlier builds do not read `~/.look/sources/`, so nothing in this guide applies to them. 0.6.12 is not released yet: build from `main` ([DEVELOPMENT.md](../DEVELOPMENT.md)) to use sources today.
+In the browser, each card says whether the entry works on this platform and which programs it needs that you do not have, and its name links to the entry's README. `Install` opens the declaration before anything is written: the commands it will run, what will need changing on this machine, and any values the author asked you to fill in (see [Values to fill in when installing](#values-to-fill-in-when-installing-setup)). Declarations land in `~/.look/sources/`, helper scripts in `~/.look/bin/`, and Look reloads. An entry you already have reads `Reconfigure`, and the sheet names the files it would replace. The catalog is fetched only when that tab is open, never on launch.
 
-> **Platform note.** Sources work identically on macOS, Linux, and Windows: same directory, same format, same parser. Only two things differ. Shortcuts are written here with macOS modifiers, so read `Cmd` as `Ctrl` on Linux and Windows. And the example commands are macOS ones, so `open -a Slack` becomes whatever launches Slack on your system, and `open {path}` becomes `xdg-open {path}` on Linux or `start "" {path}` on Windows. Steps run through `cmd` on Windows and a POSIX shell everywhere else, and placeholders are escaped for whichever shell will actually read them.
+A copied example usually needs one or two lines changed to match your machine, and Look says which. Settings -> Extend lists every declaration it loaded, and under each block the values that cannot work here: a folder that is not there, a command that is not installed, a path left pointing at the author's home directory. Nothing is run to find that out, so a `do` block is read rather than performed.
+
+That screen is also where a declaration goes off or away: `Turn off` writes `enabled = false` into every block in the file, and `Remove` moves the file to the Trash. Removing is offered for the files you wrote, not for the manifests an app installed, since that app would write its own back on its next launch; turn those off instead.
+
+> **Platform note.** Same directory, same format, same parser on macOS, Linux
+> and Windows. Two things differ in this guide: read `Cmd` as `Ctrl` off macOS,
+> and the example commands are macOS ones, so `open {path}` becomes
+> `xdg-open {path}` on Linux or `start "" {path}` on Windows. Placeholders are
+> escaped for whichever shell will actually read them.
+
+**Writing one**
 
 - [Start here](#start-here)
 - [How a file is organised](#how-a-file-is-organised)
-- [As many files as you like](#as-many-files-as-you-like)
-- [The five kinds of block](#the-five-kinds-of-block)
+- [The four kinds of block](#the-four-kinds-of-block)
 - [Key reference](#key-reference)
+
+**Making it do more**
+
 - [Placeholders](#placeholders)
+- [Typing into a block (`{arg}`)](#typing-into-a-block-arg)
 - [What Enter does](#what-enter-does-verbs)
 - [Chaining blocks with `then`](#chaining-blocks-with-then)
+- [Actions on any row (`applies`)](#actions-on-any-row-applies)
+- [Searching inside one block](#searching-inside-one-block)
 - [Asking before acting](#asking-before-acting-confirm)
 - [Row formats](#row-formats-lines-and-json)
+
+**Commands, and the shell that runs them**
+
 - [A script with no TOML at all](#a-script-with-no-toml-at-all)
 - [Your shell, and your shell config](#your-shell-and-your-shell-config)
+
+**Reference**
+
 - [Ranking and appearance](#ranking-and-appearance)
 - [When things refresh](#when-things-refresh)
 - [Limits](#limits)
 - [Troubleshooting](#troubleshooting)
+- [Values to fill in when installing](#values-to-fill-in-when-installing-setup)
 - [Recipes](#recipes)
+- [The whole format in one file](#the-whole-format-in-one-file)
 
 ## Start here
 
@@ -76,64 +99,44 @@ dir = "~/dev"
 file = "~/.look/hosts.txt"
 ```
 
-Three things to know:
+Each block needs exactly **one producer key**, which says what kind of block it
+is. That is the only real decision you have to make.
 
-- **The header is the block id.** It namespaces the block's rows, its usage history, and its cache. Keep it short and stable. Renaming it loses that block's ranking history. It cannot contain `:`.
-- **Nothing is file-wide.** There are no global settings at the top of a file. Every block stands alone, so you can move one between files freely.
-- **One file or many, it makes no difference.** Look reads every `.toml` in the directory and merges them. See [As many files as you like](#as-many-files-as-you-like).
+Four things to know:
 
-Each block needs exactly **one producer key**, which is what says what kind of block it is. That is the only decision you have to make.
+- **Keep it short and stable.** It namespaces the block's rows, its usage
+  history, and its cache, so renaming it loses that block's ranking. It cannot
+  contain `:`.
+- **It must be unique across the whole directory**, not just per file. Look
+  reads **every** `.toml` in `~/.look/sources/` and merges them, so two
+  `[projects]` blocks in two files are a collision: the alphabetically-first
+  file wins and the other is reported.
+- **Nothing is file-wide.** No settings at the top of a file, so moving a block
+  between files never changes what it does. Split them by topic or by machine
+  however you like, and turn one off with `enabled = false`, from
+  `Settings > Extend` (`Turn off`, which writes that key into every block in
+  the file), or by moving its file out of the directory.
+- **`then` reaches across files.** Targets resolve after every file is loaded,
+  so `[projects]` in `git.toml` may name `[deploy]` in `work.toml`.
 
-## As many files as you like
+Keeping your sources in a dotfiles repo works the way you would expect: point
+`LOOK_SOURCES_DIR` at the directory in the repo, or symlink `~/.look/sources` to
+it. Look reads through symlinks.
 
-There is no main file and no index to keep up to date. Look reads **every** `.toml` in `~/.look/sources/` and merges them into one set of blocks, so the file names are purely for your own benefit:
+> **An app may have installed some too.** `~/.look/connectors/` holds manifests
+> apps write, in this same format. Every key in this guide means the same thing
+> there, with two differences, both because a manifest's blocks are namespaced
+> by its file name: `[notes]` in `myapp.toml` is the block `myapp.notes`, so it
+> cannot collide with your own `[notes]`.
+>
+> - **Its `then` may only name its own blocks.** A target the manifest does not
+>   declare is dropped and reported, rather than resolving against whatever you
+>   happen to call that: otherwise an app could run a block of yours by guessing
+>   its id. Inside the manifest it still writes the plain name.
+> - **Moving a block to another manifest renames it**, since the id follows the
+>   file. That is what makes uninstalling an app one file.
 
-```
-~/.look/sources/
-├── work.toml          # standups, the deploy bundle, the staging box
-├── git.toml           # projects, branches, worktrees
-├── ssh.toml           # hosts
-└── scratch.toml       # whatever you are trying out today
-```
-
-That buys you a few things:
-
-- **Split by topic, or by machine.** One file per concern is easier to read than one long one, and easier to delete when you stop using it.
-- **Keep a file per source of truth.** A file generated by a script (or synced from your dotfiles repo) can sit next to hand-written ones without either touching the other.
-- **Turn a whole topic off** by moving its file out of the directory, or by adding `enabled = false` to the blocks inside it.
-- **`then` reaches across files.** Targets are resolved after every file is loaded, so `[projects]` in `git.toml` may name `[deploy]` in `work.toml`. Only a genuine typo is reported.
-
-Two things are shared across all of them:
-
-- **Block ids must be unique across the whole directory**, not just per file. Two `[projects]` blocks in two files are a collision: only the first is loaded and the other is reported as a duplicate. The id namespaces the block's rows, its usage history, and its cache, so two blocks answering to one id would quietly share all three. Files are read in alphabetical order, so the winner is the one in the alphabetically-first file, and a `.toml` block always beats an executable of the same name.
-- **Nothing in a file can depend on another file being read first.** That is exactly why nothing is file-wide: every block stands alone, so where you put it never changes what it does.
-
-Keeping your sources in a dotfiles repo works the way you would expect: point `LOOK_SOURCES_DIR` at the directory in the repo, or symlink `~/.look/sources` to it. Look reads through symlinks.
-
-## Where blocks come from
-
-Two directories, same schema, different author:
-
-| Directory | Written by | Block ids |
-| --- | --- | --- |
-| `~/.look/sources/` | you | exactly what you call them |
-| `~/.look/connectors/` | an app, when it installs | namespaced by the manifest's file name |
-
-Everything in this document applies to both. The second one exists so an app can
-install its own rows without asking you to write TOML, and without being able to
-collide with what you wrote: `[notes]` in `myapp.toml` is the block
-`myapp.notes`, so it is a different block from your own `[notes]`. Inside the
-manifest, `then` still names its blocks plainly.
-
-A dot cannot appear in a bare id anyway, since `[myapp.notes]` is a nested table
-in TOML rather than a name, so colliding with a manifest takes deliberate
-quoting. If one does collide, yours is the one that loads and the manifest's is
-reported.
-
-Uninstalling an app is then one file, and `LOOK_CONNECTORS_DIR` repoints the
-directory the way `LOOK_SOURCES_DIR` repoints yours.
-
-## The five kinds of block
+## The four kinds of block
 
 | Producer | What it makes                         | Use it for                                             |
 | -------- | ------------------------------------- | ------------------------------------------------------ |
@@ -141,9 +144,12 @@ directory the way `LOOK_SOURCES_DIR` repoints yours.
 | `dir`    | one row per child of a directory      | projects, notes, screenshots, anything already on disk |
 | `file`   | one row per line of a text file       | a list you maintain by hand: SSH hosts, bookmarks      |
 | `run`    | one row per line a command prints     | anything that changes: branches, containers, tickets   |
-| `connect` | rows from a program that keeps running | an app showing its own records, updated without a reload |
 
 Declaring two of them in one block is an error. Pick one and the block is unambiguous.
+
+> Two more exist for apps shipping their own rows, `connect` and `ask`, and you
+> are unlikely to write either by hand. They are in
+> [Integrating your app](integrating.md).
 
 ### `do` - one row that does things
 
@@ -217,6 +223,15 @@ preview = "git -C ~/dev/look log -10 --format='%h %s' {id}"
 
 `preview` is not part of the producer: it runs for whichever row you have selected, in that row's own folder, and its output fills the right panel. It always gets 5 seconds, whatever `timeout` says, because you are watching it happen. Any block can declare one, not just `run`.
 
+A `preview` that prints a JSON array of blocks is drawn as a layout rather than as text. Each block has a `type`: `fields` (`rows` of `{label, value}`), `list` (`items` of `{label}`, optionally with `id` and `on`), `text` (`text`), `code` (`text`, optional `language`), or `markdown` (`text`). Anything else, including a command that happens to print its own JSON or a block of an unknown type, is shown as the plain text it always was:
+
+```json
+[
+  { "type": "fields", "rows": [{ "label": "Branch", "value": "main" }] },
+  { "type": "code", "language": "diff", "text": "+ added line" }
+]
+```
+
 If the command fails, times out, or prints nothing, **the rows it produced last time are kept**. Losing them would also lose the ranking those rows had earned, which is worse than showing something slightly stale.
 
 ## Key reference
@@ -229,10 +244,11 @@ If the command fails, times out, or prints nothing, **the rows it produced last 
 | `aliases`                         | list of strings   | none         | Extra words that also find this block's rows                                                               |
 | `bias`                            | integer           | `0`          | Score offset. Negative sits below apps and files, positive above                                           |
 | `icon`                            | string            | none         | Emoji, SF Symbol name, or an image path                                                                    |
-| `enabled`                         | bool              | `true`       | `false` keeps the file but stops loading the block                                                         |
+| `enabled`                         | bool              | `true`       | `false` keeps the file but stops loading the block. `Settings > Extend` writes it for you (`Turn off`)      |
 | `preview`                         | string            | none         | Command run for the selected row, in that row's folder; its output fills the right panel. Fixed 5s timeout |
 | `scope`                           | bool              | `false`      | The block's words narrow a search to its own rows: `obsnote inv`. See [Searching inside one block](#searching-inside-one-block) |
 | `confirm`                         | string            | none         | Yes/no question asked before the block does anything                                                       |
+| `control`                         | table             | none         | A switch or button this block's rows carry, supplied by the declaration. `{ id, kind, title, on, off }`; a connector answers its state and its press. See [Integrating your app](integrating.md#offering-a-control) |
 | `then`                            | list of block ids | none         | Other blocks a picked row can reach                                                                        |
 | `open` `edit` `terminal` `reveal` | string            | none         | See [What Enter does](#what-enter-does-verbs)                                                              |
 
@@ -251,6 +267,7 @@ If the command fails, times out, or prints nothing, **the rows it produced last 
 | `file`    | string                     | `file`        | Path to the list                                                                                                  |
 | `run`     | string                     | `run`         | The command line                                                                                                  |
 | `connect` | string                     | `connect`     | A program Look keeps running. See [`connect`](#connect---rows-from-a-program-that-stays-running)                  |
+| `ask`     | string                     | `ask`         | A verb the connector that owns the selected row is asked to plan and then run. See [Integrating your app](integrating.md#offering-a-verb) |
 | `cwd`     | string                     | `run`         | Working directory. Default: [the filesystem root](#where-a-command-runs)                                          |
 | `timeout` | duration string            | `run`         | `30s`, `5m`, `1h`, `2d`. Default 5s, capped at 30s                                                                |
 | `format`  | `lines` \| `json`          | `file`, `run` | Default `lines`                                                                                                   |
@@ -262,8 +279,7 @@ Keys Look does not recognise are reported and ignored, never fatal: a file writt
 ### `connect` - rows from a program that stays running
 
 Where `run` asks a command for rows and waits, `connect` starts a program once
-and leaves it running. It sends rows whenever it likes, and they appear without
-a reload.
+and leaves it running, and it sends rows whenever it likes:
 
 ```toml
 [records]
@@ -272,69 +288,20 @@ icon    = "🗂️"
 connect = "~/.local/bin/myapp-connector"
 ```
 
-The program speaks one JSON object per line on stdout. Look opens with a hello
-and then listens:
+This is the one producer you probably will not write by hand. It exists so an
+app can show its own records, updated without a reload, and the program has to
+speak a line-based JSON protocol. What matters from this side:
 
-```json
-{"op":"hello","v":1,"look":"0.7.5"}
-```
-```json
-{"op":"ready","capabilities":["rows","preview"]}
-{"op":"rows","block":"myapp.records","rows":[{"id":"r1","title":"Invoice 204"}]}
-{"op":"error","message":"could not reach the server"}
-```
+- its rows appear and change **without a reload**, which is the whole point
+- nothing blocks on it. Slow, silent or dead, the last rows it sent are still
+  there, and it is restarted the next time the launcher opens
+- it can fill the panel for its own rows, and offer a verb or a switch on them
+- it may only touch blocks in **its own manifest**, so one app cannot rewrite
+  another's rows
 
-- a `rows` frame nobody asked for is a **push**: that is how rows change without
-  a reload, and it costs nothing extra
-- an `op` Look does not know is ignored, never fatal, so a program written for a
-  later version still works with this one
-- rows use the same fields a JSON row from a `run` block uses: `id`, and
-  optionally `title`, `subtitle`, `path`, `icon`
-- a program may only send rows for blocks in **its own manifest**. One app
-  cannot rewrite another's rows
-- nothing blocks on it. Slow, silent or dead, it simply has no new rows and the
-  last ones it sent are still there
-- if it exits, the last rows stay and it is started again the next time the
-  launcher opens
-- a frame over 1 MB is a protocol breach rather than a big message: that program
-  is dropped, and restarted the same way
-
-#### Filling the panel
-
-Select one of its rows and Look asks the program what to show:
-
-```json
-{"op":"preview","block":"myapp.records","id":"r1","req":7}
-```
-
-Answer with the text, what it is, and the `req` you were given:
-
-```json
-{"op":"preview","block":"myapp.records","id":"r1","req":7,"content_type":"markdown","text":"# Invoice 204\n\nDue **3 Nov**."}
-```
-
-- `content_type` is `text` or `markdown`. Leave it out and it is `text`, which
-  is what a program written before this field existed meant
-- a type Look does not know reads as `text`: showing the source beats blanking
-  the panel
-- the panel waits about 400ms. A later answer is not shown, so answer from
-  memory rather than going to the network
-- **echo `req` back.** It is how Look tells your answer from the one before
-  it, so a reply that arrives after its 400ms is not mistaken for the answer
-  to the next look at the same row. An answer without it is dropped, and Look
-  says so on stderr
-- a program may only answer for blocks in its own manifest, the same rule rows
-  are held to
-- declaring a `preview` command in the block overrides this: the command runs
-  instead and nothing is asked over the connection
-
-**The cost is mostly yours, not Look's.** Keeping one running costs Look about
-130 KB and a thread. The program itself is the real figure: a small compiled one
-is a fraction of a megabyte, a Python one is 10 to 15 MB before it does
-anything. Push when your data changes rather than on a timer, because every push
-makes Look re-read the declared sources, which it rate-limits but cannot make
-free. A program that sends the same rows again costs nothing at all, so there is
-no need to track what you last sent.
+The protocol, its limits, and a worked example you can run are in
+[Integrating your app](integrating.md). Declaring a `preview` command on the
+block overrides whatever the program would have shown.
 
 ## Searching inside one block
 
@@ -387,21 +354,54 @@ Every command a block declares expands against the selected row: `do` steps, the
 | `{parent.id}` `{parent.title}` `{parent.path}` `{parent.dir}` | The same, for the row above. Repeat `parent.` to go further out: `{parent.parent.path}` |
 | `{path:url}`, and `:url` on any of the above                  | The same value, percent-encoded for use inside a URL                                    |
 
-Four rules worth internalising:
+Three rules worth internalising:
 
-- **Never quote a placeholder yourself.** Every value is shell-escaped on substitution. `open {path}` handles a folder called `My Project` correctly, and a row titled `; rm -rf ~` is inert. Writing `open "{path}"` gives you a doubly quoted path that will not resolve.
-- **A block whose producer mentions a placeholder is not a top-level row** (except `{arg}`, which is the line itself: see below)**.** `do = ["make -C {path} deploy"]` only means something against a selected project, so Look keeps it out of the main index and reaches it only through another block's [`then`](#chaining-blocks-with-then). A block with no placeholder (`do = ["open -a Slack"]`) is a row you can type for directly. The producer is the `do` / `dir` / `file` / `run` line **and its `cwd`**, since `run = "npm test"` with `cwd = "{path}"` is the same block as `run = "npm --prefix {path} test"`. The verbs and `preview` do not count: those already act on a row this block produced.
-- **A producer counts one level differently from a command.** When you drill into a block, the row you came from _is_ the row while its rows are being produced, so its `dir` / `file` / `run` line says `{path}`. The commands that then act on a row it produced (`open`, `preview`, the verbs, a `then` target's steps) act on the produced row, so _there_ the row you came from is `{parent.path}`. The [`then` example below](#chaining-blocks-with-then) shows both in one block.
+**1. Never quote a placeholder yourself.** Every value is shell-escaped on
+substitution, so `open {path}` handles a folder called `My Project` and a row
+titled `; rm -rf ~` is inert. Writing `open "{path}"` gives you a doubly quoted
+path that resolves to nothing.
 
-- **A value that lands inside a URL needs `:url`.** Quoting protects the shell and does nothing for the URL, so a note called `Notes & ideas (draft).md` ends the query string early and the app opens the wrong thing, or nothing. `:url` percent-encodes the value first:
+**2. A placeholder in the producer makes the block a `then` target, not a row
+you can type for.** `do = ["make -C {path} deploy"]` only means something
+against a selected project, so Look keeps it out of the main index and reaches
+it through another block's [`then`](#chaining-blocks-with-then). `do = ["open -a
+Slack"]` names nothing, so it is a row you can type for directly. `{arg}` is the
+exception, because it is the line you typed rather than a row: see
+[Typing into a block](#typing-into-a-block-arg).
 
-  ```toml
-  do = ["open \"obsidian://open?path={path:url}\""]
-  ```
+Which lines count:
 
-  Both forms of one placeholder can appear in the same command, since they mean different things: `{path}` for the filesystem and the shell, `{path:url}` for a URL. The encoding covers everything outside the unreserved set, `/` included, so whatever decodes it gets the original string back.
+| Line | Counts as the producer? |
+| ---- | ----------------------- |
+| `do` `dir` `file` `run` | yes |
+| `cwd` | yes. `run = "npm test"` with `cwd = "{path}"` is the same block as `run = "npm --prefix {path} test"` |
+| `open` `edit` `terminal` `reveal` `preview` `confirm` | no. These already act on a row the block produced |
 
-  The `:url` form is the one thing Look does **not** quote, and it does not need to: what comes out is only `A-Za-z0-9-._~%`, which no shell reads as punctuation. That is what lets you write the URL inside quotes, which you have to, since `?` and `&` are shell punctuation.
+And one level trips everyone up once. While a block is **producing** rows, the
+row you drilled in from _is_ the row, so its `run` line says `{path}`. The
+commands that then act on a row it produced are one level further out, so
+_there_ the same project is `{parent.path}`:
+
+```toml
+run  = "git -C {path} branch --format='%(refname:short)'"   # the project
+open = "git -C {parent.path} switch {id}"                   # the branch
+```
+
+**3. A value that lands inside a URL needs `:url`.** Quoting protects the shell
+and does nothing for the URL, so a note called `Notes & ideas (draft).md` ends
+the query string early and the app opens the wrong thing, or nothing. `:url`
+percent-encodes the value first:
+
+```toml
+do = ["open \"obsidian://open?path={path:url}\""]
+```
+
+Both forms can appear in one command, since they mean different things:
+`{path}` for the filesystem, `{path:url}` for a URL. `:url` is the one thing
+Look does **not** shell-quote, and does not need to: what comes out is only
+`A-Za-z0-9-._~%`, which no shell reads as punctuation. That is what lets you
+wrap the URL in quotes, which you have to, since `?` and `&` are shell
+punctuation.
 
 Steps also see the row in their environment, for [a script that would rather read a variable](#point-a-block-at-your-own-script) than take an argument: `LOOK_ID`, `LOOK_TITLE`, `LOOK_PATH`.
 
@@ -451,7 +451,7 @@ Four verbs have one key each across the whole app, so the same chord means the s
 | `terminal` | `Cmd+T` / `Ctrl+T` | Open a terminal there             |
 | `reveal`   | `Cmd+F` / `Ctrl+F` | Show in Finder / Explorer / Files |
 
-Declare only what differs from your global [preferred tools](user-guide.md#preferred-tools) in `~/.look/config`:
+Declare only what differs from your global [preferred tools](https://noah-code.com/docs/look#configuration-preferred-tools) in `~/.look/config`:
 
 ```toml
 [projects]
@@ -460,6 +460,13 @@ only     = "dirs"
 edit     = "nvim {path}"
 terminal = "tmux new-session -As {title} -c {path}"
 ```
+
+Writing one of these:
+
+- **Leave it out unless these rows need something different.** Left out, or empty (`edit = ""`), the key uses your tools from `~/.look/config`, which already know whether an editor is an app or needs a terminal.
+- **It is a command, so its program has to be installed.** `code {path}` needs VS Code's `code` command, which VS Code does not add by itself. A missing program does nothing when you press the key; `Settings > Extend` lists it under the block.
+- **An app by name:** `open -a 'Zed' {path}` on macOS.
+- **A terminal editor** (`nvim {path}`, `hx {path}`) opens in your `terminal`, the same as a global `text_editor = nvim` does. With no `terminal` declared, Look says so instead of running it with nowhere to draw.
 
 The rule for `Enter`:
 
@@ -495,10 +502,10 @@ run  = "git -C {path} branch --format='%(refname:short)'"
 open = "git -C {parent.path} switch {id}"
 ```
 
-Look at `[branches]` twice, because this is the one thing that trips people up:
-
-- `run` is the **producer**. It is asked for rows while the project is still the selected row, so `{path}` is the project.
-- `open` acts on a **branch row** that `run` produced. That row's parent is the project, so the project is `{parent.path}` and the branch is `{id}`.
+`[branches]` is [the level rule](#placeholders) in one block: `run` is asked for
+rows while the project is still the selected row, so `{path}` is the project,
+and `open` acts on a branch that `run` produced, so there the project is
+`{parent.path}`.
 
 Levels stack up to five deep. If you need six, you have stopped using a launcher.
 
@@ -591,7 +598,7 @@ Set `format = "json"` for the two fields tabs cannot carry: `path`, which makes 
 
 Three shapes are accepted, whichever your tool already prints: one top-level array, one object per line, or pretty-printed objects run together. A bare string in the array is a row, like a bare line. Keys Look does not know are ignored, so you can pipe richer output through untouched.
 
-Use a row `icon` when the rows are not alike (a favicon per history entry, a status glyph per deploy) and the block's `icon` when they are. An image path that does not exist is drawn as its own text, so write the file before naming it.
+Use a row `icon` when the rows are not alike (a favicon per history entry, a status glyph per deploy) and the block's `icon` when they are. On Linux and Windows, a row image that is missing or cannot be decoded falls back to the block's icon in both the result list and preview header. Empty row icons and unsupported symbol names also keep the block's icon.
 
 ## A script with no TOML at all
 
@@ -748,6 +755,8 @@ Remember that `bias` applies to **every** query, not only the one you had in min
 
 Reload is `Cmd+Shift+;` (macOS) or `Ctrl+Shift+;` (Linux, Windows). It re-reads every file in the sources directory, re-runs every enabled `run` block, and re-indexes. Editing a block and reloading is the whole development loop.
 
+On Linux and Windows, Look also watches `~/.look/sources/` and `~/.look/connectors/` (or their overrides) and reloads by itself about two seconds after a `.toml` in either is created, changed, or removed, so a manifest an app installs while Look runs is picked up without a keypress. macOS has no such watcher yet: press reload.
+
 `run` rows are cached in `~/.look/cache/rows/<block-id>`, which is what makes a failed refresh harmless.
 
 Drill-down levels are different: those rows are produced **live** every time you descend, because they depend on the row you came from.
@@ -769,14 +778,14 @@ Blocks below one second of remaining budget are skipped rather than handed a sli
 
 **My block does not appear at all.**
 
-- Does it declare exactly one of `do`, `dir`, `file`, `run`? Zero or two is an error and the block is skipped.
+- Does it declare exactly one of `do`, `dir`, `file`, `run`, `connect`, `ask`? Zero or two is an error and the block is skipped.
 - Does its producer, or its `cwd`, mention `{path}`, `{id}`, or another placeholder? Then it is a `then` target by design and never a top-level row. That is [the rule above](#placeholders).
 - Is `enabled = false` still sitting in it?
 - Is the file extension exactly `.toml`?
 
-**A `run` block shows nothing, or shows stale rows.** Run the command in a terminal first. If it prints nothing, or exits non-zero, or takes longer than the timeout, Look keeps the previous rows.
+**A `run` block shows nothing, or shows stale rows.** Run the command in a terminal first. If it prints nothing, or exits non-zero, or takes longer than the timeout, Look keeps the previous rows. That failure is not a declaration error, so it is not in `Settings > Extend`: on macOS it shows as a banner in the launcher when the block refreshes.
 
-**Errors are printed to stderr**, one line per problem, prefixed `look sources:`. Launch Look from a terminal to read them. If you have the repo checked out, the parser will also tell you what it made of a directory:
+**Errors in a declaration are listed in `Settings > Extend`**, under the file or block they belong to, and printed to stderr, one line per problem, prefixed `look sources:`. Launch Look from a terminal to read the stderr copy. If you have the repo checked out, the parser will also tell you what it made of a directory:
 
 ```bash
 cargo run -p look-sources --example parse_check -- ~/.look/sources
@@ -788,7 +797,7 @@ It prints every problem, then every block it loaded with its resolved name, icon
 
 | Message                                                    | Meaning                                                                                                               |
 | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `needs one of do, dir, file, or run`                       | The block declares no producer                                                                                        |
+| `needs one of do, dir, file, run, connect, or ask`         | The block declares no producer                                                                                        |
 | `declares dir and run, but a block is one thing: pick one` | Two producers in one block                                                                                            |
 | `a block id cannot contain ":"`                            | Rename the `[header]`                                                                                                 |
 | `then names unknown block "x"`                             | A typo, or the target was deleted                                                                                     |
@@ -805,6 +814,42 @@ It prints every problem, then every block it loaded with its resolved name, icon
 - **A relative path.** A `run` block with no `cwd` starts at `/`, not at home. See [Where a command runs](#where-a-command-runs).
 - **You quoted a placeholder.** They are escaped for you, so `open "{path}"` is doubly quoted and resolves to nothing. Write `open {path}`.
 - **It wants a terminal.** Steps get no stdin and no TTY, so anything that prompts, pages, or draws a full-screen UI will not work. Wrap it in your terminal emulator instead: `open -a Ghostty --args -e top`.
+
+## Values to fill in when installing (`[[setup]]`)
+
+For a file you mean to share. The readiness check catches a folder or a program that is not on this machine, but not a value that is valid and simply yours, like a vault name inside a URL. Name those in `[[setup]]` tables and the install sheet asks for them, with your label beside a folder picker, a file picker, a text box, or a list:
+
+```toml
+[notes]
+name = "Notes"
+dir  = "~/Documents/my-vault"
+open = "open 'obsidian://open?vault=my-vault&file={path:url}'"
+
+[[setup]]
+label = "Vault folder"
+type  = "folder"
+block = "notes"
+key   = "dir"
+
+[[setup]]
+label = "Vault name"
+block = "notes"
+key   = "open"
+match = "my-vault"
+note  = "The name Obsidian shows for the vault, URL-encoded: My%20Vault for My Vault"
+```
+
+| Key       | What it does                                                                                          |
+| --------- | ----------------------------------------------------------------------------------------------------- |
+| `label`   | Shown beside the control                                                                              |
+| `type`    | `folder`, `file`, `text` (the default), or `choice`                                                   |
+| `block`   | The block the value lives in                                                                          |
+| `key`     | The key within it. Without `match` it must be a string, and the whole value is replaced               |
+| `match`   | The exact text to replace inside that value, which must appear in it exactly once                     |
+| `options` | The choices, for `choice`. The value as written must be one of them                                   |
+| `note`    | A hint shown under the control                                                                        |
+
+The file still works as written: a field points at a real value, not a placeholder, so copying the `.toml` by hand is unaffected. Filling a value in rewrites only that value, so your comments survive the install. `setup` is reserved as an array of tables and is not a block; the loader skips it.
 
 ## Recipes
 
