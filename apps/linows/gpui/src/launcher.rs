@@ -220,6 +220,15 @@ pub struct Suggestions {
     list: Vec<String>,
 }
 
+/// One search for the worker: what to run, and where the rows go. A request
+/// replaced in the queue drops its reply sender, which is how the task that
+/// asked for it learns that no answer is coming.
+struct SearchRequest {
+    query: String,
+    refresh_processes: bool,
+    reply: async_channel::Sender<Vec<Row>>,
+}
+
 pub struct Launcher {
     pub(crate) shell: Shell,
     input: Entity<SearchInput>,
@@ -317,6 +326,9 @@ pub struct Launcher {
     /// Every mount replays the cascade, so the tiles' frost waits from here.
     grid_since: Option<Instant>,
     _search: Option<Task<()>>,
+    /// The one thread that runs searches. A keystroke replaces the query
+    /// waiting for it instead of starting a thread of its own.
+    search_worker: bg::Latest<SearchRequest>,
 }
 
 impl Launcher {
@@ -416,6 +428,19 @@ impl Launcher {
             version: 0,
             searching: false,
             _search: None,
+            search_worker: bg::Latest::spawn("look-search", |request: SearchRequest| {
+                let started = std::time::Instant::now();
+                let rows = query::run(&request.query, request.refresh_processes);
+                if crate::probe_wanted() {
+                    eprintln!(
+                        "search {:.1} ms rows={} query={:?}",
+                        started.elapsed().as_secs_f64() * 1000.0,
+                        rows.len(),
+                        request.query
+                    );
+                }
+                let _ = request.reply.send_blocking(rows);
+            }),
         };
         // Issues reported before this window existed.
         this.set_health(linows_backend::health::get_health_issues(), cx);
@@ -577,22 +602,25 @@ impl Launcher {
             if debounce {
                 cx.background_executor().timer(DEBOUNCE).await;
             }
-            let typed = query.clone();
-            let rows = bg::blocking(move || {
-                let query = typed;
-                let started = std::time::Instant::now();
-                let rows = query::run(&query, refresh);
-                if crate::probe_wanted() {
-                    eprintln!(
-                        "search {:.1} ms rows={} query={query:?}",
-                        started.elapsed().as_secs_f64() * 1000.0,
-                        rows.len()
-                    );
-                }
-                rows
-            })
-            .get()
-            .await;
+            // One worker, one scan: a keystroke that lands while an older
+            // search runs replaces it in the queue instead of spawning a
+            // thread of its own, so typing cannot pile scans up behind each
+            // other.
+            let (reply, answer) = async_channel::bounded::<Vec<Row>>(1);
+            let queued = this.update(cx, |this, _| {
+                this.search_worker.submit(SearchRequest {
+                    query: query.clone(),
+                    refresh_processes: refresh,
+                    reply,
+                });
+            });
+            if queued.is_err() {
+                return;
+            }
+            // A superseded request has its channel closed instead of answered.
+            let Ok(rows) = answer.recv().await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
                 if this.version != version {
                     return;
