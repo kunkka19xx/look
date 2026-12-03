@@ -83,4 +83,4 @@ gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["
 # calls it here, with no parent window (see pick.rs).
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "file_chooser"] }
 # The same build gpui's X11 client links; only the compositor probe uses it.
-x11rb = "0.14"
+x11rb = { version = "0.14", features = ["randr"] }
