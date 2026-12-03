@@ -5,7 +5,9 @@
   pkg-config,
   makeWrapper,
   libxkbcommon,
-  xorg,
+  libxcb,
+  libxau,
+  libxdmcp,
   wayland,
   vulkan-loader,
   libglvnd,
@@ -50,7 +52,7 @@ let
     libglvnd
     wayland
     libxkbcommon
-    xorg.libxcb
+    libxcb
   ];
 in
 rustPlatform.buildRustPackage {
@@ -109,9 +111,9 @@ rustPlatform.buildRustPackage {
 
   buildInputs = [
     libxkbcommon
-    xorg.libxcb
-    xorg.libXau
-    xorg.libXdmcp
+    libxcb
+    libxau
+    libxdmcp
     alsa-lib
     dbus
     openssl
