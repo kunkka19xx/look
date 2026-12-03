@@ -1,7 +1,5 @@
-//! Win32 host: a topmost tool popup centred on the primary monitor, commands
-//! over loopback TCP since std has no named pipe server.
+//! Win32 host: a topmost tool popup centred on the primary monitor.
 
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use gpui::{App, Bounds, Pixels, Size, Window, WindowKind, WindowOptions, WindowsWindowBackground};
@@ -58,30 +56,6 @@ pub fn reshow(window: &Window, bounds: Bounds<Pixels>) {
         );
     }
     bring_to_front(hwnd.0 as isize);
-}
-
-/// Any client that writes the command then closes, e.g. a `TcpClient` in PowerShell.
-const PORT: u16 = 47811;
-/// A second instance beside the real one (a pacing probe) answers on its own
-/// port so the two do not trade commands.
-const PORT_ENV: &str = "LOOK_CONTROL_PORT";
-
-/// A launcher already answering gets `summon` instead, and the caller exits.
-pub fn bind(summon: &str) -> std::io::Result<TcpListener> {
-    let port = std::env::var(PORT_ENV)
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(PORT);
-    let address = ("127.0.0.1", port);
-    match TcpListener::bind(address) {
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            if let Ok(mut running) = std::net::TcpStream::connect(address) {
-                let _ = std::io::Write::write_all(&mut running, summon.as_bytes());
-            }
-            Err(e)
-        }
-        bound => bound,
-    }
 }
 
 /// Logical height of the primary monitor, which the popup centres on.

@@ -1,10 +1,7 @@
 //! Linux host: a centred layer shell surface on Wayland (a plain toplevel where
 //! the compositor has none, as on GNOME), a borderless floating dialog on
-//! X11, commands over a Unix socket.
+//! X11.
 
-use std::io::Write;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -31,30 +28,6 @@ pub const KEEP_WINDOW: bool = false;
 pub fn conceal(_: &Window) {}
 
 pub fn reshow(_: &Window, _: Bounds<Pixels>) {}
-
-const SOCKET_NAME: &str = "lookapp.sock";
-/// A second instance beside the real one (tools/pace.sh) answers on its own
-/// socket so the two do not trade commands.
-const SOCKET_ENV: &str = "LOOK_CONTROL_SOCKET";
-
-/// `printf toggle | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/lookapp.sock`.
-/// A launcher already answering gets `summon` instead, and the caller exits.
-pub fn bind(summon: &str) -> std::io::Result<UnixListener> {
-    let path = std::env::var_os(SOCKET_ENV)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_RUNTIME_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir)
-                .join(SOCKET_NAME)
-        });
-    if let Ok(mut running) = UnixStream::connect(&path) {
-        let _ = running.write_all(summon.as_bytes());
-        return Err(std::io::ErrorKind::AddrInUse.into());
-    }
-    let _ = std::fs::remove_file(&path);
-    UnixListener::bind(&path)
-}
 
 /// gpui's own pick between its two Linux backends (`guess_compositor`).
 fn is_x11() -> bool {

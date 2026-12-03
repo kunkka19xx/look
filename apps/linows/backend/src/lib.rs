@@ -11,6 +11,7 @@ pub mod calc;
 pub mod cli_path;
 pub mod clipboard;
 pub mod clipimage;
+pub mod clipsecret;
 pub mod config;
 pub mod connectors;
 pub mod consts;

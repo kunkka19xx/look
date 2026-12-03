@@ -2918,6 +2918,12 @@ impl Launcher {
             }
         };
         match self.mode {
+            Mode::Clipboard | Mode::ClipboardImage if !clipboard::history_enabled() => tips(rich(
+                glyphs::CLIPBOARD,
+                "Clipboard History",
+                "Clipboard history is off",
+                "Set clipboard_history_enabled=true in the config, then reload it, to record copies again.",
+            )),
             Mode::Clipboard => tips(rich(
                 glyphs::CLIPBOARD,
                 "Clipboard History",
