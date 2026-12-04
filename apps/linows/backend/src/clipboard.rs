@@ -81,8 +81,73 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// Where clipboard history lives: next to `look.db`. Local, not Roaming: on
+/// Windows `dirs::data_dir()` is Roaming, which roaming profiles sync off the
+/// machine. Same folder as before on Linux. Files left in the old place are
+/// moved over once, before first use.
+pub(crate) fn data_root() -> Option<&'static std::path::Path> {
+    static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = dirs::data_local_dir()?.join("look");
+        if let Some(legacy) = dirs::data_dir().map(|d| d.join("look")) {
+            migrate_legacy(&legacy, &root);
+        }
+        Some(root)
+    })
+    .as_deref()
+}
+
+/// Best-effort: a name already present in `to` wins, a failed move leaves the
+/// old copy where it was.
+fn migrate_legacy(from: &std::path::Path, to: &std::path::Path) {
+    if from == to || !from.exists() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(to);
+    for name in [
+        "clipboard.json",
+        "clipboard-images.json",
+        "clipboard-images",
+    ] {
+        let (src, dst) = (from.join(name), to.join(name));
+        if !src.exists() || dst.exists() {
+            continue;
+        }
+        if std::fs::rename(&src, &dst).is_ok() {
+            continue;
+        }
+        // Different volumes: copy, then drop the original only if all arrived.
+        if copy_recursive(&src, &dst).is_ok() {
+            let _ = if src.is_dir() {
+                std::fs::remove_dir_all(&src)
+            } else {
+                std::fs::remove_file(&src)
+            };
+        } else {
+            let _ = if dst.is_dir() {
+                std::fs::remove_dir_all(&dst)
+            } else {
+                std::fs::remove_file(&dst)
+            };
+        }
+    }
+}
+
+fn copy_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(src, dst).map(|_| ())
+    }
+}
+
 fn data_path(name: &str) -> Option<std::path::PathBuf> {
-    dirs::data_dir().map(|d| d.join("look").join(name))
+    data_root().map(|d| d.join(name))
 }
 
 fn load_json<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {

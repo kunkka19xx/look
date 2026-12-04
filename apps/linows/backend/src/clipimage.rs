@@ -29,7 +29,7 @@ pub struct StoredImage {
 fn dir() -> Option<&'static PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = dirs::data_dir()?.join("look").join(DIR_NAME);
+        let dir = crate::clipboard::data_root()?.join(DIR_NAME);
         std::fs::create_dir_all(&dir).ok()?;
         Some(dir)
     })
