@@ -98,38 +98,48 @@ pub(crate) fn data_root() -> Option<&'static std::path::Path> {
 }
 
 /// Best-effort: a name already present in `to` wins, a failed move leaves the
-/// old copy where it was.
+/// old copy where it was. The image index moves only after its folder has
+/// arrived: an index in `to` without its pictures would load as empty and be
+/// saved over, losing the legacy history for good.
 fn migrate_legacy(from: &std::path::Path, to: &std::path::Path) {
     if from == to || !from.exists() {
         return;
     }
     let _ = std::fs::create_dir_all(to);
-    for name in [
-        "clipboard.json",
-        "clipboard-images.json",
-        "clipboard-images",
-    ] {
-        let (src, dst) = (from.join(name), to.join(name));
-        if !src.exists() || dst.exists() {
-            continue;
-        }
-        if std::fs::rename(&src, &dst).is_ok() {
-            continue;
-        }
-        // Different volumes: copy, then drop the original only if all arrived.
-        if copy_recursive(&src, &dst).is_ok() {
-            let _ = if src.is_dir() {
-                std::fs::remove_dir_all(&src)
-            } else {
-                std::fs::remove_file(&src)
-            };
-        } else {
-            let _ = if dst.is_dir() {
-                std::fs::remove_dir_all(&dst)
-            } else {
-                std::fs::remove_file(&dst)
-            };
-        }
+    migrate_item(from, to, "clipboard.json");
+    if migrate_item(from, to, "clipboard-images") {
+        migrate_item(from, to, "clipboard-images.json");
+    }
+}
+
+/// Moves one file or folder; true when `to` now holds it (or there was
+/// nothing to move). A cross-volume copy lands under a temporary name first,
+/// so `dst` exists only once complete and a failure is retried next launch.
+fn migrate_item(from: &std::path::Path, to: &std::path::Path, name: &str) -> bool {
+    let (src, dst) = (from.join(name), to.join(name));
+    if !src.exists() || dst.exists() {
+        return true;
+    }
+    if std::fs::rename(&src, &dst).is_ok() {
+        return true;
+    }
+    let tmp = to.join(format!("{name}.migrating"));
+    let _ = remove_any(&tmp);
+    if copy_recursive(&src, &tmp).is_ok() && std::fs::rename(&tmp, &dst).is_ok() {
+        let _ = remove_any(&src);
+        return true;
+    }
+    let _ = remove_any(&tmp);
+    false
+}
+
+fn remove_any(path: &std::path::Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else if path.exists() {
+        std::fs::remove_file(path)
+    } else {
+        Ok(())
     }
 }
 
@@ -604,7 +614,9 @@ pub fn copy_to_clipboard_labeled(text: String, label: String) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardEntry, ClipboardImageEntry, insert_image, remove_clipboard_entry};
+    use super::{
+        ClipboardEntry, ClipboardImageEntry, insert_image, migrate_legacy, remove_clipboard_entry,
+    };
 
     fn image(hash: &str, timestamp: u64) -> ClipboardImageEntry {
         ClipboardImageEntry {
@@ -664,5 +676,54 @@ mod tests {
         assert_eq!(images.len(), 3);
         assert_eq!(images[0].hash, "hash2");
         assert!(!images.iter().any(|e| e.hash == "bbbb"));
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("look-migrate-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn migration_moves_index_and_images_together() {
+        let root = scratch("ok");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard-images")).unwrap();
+        std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
+        std::fs::write(old.join("clipboard-images.json"), b"[]").unwrap();
+        std::fs::write(old.join("clipboard.json"), b"[]").unwrap();
+
+        migrate_legacy(&old, &new);
+
+        assert!(new.join("clipboard-images").join("aaaa.png").exists());
+        assert!(new.join("clipboard-images.json").exists());
+        assert!(new.join("clipboard.json").exists());
+        assert!(!old.join("clipboard-images.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The image folder cannot move (here: a read-only destination), so the
+    /// index stays with its pictures.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_image_move_keeps_the_legacy_index() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch("fail");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard-images")).unwrap();
+        std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
+        std::fs::write(old.join("clipboard-images.json"), b"[]").unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        // Read-only destination: rename and copy both fail.
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        migrate_legacy(&old, &new);
+
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(old.join("clipboard-images.json").exists());
+        assert!(old.join("clipboard-images").join("aaaa.png").exists());
+        assert!(!new.join("clipboard-images.json").exists());
+        assert!(!new.join("clipboard-images").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
