@@ -97,63 +97,131 @@ pub(crate) fn data_root() -> Option<&'static std::path::Path> {
     .as_deref()
 }
 
-/// Best-effort: a name already present in `to` wins, a failed move leaves the
-/// old copy where it was. The image index moves only after its folder has
-/// arrived: an index in `to` without its pictures would load as empty and be
-/// saved over, losing the legacy history for good.
+/// Best-effort and repeated on every launch until nothing is left behind: a
+/// failed step keeps the old copy and is retried next time. Something already
+/// in `to` does not mean the move finished (`clipimage` creates its folder,
+/// a save writes a fresh index), so each piece is merged, never skipped. The
+/// image index moves only once all of its pictures have: an index in `to`
+/// without them would load as empty and be saved over.
 fn migrate_legacy(from: &std::path::Path, to: &std::path::Path) {
     if from == to || !from.exists() {
         return;
     }
     let _ = std::fs::create_dir_all(to);
-    migrate_item(from, to, "clipboard.json");
-    if migrate_item(from, to, "clipboard-images") {
-        migrate_item(from, to, "clipboard-images.json");
+    merge_index::<ClipboardEntry>(from, to, "clipboard.json");
+    if drain_dir(
+        &from.join(clipimage::DIR_NAME),
+        &to.join(clipimage::DIR_NAME),
+    ) {
+        merge_index::<ClipboardImageEntry>(from, to, "clipboard-images.json");
     }
 }
 
-/// Moves one file or folder; true when `to` now holds it (or there was
-/// nothing to move). A cross-volume copy lands under a temporary name first,
-/// so `dst` exists only once complete and a failure is retried next launch.
-fn migrate_item(from: &std::path::Path, to: &std::path::Path, name: &str) -> bool {
+/// Folds the legacy index into the one in `to`, newest first, the copy in
+/// `to` winning a duplicate; the legacy file goes only once the result is
+/// written. Limits are applied when the monitor loads it.
+fn merge_index<T>(from: &std::path::Path, to: &std::path::Path, name: &str) -> bool
+where
+    T: serde::de::DeserializeOwned + Serialize + IndexRow,
+{
     let (src, dst) = (from.join(name), to.join(name));
-    if !src.exists() || dst.exists() {
+    if !src.exists() {
         return true;
     }
-    if std::fs::rename(&src, &dst).is_ok() {
-        return true;
+    if !dst.exists() {
+        return move_file(&src, &dst);
     }
+    let read = |path: &std::path::Path| -> Option<Vec<T>> {
+        let data = std::fs::read_to_string(path).ok()?;
+        Some(serde_json::from_str(&data).unwrap_or_default())
+    };
+    let (Some(mut merged), Some(legacy)) = (read(&dst), read(&src)) else {
+        return false;
+    };
+    let mut seen: HashSet<_> = merged.iter().map(T::key).collect();
+    merged.extend(legacy.into_iter().filter(|e| seen.insert(e.key())));
+    merged.sort_by_key(|e| std::cmp::Reverse(e.timestamp()));
+    let Ok(json) = serde_json::to_string(&merged) else {
+        return false;
+    };
     let tmp = to.join(format!("{name}.migrating"));
-    let _ = remove_any(&tmp);
-    if copy_recursive(&src, &tmp).is_ok() && std::fs::rename(&tmp, &dst).is_ok() {
-        let _ = remove_any(&src);
+    if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &dst).is_ok() {
+        let _ = std::fs::remove_file(&src);
         return true;
     }
-    let _ = remove_any(&tmp);
+    let _ = std::fs::remove_file(&tmp);
     false
 }
 
-fn remove_any(path: &std::path::Path) -> std::io::Result<()> {
-    if path.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else if path.exists() {
-        std::fs::remove_file(path)
-    } else {
-        Ok(())
+/// What two index files are merged by: a row's identity and its age.
+trait IndexRow {
+    fn key(&self) -> (u64, String);
+    fn timestamp(&self) -> u64;
+}
+
+impl IndexRow for ClipboardEntry {
+    fn key(&self) -> (u64, String) {
+        (self.timestamp, self.text.clone())
+    }
+    fn timestamp(&self) -> u64 {
+        self.timestamp
     }
 }
 
-fn copy_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
-    if src.is_dir() {
-        std::fs::create_dir_all(dst)?;
-        for entry in std::fs::read_dir(src)? {
-            let entry = entry?;
-            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
-        }
-        Ok(())
-    } else {
-        std::fs::copy(src, dst).map(|_| ())
+/// One row per picture, as [`insert_image`] keeps it.
+impl IndexRow for ClipboardImageEntry {
+    fn key(&self) -> (u64, String) {
+        (0, self.hash.clone())
     }
+    fn timestamp(&self) -> u64 {
+        self.timestamp
+    }
+}
+
+/// Moves every picture still in `from` into `to`; true once `from` is gone.
+/// Files are named after their pixels, so one already in `to` is the same
+/// picture and the old copy is just dropped.
+fn drain_dir(from: &std::path::Path, to: &std::path::Path) -> bool {
+    if !from.exists() {
+        return true;
+    }
+    if !to.exists() && std::fs::rename(from, to).is_ok() {
+        return true;
+    }
+    if std::fs::create_dir_all(to).is_err() || !to.is_dir() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return false;
+    };
+    let mut all_moved = true;
+    for entry in entries.flatten() {
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        let moved = if dst.is_file() {
+            std::fs::remove_file(&src).is_ok()
+        } else {
+            src.is_file() && move_file(&src, &dst)
+        };
+        all_moved &= moved;
+    }
+    all_moved && std::fs::remove_dir(from).is_ok()
+}
+
+/// Rename, or across volumes copy under a temporary name first, so `dst`
+/// only ever appears complete.
+fn move_file(src: &std::path::Path, dst: &std::path::Path) -> bool {
+    if std::fs::rename(src, dst).is_ok() {
+        return true;
+    }
+    let mut tmp = dst.as_os_str().to_owned();
+    tmp.push(".migrating");
+    let tmp = std::path::PathBuf::from(tmp);
+    if std::fs::copy(src, &tmp).is_ok() && std::fs::rename(&tmp, dst).is_ok() {
+        let _ = std::fs::remove_file(src);
+        return true;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    false
 }
 
 fn data_path(name: &str) -> Option<std::path::PathBuf> {
@@ -702,28 +770,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The image folder cannot move (here: a read-only destination), so the
-    /// index stays with its pictures.
-    #[cfg(unix)]
+    /// The image folder cannot move (a file sits where it must go), so the
+    /// legacy index stays with its pictures for the next launch.
     #[test]
     fn a_failed_image_move_keeps_the_legacy_index() {
-        use std::os::unix::fs::PermissionsExt;
         let root = scratch("fail");
         let (old, new) = (root.join("roaming"), root.join("local"));
         std::fs::create_dir_all(old.join("clipboard-images")).unwrap();
         std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
         std::fs::write(old.join("clipboard-images.json"), b"[]").unwrap();
         std::fs::create_dir_all(&new).unwrap();
-        // Read-only destination: rename and copy both fail.
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::fs::write(new.join("clipboard-images"), b"not a folder").unwrap();
 
         migrate_legacy(&old, &new);
 
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(old.join("clipboard-images.json").exists());
         assert!(old.join("clipboard-images").join("aaaa.png").exists());
         assert!(!new.join("clipboard-images.json").exists());
-        assert!(!new.join("clipboard-images").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A launch after a failed one finds Local already populated (an empty
+    /// image folder, a fresh index); the leftovers are merged in, not skipped.
+    #[test]
+    fn a_retry_merges_into_what_local_already_has() {
+        let root = scratch("retry");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard-images")).unwrap();
+        std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
+        std::fs::write(old.join("clipboard-images").join("bbbb.png"), b"px").unwrap();
+        fn write<T: serde::Serialize>(path: std::path::PathBuf, value: &T) {
+            std::fs::write(path, serde_json::to_string(value).unwrap()).unwrap();
+        }
+        write(
+            old.join("clipboard-images.json"),
+            &vec![image("aaaa", 10), image("bbbb", 5)],
+        );
+        write(
+            old.join("clipboard.json"),
+            &vec![entry("old", 10), entry("both", 20)],
+        );
+        std::fs::create_dir_all(new.join("clipboard-images")).unwrap();
+        std::fs::write(new.join("clipboard-images").join("bbbb.png"), b"px").unwrap();
+        write(new.join("clipboard-images.json"), &vec![image("bbbb", 30)]);
+        write(
+            new.join("clipboard.json"),
+            &vec![entry("new", 30), entry("both", 20)],
+        );
+
+        migrate_legacy(&old, &new);
+
+        let read = |name: &str| std::fs::read_to_string(new.join(name)).unwrap();
+        let texts: Vec<ClipboardEntry> = serde_json::from_str(&read("clipboard.json")).unwrap();
+        let texts: Vec<_> = texts.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["new", "both", "old"]);
+        let images: Vec<ClipboardImageEntry> =
+            serde_json::from_str(&read("clipboard-images.json")).unwrap();
+        let hashes: Vec<_> = images
+            .iter()
+            .map(|e| (e.hash.as_str(), e.timestamp))
+            .collect();
+        assert_eq!(hashes, [("bbbb", 30), ("aaaa", 10)]);
+        assert!(new.join("clipboard-images").join("aaaa.png").exists());
+        assert!(!old.join("clipboard-images").exists());
+        assert!(!old.join("clipboard.json").exists());
+        assert!(!old.join("clipboard-images.json").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

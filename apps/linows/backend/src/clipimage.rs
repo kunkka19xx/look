@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-const DIR_NAME: &str = "clipboard-images";
+pub(crate) const DIR_NAME: &str = "clipboard-images";
 const EXTENSION: &str = "png";
 /// Any suffix works: the sweep matches files by their leading hash.
 const THUMBNAIL_SUFFIX: &str = ".thumb";
