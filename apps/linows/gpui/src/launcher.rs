@@ -2750,7 +2750,7 @@ impl Launcher {
             .min_w_0()
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(th.row_weight)
                     .truncate()
                     .child(row.title.clone()),
             )

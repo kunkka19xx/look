@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use gpui::{
-    Bounds, BoxShadow, Hsla, Pixels, Rgba, SharedString, Size, Styled, hsla, point, px, size,
+    Bounds, BoxShadow, FontWeight, Hsla, Pixels, Rgba, SharedString, Size, Styled, hsla, point, px,
+    size,
 };
 use linows_backend::config::{self, LauncherLayout};
 use linows_backend::geometry;
@@ -15,6 +16,9 @@ use linows_backend::look_snow::SNOW_AMOUNTS;
 use palette::IntoColor;
 
 pub const FONT_SIZE_DEFAULT: f32 = 14.0;
+/// `ui_row_weight`: the weight of a result row's title, 100 to 900.
+pub const ROW_WEIGHT_KEY: &str = "ui_row_weight";
+pub const ROW_WEIGHT_DEFAULT: f32 = 600.0;
 pub const CAPTION_SIZE: f32 = 11.0;
 pub const TILE_VALUE_SIZE: f32 = 20.0;
 
@@ -510,6 +514,8 @@ pub struct Theme {
     pub font_family: SharedString,
     pub mono_family: SharedString,
     pub font_size: f32,
+    /// `ui_row_weight`: how heavy a result row's title is drawn.
+    pub row_weight: FontWeight,
     pub border_thickness: f32,
     pub radius_scale: f32,
     pub inner_gap: f32,
@@ -686,6 +692,7 @@ impl Theme {
             font_family,
             mono_family: PLATFORM_MONO.into(),
             font_size: num("ui_font_size", FONT_SIZE_DEFAULT),
+            row_weight: FontWeight(num(ROW_WEIGHT_KEY, ROW_WEIGHT_DEFAULT).clamp(100.0, 900.0)),
             border_thickness: num("ui_border_thickness", DEFAULT_BORDER_THICKNESS),
             radius_scale: num("ui_surface_radius", DEFAULT_RADIUS_SCALE),
             inner_gap: num("inner_gap", DEFAULT_INNER_GAP),
@@ -983,6 +990,23 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         Theme::from_entries(&entries)
+    }
+
+    #[test]
+    fn a_row_title_is_semibold_unless_the_weight_is_set() {
+        assert_eq!(theme(&[]).row_weight, FontWeight::SEMIBOLD);
+        assert_eq!(
+            theme(&[(ROW_WEIGHT_KEY, "400")]).row_weight,
+            FontWeight::NORMAL
+        );
+        assert_eq!(
+            theme(&[(ROW_WEIGHT_KEY, "2000")]).row_weight,
+            FontWeight(900.0)
+        );
+        assert_eq!(
+            theme(&[(ROW_WEIGHT_KEY, "heavy")]).row_weight,
+            FontWeight::SEMIBOLD
+        );
     }
 
     #[test]
