@@ -169,6 +169,11 @@ pub fn screen_height(cx: &App) -> Option<f32> {
         })
 }
 
+/// Logical width of the picked monitor on X11, which the window must fit in.
+pub fn screen_width() -> Option<f32> {
+    monitor().map(|m| f32::from(m.size.width))
+}
+
 /// Wayland: no anchor, so the compositor centres it, as the GTK port does.
 /// X11: centred on the picked monitor, top aligned with the split panel's;
 /// placed again by `decorate`.

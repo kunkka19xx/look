@@ -23,14 +23,21 @@ pub const TILE_VALUE_SIZE: f32 = 20.0;
 static WINDOW_SIZE: RwLock<(f32, f32)> = RwLock::new((1008.0, 672.0));
 
 /// The split size on the shared geometry ladder: 840x560 up to 1080 logical
-/// rows, growing to 1.3x past 1440.
-pub fn fit_window(screen_h: f32) {
-    let ratio = geometry::screen_ratio(screen_h.round() as u32, 1.0);
-    let size = (
+/// rows, growing to 1.3x past 1440, and shrunk to fit a narrower screen.
+pub fn fit_window(screen_h: f32, screen_w: Option<f32>) {
+    let size = split_size(screen_h, screen_w);
+    *WINDOW_SIZE.write().unwrap_or_else(|p| p.into_inner()) = size;
+}
+
+fn split_size(screen_h: f32, screen_w: Option<f32>) -> (f32, f32) {
+    let by_height = geometry::screen_ratio(screen_h.round() as u32, 1.0);
+    let ratio = screen_w.map_or(by_height, |w| {
+        by_height.min(f64::from(w) / geometry::BASE_W)
+    });
+    (
         (geometry::BASE_W * ratio).round() as f32,
         (geometry::BASE_H * ratio).round() as f32,
-    );
-    *WINDOW_SIZE.write().unwrap_or_else(|p| p.into_inner()) = size;
+    )
 }
 
 pub fn window_w() -> f32 {
@@ -976,6 +983,14 @@ fn over(top: Rgba, bottom: Rgba) -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_split_shrinks_only_when_the_screen_is_too_narrow() {
+        assert_eq!(split_size(1080.0, None), (840.0, 560.0));
+        assert_eq!(split_size(1080.0, Some(1920.0)), (840.0, 560.0));
+        assert_eq!(split_size(1440.0, Some(2560.0)), split_size(1440.0, None));
+        assert_eq!(split_size(1024.0, Some(768.0)), (768.0, 512.0));
+    }
 
     fn theme(pairs: &[(&str, &str)]) -> Theme {
         let entries = pairs

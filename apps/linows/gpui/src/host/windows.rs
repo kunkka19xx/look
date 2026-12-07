@@ -90,6 +90,10 @@ pub fn screen_height(cx: &App) -> Option<f32> {
         .map(|d| f32::from(d.bounds().size.height))
 }
 
+pub fn screen_width() -> Option<f32> {
+    None
+}
+
 pub fn bounds(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
     Bounds::centered(None, size, cx)
 }

@@ -297,7 +297,7 @@ fn open(shell: &Shell, cx: &mut App) {
     state().request_index_refresh();
     let for_launcher = shell.clone();
     if let Some(screen_h) = host::screen_height(cx) {
-        theme::fit_window(screen_h);
+        theme::fit_window(screen_h, host::screen_width());
     }
     // Bare X11 cannot show the split window's unused part as nothing, so
     // the window is the panel itself there.
