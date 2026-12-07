@@ -737,6 +737,8 @@ fn main() {
             // Hiding the launcher closes its only window; the process stays.
             cx.set_quit_mode(QuitMode::Explicit);
             cx.set_global(shell.clone());
+            // Pins the X11 scale while gpui's screen size is still current.
+            host::probe_screen(cx);
             cx.spawn(async move |cx| {
                 while let Ok(command) = rx.recv().await {
                     cx.update(|cx| apply(command, cx));

@@ -5,8 +5,8 @@
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use gpui::{
     App, Bounds, LinuxWindowBackground, Pixels, Size, Window, WindowKind, WindowOptions,
@@ -88,6 +88,10 @@ pub fn probe_screen(cx: &App) {
         .and_then(|((c, n), root)| x11_active_monitor(&c, n, root));
     *MONITOR.lock().unwrap_or_else(|p| p.into_inner()) = picked;
 }
+
+/// gpui's logical-per-physical factor, taken from the first probe: its root
+/// size is fixed at connect, so a later RandR change would skew a fresh ratio.
+static X11_SCALE: OnceLock<f32> = OnceLock::new();
 
 fn monitor() -> Option<Bounds<Pixels>> {
     *MONITOR.lock().unwrap_or_else(|p| p.into_inner())
@@ -197,7 +201,8 @@ fn x11_active_monitor(
     if screen.width_in_pixels == 0 {
         return None;
     }
-    let to_logical = f32::from(root.size.width) / f32::from(screen.width_in_pixels);
+    let to_logical =
+        *X11_SCALE.get_or_init(|| f32::from(root.size.width) / f32::from(screen.width_in_pixels));
     let monitors = conn
         .randr_get_monitors(screen.root, true)
         .ok()?
@@ -207,7 +212,8 @@ fn x11_active_monitor(
     let pointer = conn
         .query_pointer(screen.root)
         .ok()
-        .and_then(|c| c.reply().ok());
+        .and_then(|c| c.reply().ok())
+        .filter(|p| p.same_screen);
     let contains = |m: &MonitorInfo, x: i16, y: i16| {
         let (x, y) = (i32::from(x), i32::from(y));
         x >= i32::from(m.x)
