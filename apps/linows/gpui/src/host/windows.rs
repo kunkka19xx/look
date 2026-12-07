@@ -99,8 +99,8 @@ pub fn fitted(_: Size<Pixels>) {}
 
 pub fn fit(_: &mut Window, _: Size<Pixels>, _: &App) {}
 
-/// DWM always composites.
-pub fn probe_opaque() {}
+/// DWM always composites, and `bounds` centres on the primary monitor.
+pub fn probe_screen(_: &App) {}
 
 /// The Windows heap decommits on its own.
 pub fn trim_heap() {}

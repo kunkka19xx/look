@@ -293,7 +293,7 @@ fn open(shell: &Shell, cx: &mut App) {
     // The config is read at start and on reload, never here, as on macOS;
     // the files may have changed since the last summon.
     fonts::ensure_family(cx, &theme::get().font_family);
-    host::probe_opaque();
+    host::probe_screen(cx);
     state().request_index_refresh();
     let for_launcher = shell.clone();
     if let Some(screen_h) = host::screen_height(cx) {
