@@ -369,10 +369,10 @@ impl Launcher {
         {
             let on_blur = shell.clone();
             cx.spawn(async move |this, cx| {
-                let mut seen_foreground = false;
-                // Check before the first wait: the task first runs after
-                // the show has raised the window, so a switch away inside
-                // the first interval still counts as leaving.
+                // The show records whether its raise took the foreground,
+                // so a switch away before this task first runs still counts
+                // as leaving. Check before the first wait for the same reason.
+                let mut seen_foreground = crate::host::take_raised();
                 loop {
                     if this.upgrade().is_none() {
                         break;

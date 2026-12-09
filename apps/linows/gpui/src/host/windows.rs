@@ -2,7 +2,7 @@
 //! over loopback TCP since std has no named pipe server.
 
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use gpui::{App, Bounds, Pixels, Size, Window, WindowKind, WindowOptions, WindowsWindowBackground};
 use linows_backend::platform::windows::window_focus::bring_to_front;
@@ -58,6 +58,7 @@ pub fn reshow(window: &Window, bounds: Bounds<Pixels>) {
         );
     }
     bring_to_front(hwnd.0 as isize);
+    note_raise();
 }
 
 /// Any client that writes the command then closes, e.g. a `TcpClient` in PowerShell.
@@ -214,6 +215,21 @@ pub fn decorate(window: &Window, _: Bounds<Pixels>) {
         );
     }
     bring_to_front(hwnd.0 as isize);
+    note_raise();
+}
+
+/// Whether the last raise left the launcher in the foreground, recorded at
+/// the raise itself: the blur poll runs a tick later, and a switch away in
+/// between would otherwise look like the launcher never had the foreground.
+static RAISED: AtomicBool = AtomicBool::new(false);
+
+fn note_raise() {
+    RAISED.store(foreground_is_ours(), Ordering::Relaxed);
+}
+
+/// Whether a raise put the launcher in the foreground since the last call.
+pub fn take_raised() -> bool {
+    RAISED.swap(false, Ordering::Relaxed)
 }
 
 /// Whether the foreground window belongs to this process: the launcher, or a
