@@ -215,3 +215,19 @@ pub fn decorate(window: &Window, _: Bounds<Pixels>) {
     }
     bring_to_front(hwnd.0 as isize);
 }
+
+/// Whether the foreground window belongs to this process: the launcher, or a
+/// dialog it opened (the folder picker), which must not count as leaving.
+pub fn foreground_is_ours() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0u32;
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            // Mid-switch there is briefly no foreground window.
+            return true;
+        }
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+    }
+    pid == std::process::id()
+}
