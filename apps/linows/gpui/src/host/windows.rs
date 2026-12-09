@@ -90,6 +90,10 @@ pub fn screen_height(cx: &App) -> Option<f32> {
         .map(|d| f32::from(d.bounds().size.height))
 }
 
+pub fn screen_width() -> Option<f32> {
+    None
+}
+
 pub fn bounds(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
     Bounds::centered(None, size, cx)
 }
@@ -99,8 +103,8 @@ pub fn fitted(_: Size<Pixels>) {}
 
 pub fn fit(_: &mut Window, _: Size<Pixels>, _: &App) {}
 
-/// DWM always composites.
-pub fn probe_opaque() {}
+/// DWM always composites, and `bounds` centres on the primary monitor.
+pub fn probe_screen(_: &App) {}
 
 /// The Windows heap decommits on its own.
 pub fn trim_heap() {}
