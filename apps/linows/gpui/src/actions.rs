@@ -50,6 +50,8 @@ pub enum ActionId {
     Open,
     /// Windows only: elevated launch via ShellExecuteW(runas).
     RunAsAdmin,
+    /// Launch the app again instead of raising its open window.
+    NewInstance,
     /// Enter on a block row whose question was answered, for that row only:
     /// the selection may have moved by the time Yes lands.
     OpenConfirmed(String),
@@ -137,6 +139,14 @@ const CATALOG: &[Entry] = &[
         fallback_tool: None,
     },
     Entry {
+        id: ActionId::NewInstance,
+        plain: "Launch new instance",
+        named: None,
+        chord: Chord::Bound(shortcuts::NEW_INSTANCE),
+        tool: None,
+        fallback_tool: None,
+    },
+    Entry {
         id: ActionId::Tool(EDIT),
         plain: "Edit",
         named: Some("Edit in"),
@@ -204,6 +214,12 @@ pub fn is_elevatable(row: &Row) -> bool {
         "file" => runnable,
         _ => false,
     }
+}
+
+/// Whether `row` is an installed app that Enter would focus when it runs,
+/// so launching it again means something.
+pub fn launches_new_instance(row: &Row) -> bool {
+    row.kind == "app" && matches!(row.open, Open::Path { .. }) && !row.declared()
 }
 
 /// Whether `action` means anything for a row of this kind. Editing and a
@@ -309,6 +325,9 @@ pub fn descriptors(
         .iter()
         .filter(|entry| {
             if entry.id == ActionId::RunAsAdmin && !is_elevatable(row) {
+                return false;
+            }
+            if entry.id == ActionId::NewInstance && !launches_new_instance(row) {
                 return false;
             }
             entry.tool.is_none_or(|tool| applies(tool, &row.kind))
@@ -518,6 +537,21 @@ mod tests {
             icon: None,
             last_used_at_unix_s: None,
         })
+    }
+
+    #[test]
+    fn only_app_rows_launch_a_new_instance() {
+        assert!(launches_new_instance(&row("app", "C:/Programs/Code.lnk")));
+        assert!(launches_new_instance(&row(
+            "app",
+            "shell:AppsFolder\\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"
+        )));
+        assert!(launches_new_instance(&row(
+            "app",
+            "/usr/share/applications/firefox.desktop"
+        )));
+        assert!(!launches_new_instance(&row("file", "C:/tools/Build.CMD")));
+        assert!(!launches_new_instance(&row("folder", "C:/tools")));
     }
 
     #[test]

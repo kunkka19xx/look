@@ -85,6 +85,7 @@ pub const DEFINITIONS: &[Definition] = &[
         &["ctrl+shift+enter"],
         Scope::Launcher,
     ),
+    def(crate::shortcuts::NEW_INSTANCE, &["ctrl+n"], Scope::Launcher),
     def(EDIT, &["ctrl+e"], Scope::Launcher),
     def(TERMINAL, &["ctrl+t"], Scope::Launcher),
     def(WEB_SEARCH, &["ctrl+enter"], Scope::Launcher),

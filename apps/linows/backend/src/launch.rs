@@ -7,11 +7,41 @@ use crate::platform::linux::{
     host_command, spawn_reaped, user_session_command, user_session_command_for_status,
 };
 
+/// What opening an app does when it already runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Instance {
+    /// Raise its existing window, and launch only when there is none.
+    Focus,
+    /// Launch it again. What a second launch does is up to the app: most
+    /// open a new window, a single-instance app may raise its own.
+    New,
+}
+
 pub fn open_path(
     window: &dyn LauncherWindow,
     path: String,
     kind: Option<&str>,
+    id: Option<&str>,
+) -> Result<(), String> {
+    open_path_as(window, path, kind, id, Instance::Focus)
+}
+
+/// Opens like `open_path`, but an app row launches even when it already runs.
+pub fn open_new_instance(
+    window: &dyn LauncherWindow,
+    path: String,
+    kind: Option<&str>,
+    id: Option<&str>,
+) -> Result<(), String> {
+    open_path_as(window, path, kind, id, Instance::New)
+}
+
+fn open_path_as(
+    window: &dyn LauncherWindow,
+    path: String,
+    kind: Option<&str>,
     #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] id: Option<&str>,
+    instance: Instance,
 ) -> Result<(), String> {
     // Windows classic applets: look-cmd://program[?args].
     // - `program` alone (e.g. "devmgmt.msc", "appwiz.cpl", "regedit.exe") →
@@ -107,7 +137,7 @@ pub fn open_path(
             .is_some_and(|tok| tok.contains("://"));
         eprintln!("[open_path] path={path:?} kind={kind:?} id={id:?} path_is_url={path_is_url}");
         if kind == Some("app") && !path_is_url {
-            let result = launch_app(&path, id);
+            let result = launch_app(&path, id, instance);
             if result.is_ok() {
                 window.hide();
             }
@@ -139,7 +169,9 @@ pub fn open_path(
         // window for the same .exe / .lnk / UWP AUMID. Must run while Look
         // still holds foreground - SetForegroundWindow fails after hide().
         #[cfg(target_os = "windows")]
-        if kind == Some("app") && crate::platform::windows::window_focus::try_focus_existing(&path)
+        if kind == Some("app")
+            && instance == Instance::Focus
+            && crate::platform::windows::window_focus::try_focus_existing(&path)
         {
             window.hide();
             return Ok(());
@@ -289,13 +321,14 @@ fn launch_step(step: &str, command: &mut std::process::Command) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn launch_app(exec: &str, id: Option<&str>) -> Result<(), String> {
+fn launch_app(exec: &str, id: Option<&str>, instance: Instance) -> Result<(), String> {
     let desktop_file = id
         .and_then(|id| id.strip_prefix("app:"))
         .and_then(find_desktop_file);
 
     // Try to focus an existing window before launching a new instance.
     if let Some(ref real_path) = desktop_file
+        && instance == Instance::Focus
         && try_focus_existing(real_path)
     {
         return Ok(());
