@@ -23,19 +23,18 @@ pub const TILE_VALUE_SIZE: f32 = 20.0;
 static WINDOW_SIZE: RwLock<(f32, f32)> = RwLock::new((1008.0, 672.0));
 
 /// The split size on the shared geometry ladder: 840x560 up to 1080 logical
-/// rows, growing to 1.3x past 1440, and shrunk to fit a narrower screen.
+/// rows, growing to 1.3x past 1440. A narrower screen clips the width only:
+/// the rows inside are fixed heights, the columns flex.
 pub fn fit_window(screen_h: f32, screen_w: Option<f32>) {
     let size = split_size(screen_h, screen_w);
     *WINDOW_SIZE.write().unwrap_or_else(|p| p.into_inner()) = size;
 }
 
 fn split_size(screen_h: f32, screen_w: Option<f32>) -> (f32, f32) {
-    let by_height = geometry::screen_ratio(screen_h.round() as u32, 1.0);
-    let ratio = screen_w.map_or(by_height, |w| {
-        by_height.min(f64::from(w) / geometry::BASE_W)
-    });
+    let ratio = geometry::screen_ratio(screen_h.round() as u32, 1.0);
+    let width = (geometry::BASE_W * ratio).round() as f32;
     (
-        (geometry::BASE_W * ratio).round() as f32,
+        screen_w.map_or(width, |w| width.min(w.floor())),
         (geometry::BASE_H * ratio).round() as f32,
     )
 }
@@ -52,9 +51,9 @@ pub fn window_h() -> f32 {
 /// window, top-aligned, so the bar keeps its place across layouts and a
 /// switch needs no new surface.
 fn compact_size() -> Size<Pixels> {
-    let scale = window_w() / geometry::BASE_W as f32;
+    let scale = window_h() / geometry::BASE_H as f32;
     size(
-        px((geometry::COMPACT_W as f32 * scale).round()),
+        px((geometry::COMPACT_W as f32 * scale).round().min(window_w())),
         px((geometry::COMPACT_H as f32 * scale).round()),
     )
 }
@@ -985,11 +984,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_split_shrinks_only_when_the_screen_is_too_narrow() {
+    fn the_split_narrows_only_when_the_screen_is_too_narrow() {
         assert_eq!(split_size(1080.0, None), (840.0, 560.0));
         assert_eq!(split_size(1080.0, Some(1920.0)), (840.0, 560.0));
         assert_eq!(split_size(1440.0, Some(2560.0)), split_size(1440.0, None));
-        assert_eq!(split_size(1024.0, Some(768.0)), (768.0, 512.0));
+        assert_eq!(split_size(1024.0, Some(768.0)), (768.0, 560.0));
+        assert_eq!(split_size(1920.0, Some(1080.0)), (1080.0, 728.0));
     }
 
     fn theme(pairs: &[(&str, &str)]) -> Theme {

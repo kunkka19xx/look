@@ -89,10 +89,6 @@ pub fn probe_screen(cx: &App) {
     *MONITOR.lock().unwrap_or_else(|p| p.into_inner()) = picked;
 }
 
-/// gpui's logical-per-physical factor, taken from the first probe: its root
-/// size is fixed at connect, so a later RandR change would skew a fresh ratio.
-static X11_SCALE: OnceLock<f32> = OnceLock::new();
-
 fn monitor() -> Option<Bounds<Pixels>> {
     *MONITOR.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -191,6 +187,10 @@ pub fn bounds(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
     };
     Bounds { origin, size }
 }
+
+/// gpui's logical-per-physical factor, taken from the first probe: its root
+/// size is fixed at connect, so a later RandR change would skew a fresh ratio.
+static X11_SCALE: OnceLock<f32> = OnceLock::new();
 
 /// The RandR monitor under the pointer, else the primary one, else the
 /// first, in the logical units of `root` (gpui's whole-screen display).
