@@ -370,8 +370,10 @@ impl Launcher {
             let on_blur = shell.clone();
             cx.spawn(async move |this, cx| {
                 let mut seen_foreground = false;
+                // Check before the first wait: the task first runs after
+                // the show has raised the window, so a switch away inside
+                // the first interval still counts as leaving.
                 loop {
-                    cx.background_executor().timer(BLUR_POLL).await;
                     if this.upgrade().is_none() {
                         break;
                     }
@@ -381,6 +383,7 @@ impl Launcher {
                         on_blur.hide();
                         break;
                     }
+                    cx.background_executor().timer(BLUR_POLL).await;
                 }
             })
             .detach();
