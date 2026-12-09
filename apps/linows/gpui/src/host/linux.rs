@@ -5,8 +5,8 @@
 use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use gpui::{
     App, Bounds, LinuxWindowBackground, Pixels, Size, Window, WindowKind, WindowOptions,
@@ -69,11 +69,28 @@ pub fn layered() -> bool {
 
 static OPAQUE: AtomicBool = AtomicBool::new(false);
 
-/// Bare X11 has nothing to blend a transparent pixel with, so the gaps
-/// between the cards come out black. Asked again on every summon, since a
-/// compositor may have started since.
-pub fn probe_opaque() {
-    OPAQUE.store(is_x11() && !x11_composited(), Ordering::Relaxed);
+/// The monitor the launcher opens on. gpui's X11 display is the whole root
+/// window, which spans every monitor; centring on it lands on the seam
+/// between two of them. Kept for the summon, so a layout switch (`fit`)
+/// recentres on the same monitor even if the pointer has moved since.
+static MONITOR: Mutex<Option<Bounds<Pixels>>> = Mutex::new(None);
+
+/// Asked again on every summon, since a compositor may have started and the
+/// pointer may be on another monitor. Bare X11 has nothing to blend a
+/// transparent pixel with, so the gaps between the cards come out black.
+pub fn probe_screen(cx: &App) {
+    let conn = is_x11().then(|| x11rb::connect(None).ok()).flatten();
+    let composited = conn.as_ref().is_some_and(|(c, n)| x11_composited(c, *n));
+    OPAQUE.store(is_x11() && !composited, Ordering::Relaxed);
+    let root = cx.primary_display().map(|d| d.bounds());
+    let picked = conn
+        .zip(root)
+        .and_then(|((c, n), root)| x11_active_monitor(&c, n, root));
+    *MONITOR.lock().unwrap_or_else(|p| p.into_inner()) = picked;
+}
+
+fn monitor() -> Option<Bounds<Pixels>> {
+    *MONITOR.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// Whether the root must paint a solid backdrop, as of the last summon.
@@ -82,13 +99,9 @@ pub fn opaque() -> bool {
 }
 
 /// A compositing manager owns `_NET_WM_CM_S<screen>` (EWMH).
-fn x11_composited() -> bool {
-    use x11rb::connection::Connection;
+fn x11_composited(conn: &impl x11rb::connection::Connection, screen: usize) -> bool {
     use x11rb::protocol::xproto::ConnectionExt;
 
-    let Ok((conn, screen)) = x11rb::connect(None) else {
-        return false;
-    };
     let name = format!("_NET_WM_CM_S{screen}");
     let owner = conn
         .intern_atom(false, name.as_bytes())
@@ -138,22 +151,32 @@ pub fn tune_heap() {
     }
 }
 
-/// Logical height of the screen the launcher opens on. gpui has no primary
-/// display on Wayland and rounds fractional scales, so xdg-output comes first.
+/// Logical height of the screen the launcher opens on: the picked monitor on
+/// X11, then xdg-output, since gpui has no primary display on Wayland and
+/// rounds fractional scales.
 pub fn screen_height(cx: &App) -> Option<f32> {
-    outputs::logical_height().map(|h| h as f32).or_else(|| {
-        cx.primary_display()
-            .or_else(|| cx.displays().into_iter().next())
-            .map(|d| f32::from(d.bounds().size.height))
-    })
+    monitor()
+        .map(|m| f32::from(m.size.height))
+        .or_else(|| outputs::logical_height().map(|h| h as f32))
+        .or_else(|| {
+            cx.primary_display()
+                .or_else(|| cx.displays().into_iter().next())
+                .map(|d| f32::from(d.bounds().size.height))
+        })
+}
+
+/// Logical width of the picked monitor on X11, which the window must fit in.
+pub fn screen_width() -> Option<f32> {
+    monitor().map(|m| f32::from(m.size.width))
 }
 
 /// Wayland: no anchor, so the compositor centres it, as the GTK port does.
-/// X11: centred, top aligned with the split panel's; placed again by `decorate`.
+/// X11: centred on the picked monitor, top aligned with the split panel's;
+/// placed again by `decorate`.
 pub fn bounds(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
     let origin = match cx.primary_display().filter(|_| is_x11()) {
         Some(display) => {
-            let screen = display.bounds();
+            let screen = monitor().unwrap_or_else(|| display.bounds());
             let split_h = px(crate::theme::window_h());
             point(
                 (screen.origin.x + (screen.size.width - size.width) / 2.0).round(),
@@ -163,6 +186,60 @@ pub fn bounds(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
         None => point(px(0.0), px(0.0)),
     };
     Bounds { origin, size }
+}
+
+/// gpui's logical-per-physical factor, taken from the first probe: its root
+/// size is fixed at connect, so a later RandR change would skew a fresh ratio.
+static X11_SCALE: OnceLock<f32> = OnceLock::new();
+
+/// The RandR monitor under the pointer, else the primary one, else the
+/// first, in the logical units of `root` (gpui's whole-screen display).
+fn x11_active_monitor(
+    conn: &impl x11rb::connection::Connection,
+    screen_num: usize,
+    root: Bounds<Pixels>,
+) -> Option<Bounds<Pixels>> {
+    use x11rb::protocol::randr::{ConnectionExt as _, MonitorInfo};
+    use x11rb::protocol::xproto::ConnectionExt as _;
+
+    let screen = conn.setup().roots.get(screen_num)?;
+    if screen.width_in_pixels == 0 {
+        return None;
+    }
+    let to_logical =
+        *X11_SCALE.get_or_init(|| f32::from(root.size.width) / f32::from(screen.width_in_pixels));
+    let monitors = conn
+        .randr_get_monitors(screen.root, true)
+        .ok()?
+        .reply()
+        .ok()?
+        .monitors;
+    let pointer = conn
+        .query_pointer(screen.root)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .filter(|p| p.same_screen);
+    let contains = |m: &MonitorInfo, x: i16, y: i16| {
+        let (x, y) = (i32::from(x), i32::from(y));
+        x >= i32::from(m.x)
+            && y >= i32::from(m.y)
+            && x < i32::from(m.x) + i32::from(m.width)
+            && y < i32::from(m.y) + i32::from(m.height)
+    };
+    let pick = pointer
+        .and_then(|p| monitors.iter().find(|m| contains(m, p.root_x, p.root_y)))
+        .or_else(|| monitors.iter().find(|m| m.primary))
+        .or_else(|| monitors.first())?;
+    Some(Bounds {
+        origin: point(
+            px(f32::from(pick.x) * to_logical),
+            px(f32::from(pick.y) * to_logical),
+        ),
+        size: Size {
+            width: px(f32::from(pick.width) * to_logical),
+            height: px(f32::from(pick.height) * to_logical),
+        },
+    })
 }
 
 /// The size last asked of X, so each frame does not ask again.
