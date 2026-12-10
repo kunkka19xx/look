@@ -84,6 +84,9 @@ const VERB_STARTED: &str = "started";
 const VERB_FAILED: &str = "failed";
 /// The number keys a digit chord answers to, for running apps and rows alike.
 const DIGIT_KEYS: std::ops::RangeInclusive<u8> = 1..=9;
+/// How often a shown launcher checks that it still owns the foreground.
+#[cfg(target_os = "windows")]
+const BLUR_POLL: std::time::Duration = std::time::Duration::from_millis(120);
 
 #[derive(Default)]
 struct SourcesReload {
@@ -363,6 +366,37 @@ impl Launcher {
         .detach();
         let focus_handle = input.read(cx).focus_handle.clone();
         window.focus(&focus_handle, cx);
+        // Windows: hide when another app takes the foreground (a click
+        // elsewhere, Alt+Tab, a virtual desktop or tiling WM workspace
+        // switch), as macOS does when the app resigns active. Without it the
+        // popup stays on screen unfocused, and the next hotkey press hides it
+        // instead of giving it the keyboard back. gpui's activation observer
+        // misses the deactivation of the reused window, so this polls the
+        // foreground owner while the launcher is up; the task ends with the
+        // launcher, which every hide replaces.
+        #[cfg(target_os = "windows")]
+        {
+            let on_blur = shell.clone();
+            cx.spawn(async move |this, cx| {
+                // The show records whether its raise took the foreground,
+                // so a switch away before this task first runs still counts
+                // as leaving. Check before the first wait for the same reason.
+                let mut seen_foreground = crate::host::take_raised();
+                loop {
+                    if this.upgrade().is_none() {
+                        break;
+                    }
+                    if crate::host::foreground_is_ours() {
+                        seen_foreground = true;
+                    } else if seen_foreground {
+                        on_blur.hide();
+                        break;
+                    }
+                    cx.background_executor().timer(BLUR_POLL).await;
+                }
+            })
+            .detach();
+        }
         // The compositor answers whether it frosts only once a window is
         // attached, and the tint depends on it: resolve again, from the
         // config already loaded, when the answer moved.
