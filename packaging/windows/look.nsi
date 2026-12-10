@@ -29,6 +29,16 @@ InstallDir "$LOCALAPPDATA\${PRODUCT}"
 InstallDirRegKey HKCU "Software\${PRODUCT}" "InstallDir"
 SetCompressor /SOLID lzma
 
+; The details Explorer and antivirus scanners read off the installer.
+VIProductVersion "${VERSION}.0"
+VIFileVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "${PRODUCT}"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
+VIAddVersionKey "FileDescription" "${PRODUCT} installer"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" "Copyright (C) ${PUBLISHER}. Licensed under GPL-3.0-or-later."
+
 !define MUI_ICON "..\..\apps\linows\icons\icon.ico"
 !define MUI_UNICON "..\..\apps\linows\icons\icon.ico"
 !insertmacro MUI_PAGE_DIRECTORY
