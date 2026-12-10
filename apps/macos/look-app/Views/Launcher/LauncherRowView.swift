@@ -214,6 +214,11 @@ struct LauncherRowView: View, Equatable {
             return (parts.joined(separator: " · "), kindLabel)
         }
         if result.kind == .app {
+            // An app's subtitle is its path, except a browser web app's, which
+            // says which browser: it often shares its name with a desktop app.
+            if let subtitle = result.subtitle, subtitle.hasSuffix(" web app") {
+                return (subtitle, kindLabel)
+            }
             return ("", kindLabel)
         }
         // A row a user's block produced says WHICH block: the kind is already
