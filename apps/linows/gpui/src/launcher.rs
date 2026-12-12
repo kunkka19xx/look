@@ -220,6 +220,12 @@ pub struct Suggestions {
     list: Vec<String>,
 }
 
+struct SearchRequest {
+    query: String,
+    refresh_processes: bool,
+    reply: async_channel::Sender<Vec<Row>>,
+}
+
 pub struct Launcher {
     pub(crate) shell: Shell,
     input: Entity<SearchInput>,
@@ -234,7 +240,9 @@ pub struct Launcher {
     scroll: UniformListScrollHandle,
     mode: Mode,
     /// Walk `/proc` again on the next `ps"` search: on entering the mode and
-    /// after a kill.
+    /// after a kill. Cleared when a refreshed result is published, not when
+    /// it is submitted, so a refresh still queued behind (or replaced by) a
+    /// newer keystroke is not lost.
     refresh_processes: bool,
     translation: Option<Translation>,
     picked: Picked,
@@ -317,6 +325,7 @@ pub struct Launcher {
     /// Every mount replays the cascade, so the tiles' frost waits from here.
     grid_since: Option<Instant>,
     _search: Option<Task<()>>,
+    search_worker: bg::Latest<SearchRequest>,
 }
 
 impl Launcher {
@@ -416,6 +425,25 @@ impl Launcher {
             version: 0,
             searching: false,
             _search: None,
+            search_worker: bg::Latest::spawn("look-search", |request: SearchRequest| {
+                // The caller gave up while this waited in the queue (a newer
+                // keystroke landed in its debounce): do not scan for nobody
+                // and make the newest keystroke wait behind it.
+                if request.reply.is_closed() {
+                    return;
+                }
+                let started = std::time::Instant::now();
+                let rows = query::run(&request.query, request.refresh_processes);
+                if crate::probe_wanted() {
+                    eprintln!(
+                        "search {:.1} ms rows={} query={:?}",
+                        started.elapsed().as_secs_f64() * 1000.0,
+                        rows.len(),
+                        request.query
+                    );
+                }
+                let _ = request.reply.send_blocking(rows);
+            }),
         };
         // Issues reported before this window existed.
         this.set_health(linows_backend::health::get_health_issues(), cx);
@@ -553,8 +581,12 @@ impl Launcher {
         if mode != Mode::Search || home {
             self.ai.cancel();
         }
+        // Stays set until a refreshed result is published (below): clearing
+        // it here would lose the `/proc` walk if this request were replaced
+        // in the worker's queue or cancelled in its debounce, and the next
+        // keystroke (already in process mode) would not ask again.
         let refresh = self.refresh_processes || (mode == Mode::Process && self.mode != mode);
-        self.refresh_processes = false;
+        self.refresh_processes = refresh;
         if mode != Mode::Translate {
             self.translation = None;
         }
@@ -577,27 +609,42 @@ impl Launcher {
             if debounce {
                 cx.background_executor().timer(DEBOUNCE).await;
             }
-            let typed = query.clone();
-            let rows = bg::blocking(move || {
-                let query = typed;
-                let started = std::time::Instant::now();
-                let rows = query::run(&query, refresh);
-                if crate::probe_wanted() {
-                    eprintln!(
-                        "search {:.1} ms rows={} query={query:?}",
-                        started.elapsed().as_secs_f64() * 1000.0,
-                        rows.len()
-                    );
+            let (reply, answer) = async_channel::bounded::<Vec<Row>>(1);
+            let queued = this.update(cx, |this, _| {
+                this.search_worker.submit(SearchRequest {
+                    query: query.clone(),
+                    refresh_processes: refresh,
+                    reply,
+                });
+            });
+            if queued.is_err() {
+                return;
+            }
+            // A superseded request has its channel closed instead of answered.
+            let rows = match answer.recv().await {
+                Ok(rows) => rows,
+                Err(_) => {
+                    // Superseded: the newer task owns `searching`. Ours is
+                    // still current, so the reply was dropped because the
+                    // job panicked (dev) or the worker is gone: clear it,
+                    // or "No results" waits until the next keystroke.
+                    let _ = this.update(cx, |this, cx| {
+                        if this.version == version {
+                            this.searching = false;
+                            cx.notify();
+                        }
+                    });
+                    return;
                 }
-                rows
-            })
-            .get()
-            .await;
+            };
             let _ = this.update(cx, |this, cx| {
                 if this.version != version {
                     return;
                 }
                 this.searching = false;
+                if refresh {
+                    this.refresh_processes = false;
+                }
                 this.publish(rows, &query, 0);
                 if let Some((for_query, id)) = this.pending_restore.take()
                     && for_query == query
