@@ -100,7 +100,8 @@ enum Performed {
     Failed(String),
     Done,
 }
-const DEBOUNCE: Duration = Duration::from_millis(70);
+/// A suggestions request leaves the machine, so it waits out a typing burst.
+const WEB_SUGGESTIONS_DEBOUNCE: Duration = Duration::from_millis(70);
 /// A row's picture, or the glyph that stands in for it.
 const EMPTY_STATE_H: f32 = 200.0;
 const EMPTY_STATE_ICON: f32 = 36.0;
@@ -426,9 +427,8 @@ impl Launcher {
             searching: false,
             _search: None,
             search_worker: bg::Latest::spawn("look-search", |request: SearchRequest| {
-                // The caller gave up while this waited in the queue (a newer
-                // keystroke landed in its debounce): do not scan for nobody
-                // and make the newest keystroke wait behind it.
+                // The caller gave up while this waited in the queue: do not
+                // scan for nobody and make the newest keystroke wait behind it.
                 if request.reply.is_closed() {
                     return;
                 }
@@ -583,8 +583,8 @@ impl Launcher {
         }
         // Stays set until a refreshed result is published (below): clearing
         // it here would lose the `/proc` walk if this request were replaced
-        // in the worker's queue or cancelled in its debounce, and the next
-        // keystroke (already in process mode) would not ask again.
+        // in the worker's queue, and the next keystroke (already in process
+        // mode) would not ask again.
         let refresh = self.refresh_processes || (mode == Mode::Process && self.mode != mode);
         self.refresh_processes = refresh;
         if mode != Mode::Translate {
@@ -602,13 +602,8 @@ impl Launcher {
             cx.notify();
             return;
         }
-        // From an empty list there is nothing to spare by waiting.
-        let debounce = !self.rows.is_empty();
         self.searching = true;
         self._search = Some(cx.spawn(async move |this, cx| {
-            if debounce {
-                cx.background_executor().timer(DEBOUNCE).await;
-            }
             let (reply, answer) = async_channel::bounded::<Vec<Row>>(1);
             let queued = this.update(cx, |this, _| {
                 this.search_worker.submit(SearchRequest {
@@ -642,7 +637,7 @@ impl Launcher {
                     return;
                 }
                 this.searching = false;
-                if refresh {
+                if refresh && mode == Mode::Process {
                     this.refresh_processes = false;
                 }
                 this.publish(rows, &query, 0);
@@ -687,10 +682,20 @@ impl Launcher {
             return;
         }
         let asked = trimmed.clone();
-        bg::fetch(
-            cx,
-            move || linows_backend::answers::web_suggestions(&asked, WEB_SUGGESTIONS_LIMIT),
-            move |this, list, cx| {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(WEB_SUGGESTIONS_DEBOUNCE)
+                .await;
+            let current = this.update(cx, |this, _| this.version == version);
+            if !current.unwrap_or(false) {
+                return;
+            }
+            let list = bg::blocking(move || {
+                linows_backend::answers::web_suggestions(&asked, WEB_SUGGESTIONS_LIMIT)
+            })
+            .get()
+            .await;
+            let _ = this.update(cx, |this, cx| {
                 if this.version != version {
                     return;
                 }
@@ -699,8 +704,10 @@ impl Launcher {
                     query: trimmed,
                     list,
                 });
-            },
-        );
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The autocomplete rows after the local ones, replacing any before.
