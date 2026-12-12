@@ -81,8 +81,206 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+// Constants for clipboard migration and file names.
+const CLIPBOARD_JSON: &str = "clipboard.json";
+const CLIPBOARD_IMAGES_JSON: &str = "clipboard-images.json";
+const CLIPBOARD_IMAGES_DIR: &str = "clipboard-images";
+const MIGRATING_SUFFIX: &str = "migrating";
+
+/// Where clipboard history lives: next to `look.db`. Local, not Roaming: on
+/// Windows `dirs::data_dir()` is Roaming, which roaming profiles sync off the
+/// machine. Same folder as before on Linux.
+pub(crate) fn data_root() -> Option<&'static std::path::Path> {
+    static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let root = dirs::data_local_dir()?.join("look");
+        if let Some(legacy) = dirs::data_dir().map(|d| d.join("look")) {
+            migrate_legacy(&legacy, &root);
+        }
+        Some(root)
+    })
+    .as_deref()
+}
+
+/// Best-effort and repeated on every launch until nothing is left behind: a
+/// failed step keeps the old copy and is retried next time. Something already
+/// in `to` does not mean the move finished (`clipimage` creates its folder,
+/// a save writes a fresh index), so each piece is merged, never skipped.
+///
+/// Pictures and their index must never be split: startup drops rows whose
+/// picture is missing and sweeps pictures no row names, then saves. So the
+/// pictures are staged in `to` with the originals kept, the index merged,
+/// and only then are the originals removed.
+fn migrate_legacy(from: &std::path::Path, to: &std::path::Path) {
+    if from == to || !from.exists() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(to);
+    merge_index::<ClipboardEntry>(from, to, CLIPBOARD_JSON);
+    let (old_pictures, new_pictures) = (
+        from.join(CLIPBOARD_IMAGES_DIR),
+        to.join(CLIPBOARD_IMAGES_DIR),
+    );
+    if let Some(staged) = stage_pictures(&old_pictures, &new_pictures)
+        && merge_index::<ClipboardImageEntry>(from, to, CLIPBOARD_IMAGES_JSON)
+    {
+        remove_pictures(&old_pictures, &staged);
+    }
+    // Only once empty, so later launches return early.
+    let _ = std::fs::remove_dir(from);
+}
+
+/// Folds the legacy index into the one in `to`, newest first, the copy in
+/// `to` winning a duplicate; the legacy file goes only once the result is
+/// written. An index that does not parse is treated as empty: its rows are
+/// discarded and the legacy file is removed. Limits are applied when the
+/// monitor loads it.
+fn merge_index<T>(from: &std::path::Path, to: &std::path::Path, name: &str) -> bool
+where
+    T: serde::de::DeserializeOwned + Serialize + IndexRow,
+{
+    let (src, dst) = (from.join(name), to.join(name));
+    if !src.exists() {
+        return true;
+    }
+    if !dst.exists() {
+        return move_file(&src, &dst);
+    }
+    let read = |path: &std::path::Path| -> Option<Vec<T>> {
+        let data = std::fs::read_to_string(path).ok()?;
+        serde_json::from_str(&data).ok()
+    };
+    let Some(mut merged) = read(&dst) else {
+        return false;
+    };
+    let data = match std::fs::read_to_string(&src) {
+        Ok(data) => data,
+        // Transient read failure: keep the legacy index for a later launch.
+        Err(_) => return false,
+    };
+    let legacy: Vec<T> = match serde_json::from_str(&data) {
+        Ok(legacy) => legacy,
+        Err(_) => {
+            // Persistent parse failure: discard, as documented.
+            let _ = std::fs::remove_file(&src);
+            return true;
+        }
+    };
+    let mut seen: HashSet<_> = merged.iter().map(T::key).collect();
+    merged.extend(legacy.into_iter().filter(|e| seen.insert(e.key())));
+    merged.sort_by_key(|e| std::cmp::Reverse(e.timestamp()));
+    let Ok(json) = serde_json::to_string(&merged) else {
+        return false;
+    };
+    let tmp = temp_path(&dst);
+    if std::fs::write(&tmp, json).is_ok() && std::fs::rename(&tmp, &dst).is_ok() {
+        let _ = std::fs::remove_file(&src);
+        return true;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    false
+}
+
+/// What two index files are merged by: a row's identity, as the monitor keeps
+/// one row per identity, and its age.
+trait IndexRow {
+    fn key(&self) -> String;
+    fn timestamp(&self) -> u64;
+}
+
+/// One row per text, as [`push_entry`] keeps it.
+impl IndexRow for ClipboardEntry {
+    fn key(&self) -> String {
+        self.text.clone()
+    }
+    fn timestamp(&self) -> u64 {
+        self.timestamp
+    }
+}
+
+/// One row per picture, as [`insert_image`] keeps it.
+impl IndexRow for ClipboardImageEntry {
+    fn key(&self) -> String {
+        self.hash.clone()
+    }
+    fn timestamp(&self) -> u64 {
+        self.timestamp
+    }
+}
+
+/// Links or copies every legacy picture into `to`, originals kept; the ones confirmed there, or `None` if any is not.
+fn stage_pictures(from: &std::path::Path, to: &std::path::Path) -> Option<Vec<std::path::PathBuf>> {
+    if !from.exists() {
+        return Some(Vec::new());
+    }
+    if std::fs::create_dir_all(to).is_err() || !to.is_dir() {
+        return None;
+    }
+    // A copy cut short by a kill on an earlier launch.
+    for entry in std::fs::read_dir(to).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_file() && path.extension().is_some_and(|ext| ext == MIGRATING_SUFFIX) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let mut staged = Vec::new();
+    for entry in std::fs::read_dir(from).ok()? {
+        // An entry that cannot be read may be a picture: not all staged.
+        let src = entry.ok()?.path();
+        if !src.is_file() {
+            continue;
+        }
+        let dst = to.join(src.file_name()?);
+        if !dst.is_file() && !link_or_copy(&src, &dst) {
+            return None;
+        }
+        staged.push(src);
+    }
+    Some(staged)
+}
+
+/// Drops only the legacy pictures confirmed staged, then the folder if empty.
+fn remove_pictures(dir: &std::path::Path, staged: &[std::path::PathBuf]) {
+    for path in staged {
+        let _ = std::fs::remove_file(path);
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+fn move_file(src: &std::path::Path, dst: &std::path::Path) -> bool {
+    if std::fs::rename(src, dst).is_ok() {
+        return true;
+    }
+    if link_or_copy(src, dst) {
+        let _ = std::fs::remove_file(src);
+        return true;
+    }
+    false
+}
+
+/// A second name for `src` at `dst`, so both stay; a hard link on one volume
+/// (instant, no extra space), else a copy under a temporary name first, so
+/// `dst` only ever appears complete.
+fn link_or_copy(src: &std::path::Path, dst: &std::path::Path) -> bool {
+    if std::fs::hard_link(src, dst).is_ok() {
+        return true;
+    }
+    let tmp = temp_path(dst);
+    if std::fs::copy(src, &tmp).is_ok() && std::fs::rename(&tmp, dst).is_ok() {
+        return true;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    false
+}
+
+fn temp_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".migrating");
+    tmp.into()
+}
+
 fn data_path(name: &str) -> Option<std::path::PathBuf> {
-    dirs::data_dir().map(|d| d.join("look").join(name))
+    data_root().map(|d| d.join(name))
 }
 
 fn load_json<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
@@ -139,24 +337,29 @@ pub fn mark_self_write() {
 
 /// Start background clipboard polling thread.
 pub fn start_monitor() {
-    let max_entries = crate::config::clipboard_history_limit();
-    let max_images = crate::config::clipboard_image_limit();
-    let mut entries = load_entries();
-    entries.truncate(max_entries);
-    let mut images = load_images();
-    images.truncate(max_images);
-    let last_text = entries.first().map(|e| e.text.clone()).unwrap_or_default();
-    save_images(&images);
-    *STATE.lock().unwrap() = Some(ClipboardState {
-        entries,
-        images,
-        last_text,
-        last_image_hash: String::new(),
-        max_entries,
-        max_images,
-    });
-
     std::thread::spawn(|| {
+        let mut entries = load_entries();
+        let mut images = load_images();
+        {
+            // Limits read under the lock `reload_from_config` takes, so a reload
+            // during the load is never lost.
+            let mut lock = STATE.lock().unwrap();
+            let max_entries = crate::config::clipboard_history_limit();
+            let max_images = crate::config::clipboard_image_limit();
+            entries.truncate(max_entries);
+            images.truncate(max_images);
+            let last_text = entries.first().map(|e| e.text.clone()).unwrap_or_default();
+            save_images(&images);
+            *lock = Some(ClipboardState {
+                entries,
+                images,
+                last_text,
+                last_image_hash: String::new(),
+                max_entries,
+                max_images,
+            });
+        }
+
         let mut clipboard = connect();
 
         let mut image_backoff = IMAGE_POLL_MIN_TICKS;
@@ -539,7 +742,9 @@ pub fn copy_to_clipboard_labeled(text: String, label: String) -> Result<(), Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardEntry, ClipboardImageEntry, insert_image, remove_clipboard_entry};
+    use super::{
+        ClipboardEntry, ClipboardImageEntry, insert_image, migrate_legacy, remove_clipboard_entry,
+    };
 
     fn image(hash: &str, timestamp: u64) -> ClipboardImageEntry {
         ClipboardImageEntry {
@@ -599,5 +804,183 @@ mod tests {
         assert_eq!(images.len(), 3);
         assert_eq!(images[0].hash, "hash2");
         assert!(!images.iter().any(|e| e.hash == "bbbb"));
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("look-migrate-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn migration_moves_index_and_images_together() {
+        let root = scratch("ok");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard-images").join("not-a-picture")).unwrap();
+        std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
+        std::fs::write(old.join("clipboard-images.json"), b"[]").unwrap();
+        std::fs::write(old.join("clipboard.json"), b"[]").unwrap();
+        std::fs::create_dir_all(new.join("clipboard-images")).unwrap();
+        std::fs::write(
+            new.join("clipboard-images").join("bbbb.png.migrating"),
+            b"p",
+        )
+        .unwrap();
+
+        migrate_legacy(&old, &new);
+
+        assert!(new.join("clipboard-images").join("aaaa.png").exists());
+        assert!(
+            !new.join("clipboard-images")
+                .join("bbbb.png.migrating")
+                .exists()
+        );
+        assert!(new.join("clipboard-images.json").exists());
+        assert!(new.join("clipboard.json").exists());
+        // A stray folder neither blocks the index nor is deleted.
+        assert!(!old.join("clipboard-images.json").exists());
+        assert!(!old.join("clipboard-images").join("aaaa.png").exists());
+        assert!(old.join("clipboard-images").join("not-a-picture").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_full_migration_removes_the_legacy_folder() {
+        let root = scratch("empty");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard-images")).unwrap();
+        std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
+        std::fs::write(old.join("clipboard-images.json"), b"[]").unwrap();
+
+        migrate_legacy(&old, &new);
+
+        assert!(!old.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Index and images always go together.
+    #[test]
+    fn a_failed_image_move_keeps_the_legacy_index() {
+        let root = scratch("fail");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard-images")).unwrap();
+        std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
+        std::fs::write(old.join("clipboard-images.json"), b"[]").unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("clipboard-images"), b"not a folder").unwrap();
+
+        migrate_legacy(&old, &new);
+
+        assert!(old.join("clipboard-images.json").exists());
+        assert!(old.join("clipboard-images").join("aaaa.png").exists());
+        assert!(!new.join("clipboard-images.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Index and images always go together.
+    #[test]
+    fn a_failed_index_merge_keeps_the_legacy_pictures() {
+        let root = scratch("index");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard-images")).unwrap();
+        std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
+        std::fs::write(old.join("clipboard-images.json"), b"[]").unwrap();
+        std::fs::create_dir_all(new.join("clipboard-images.json")).unwrap();
+
+        migrate_legacy(&old, &new);
+
+        assert!(new.join("clipboard-images").join("aaaa.png").exists());
+        assert!(old.join("clipboard-images").join("aaaa.png").exists());
+        assert!(old.join("clipboard-images.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_legacy_index_that_does_not_parse_is_dropped() {
+        let root = scratch("corrupt");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("clipboard.json"), b"[{\"text\": \"cut sh").unwrap();
+        let local = serde_json::to_string(&vec![entry("new", 30)]).unwrap();
+        std::fs::write(new.join("clipboard.json"), &local).unwrap();
+
+        migrate_legacy(&old, &new);
+
+        // Legacy broken → deleted; Local stays intact.
+        assert!(!old.join("clipboard.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(new.join("clipboard.json")).unwrap(),
+            local
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A legacy index that cannot be read (here: a folder) is kept for a retry.
+    #[test]
+    fn a_legacy_index_that_cannot_be_read_is_kept() {
+        let root = scratch("unreadable");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard.json")).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        let local = serde_json::to_string(&vec![entry("new", 30)]).unwrap();
+        std::fs::write(new.join("clipboard.json"), &local).unwrap();
+
+        migrate_legacy(&old, &new);
+
+        assert!(old.join("clipboard.json").is_dir());
+        assert_eq!(
+            std::fs::read_to_string(new.join("clipboard.json")).unwrap(),
+            local
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Index and images always go together; Local wins on duplicate.
+    #[test]
+    fn a_retry_merges_into_what_local_already_has() {
+        let root = scratch("retry");
+        let (old, new) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(old.join("clipboard-images")).unwrap();
+        std::fs::write(old.join("clipboard-images").join("aaaa.png"), b"px").unwrap();
+        std::fs::write(old.join("clipboard-images").join("bbbb.png"), b"px").unwrap();
+        fn write<T: serde::Serialize>(path: std::path::PathBuf, value: &T) {
+            std::fs::write(path, serde_json::to_string(value).unwrap()).unwrap();
+        }
+        write(
+            old.join("clipboard-images.json"),
+            &vec![image("aaaa", 10), image("bbbb", 5)],
+        );
+        write(
+            old.join("clipboard.json"),
+            &vec![entry("old", 10), entry("both", 5)],
+        );
+        std::fs::create_dir_all(new.join("clipboard-images")).unwrap();
+        std::fs::write(new.join("clipboard-images").join("bbbb.png"), b"px").unwrap();
+        write(new.join("clipboard-images.json"), &vec![image("bbbb", 30)]);
+        write(
+            new.join("clipboard.json"),
+            &vec![entry("new", 30), entry("both", 20)],
+        );
+
+        migrate_legacy(&old, &new);
+
+        let read = |name: &str| std::fs::read_to_string(new.join(name)).unwrap();
+        let texts: Vec<ClipboardEntry> = serde_json::from_str(&read("clipboard.json")).unwrap();
+        let texts: Vec<_> = texts
+            .iter()
+            .map(|e| (e.text.as_str(), e.timestamp))
+            .collect();
+        assert_eq!(texts, [("new", 30), ("both", 20), ("old", 10)]);
+        let images: Vec<ClipboardImageEntry> =
+            serde_json::from_str(&read("clipboard-images.json")).unwrap();
+        let hashes: Vec<_> = images
+            .iter()
+            .map(|e| (e.hash.as_str(), e.timestamp))
+            .collect();
+        assert_eq!(hashes, [("bbbb", 30), ("aaaa", 10)]);
+        assert!(new.join("clipboard-images").join("aaaa.png").exists());
+        assert!(!old.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
