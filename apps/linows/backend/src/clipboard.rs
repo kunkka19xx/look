@@ -81,10 +81,9 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-// Constants for clipboard migration and file names.
+const APP_DIR: &str = "look";
 const CLIPBOARD_JSON: &str = "clipboard.json";
 const CLIPBOARD_IMAGES_JSON: &str = "clipboard-images.json";
-const CLIPBOARD_IMAGES_DIR: &str = "clipboard-images";
 const MIGRATING_SUFFIX: &str = "migrating";
 
 /// Where clipboard history lives: next to `look.db`. Local, not Roaming: on
@@ -93,8 +92,8 @@ const MIGRATING_SUFFIX: &str = "migrating";
 pub(crate) fn data_root() -> Option<&'static std::path::Path> {
     static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let root = dirs::data_local_dir()?.join("look");
-        if let Some(legacy) = dirs::data_dir().map(|d| d.join("look")) {
+        let root = dirs::data_local_dir()?.join(APP_DIR);
+        if let Some(legacy) = dirs::data_dir().map(|d| d.join(APP_DIR)) {
             migrate_legacy(&legacy, &root);
         }
         Some(root)
@@ -117,10 +116,8 @@ fn migrate_legacy(from: &std::path::Path, to: &std::path::Path) {
     }
     let _ = std::fs::create_dir_all(to);
     merge_index::<ClipboardEntry>(from, to, CLIPBOARD_JSON);
-    let (old_pictures, new_pictures) = (
-        from.join(CLIPBOARD_IMAGES_DIR),
-        to.join(CLIPBOARD_IMAGES_DIR),
-    );
+    let (old_pictures, new_pictures) =
+        (from.join(clipimage::DIR_NAME), to.join(clipimage::DIR_NAME));
     if let Some(staged) = stage_pictures(&old_pictures, &new_pictures)
         && merge_index::<ClipboardImageEntry>(from, to, CLIPBOARD_IMAGES_JSON)
     {
@@ -275,7 +272,8 @@ fn link_or_copy(src: &std::path::Path, dst: &std::path::Path) -> bool {
 
 fn temp_path(path: &std::path::Path) -> std::path::PathBuf {
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".migrating");
+    tmp.push(".");
+    tmp.push(MIGRATING_SUFFIX);
     tmp.into()
 }
 
@@ -304,16 +302,16 @@ fn save_json<T: Serialize>(name: &str, value: &T) {
 }
 
 fn load_entries() -> Vec<ClipboardEntry> {
-    load_json("clipboard.json")
+    load_json(CLIPBOARD_JSON)
 }
 
 fn save_entries(entries: &[ClipboardEntry]) {
-    save_json("clipboard.json", &entries);
+    save_json(CLIPBOARD_JSON, &entries);
 }
 
 /// A row whose file is gone is dropped: the pixels are the clip.
 fn load_images() -> Vec<ClipboardImageEntry> {
-    let entries: Vec<ClipboardImageEntry> = load_json("clipboard-images.json");
+    let entries: Vec<ClipboardImageEntry> = load_json(CLIPBOARD_IMAGES_JSON);
     entries
         .into_iter()
         .filter(|entry| clipimage::existing_path(&entry.hash).is_some())
@@ -321,7 +319,7 @@ fn load_images() -> Vec<ClipboardImageEntry> {
 }
 
 fn save_images(images: &[ClipboardImageEntry]) {
-    save_json("clipboard-images.json", &images);
+    save_json(CLIPBOARD_IMAGES_JSON, &images);
     clipimage::sweep_orphans(
         &images
             .iter()
@@ -858,7 +856,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Index and images always go together.
+    /// A file where the image folder must go makes staging fail.
     #[test]
     fn a_failed_image_move_keeps_the_legacy_index() {
         let root = scratch("fail");
@@ -877,7 +875,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Index and images always go together.
+    /// A folder named like Local's index makes the merge fail; the staged copies may be swept, the originals must survive.
     #[test]
     fn a_failed_index_merge_keeps_the_legacy_pictures() {
         let root = scratch("index");
@@ -936,7 +934,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Index and images always go together; Local wins on duplicate.
+    /// Local already has an index and some pictures, as after a failed launch; on a duplicate, Local's row wins.
     #[test]
     fn a_retry_merges_into_what_local_already_has() {
         let root = scratch("retry");
