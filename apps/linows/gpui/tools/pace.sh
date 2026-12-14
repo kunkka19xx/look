@@ -9,7 +9,7 @@ SECS=${2:-4}
 OUT=captures
 BIN=${LOOK_GPUI_BIN:-../target/release/lookapp}
 # Its own socket and no hotkey: the launcher in use keeps both.
-SOCK=${XDG_RUNTIME_DIR:-/tmp}/look-gpui-probe.sock
+SOCK=${XDG_RUNTIME_DIR:?needs a session runtime dir}/look-gpui-probe.sock
 export LOOK_PACE_PROBE=1 LOOK_CONTROL_SOCKET=$SOCK
 mkdir -p "$OUT"
 "$BIN" --hidden >"$OUT/pace-$LABEL.log" 2>&1 &

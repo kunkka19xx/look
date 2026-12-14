@@ -34,11 +34,12 @@ fn marked<'a>(formats: impl IntoIterator<Item = &'a str>) -> bool {
 const WIN_HISTORY_DENIED: u32 = 0;
 
 /// `CanIncludeInClipboardHistory`: absent or non-zero leaves the clip alone.
-/// Offered but unreadable (another process holds the clipboard) keeps it
-/// out: an owner that sets the format almost always sets it to deny.
+/// A value that was read decides. Offered but unreadable (another process
+/// holds the clipboard) keeps the clip out: an owner that sets the format
+/// almost always sets it to deny.
 #[cfg(any(windows, test))]
 fn history_denied(offered: bool, can_include: Option<u32>) -> bool {
-    offered && can_include.unwrap_or(WIN_HISTORY_DENIED) == WIN_HISTORY_DENIED
+    can_include.map_or(offered, |value| value == WIN_HISTORY_DENIED)
 }
 
 /// Whether what is on the clipboard now must stay out of the history. A
@@ -197,5 +198,11 @@ mod tests {
     #[test]
     fn an_unreadable_windows_history_flag_keeps_the_clip_out() {
         assert!(history_denied(true, None));
+    }
+
+    #[test]
+    fn a_zero_that_was_read_keeps_the_clip_out_whatever_the_offer_said() {
+        assert!(history_denied(false, Some(0)));
+        assert!(!history_denied(false, Some(1)));
     }
 }

@@ -462,6 +462,12 @@ fn capture_text(clipboard: &mut arboard::Clipboard, text: String) {
     // The marker was read after the text: a copy in between means it was
     // another clip's marker. The next poll files the new clip.
     if clipboard.get_text().ok().as_ref() != Some(&text) {
+        // Not seen after all: copied again, it gets asked about again.
+        if let Some(state) = STATE.lock().unwrap().as_mut()
+            && state.last_text == text
+        {
+            state.last_text.clear();
+        }
         return;
     }
 
