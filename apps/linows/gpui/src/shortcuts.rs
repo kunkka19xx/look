@@ -66,8 +66,13 @@ pub const ACTIONS: &str = "main.actions";
 pub const EDIT: &str = "main.edit";
 pub const TERMINAL: &str = "main.terminal";
 pub const REVEAL: &str = "main.reveal";
+pub const RUN_AS_ADMIN: &str = "main.runAsAdmin";
 pub const WEB_SEARCH: &str = "main.webSearch";
 pub const QUICK_TOGGLE: &str = "main.quickActionToggle";
+pub const OPEN_BY_DIGIT: &str = "main.openByDigit";
+pub const APPS_FOCUS: &str = "apps.focus";
+/// They share a screen, so they cannot share modifiers.
+pub const DIGIT_ROWS: [&str; 2] = [OPEN_BY_DIGIT, APPS_FOCUS];
 pub const COMMAND_MODE: &str = "main.commandMode";
 pub const SETTINGS: &str = "view.settings";
 pub const RELOAD_CONFIG: &str = "view.reloadConfig";
@@ -137,11 +142,18 @@ fn build() -> Vec<Group> {
         Group {
             title: "Global",
             topic: Topic::Main,
-            entries: vec![Entry::new(
-                TOGGLE_LAUNCHER,
-                TOGGLE_LAUNCHER_KEYS,
-                "Show or hide Look from any app",
-            )],
+            entries: vec![
+                Entry::new(
+                    TOGGLE_LAUNCHER,
+                    TOGGLE_LAUNCHER_KEYS,
+                    "Show or hide Look from any app",
+                ),
+                Entry::new(
+                    "global.quit",
+                    "Alt+Shift+Q",
+                    "Quit Look for good - Esc and the toggle only hide it",
+                ),
+            ],
         },
         Group {
             title: "Main",
@@ -165,7 +177,7 @@ fn build() -> Vec<Group> {
                 Entry::new(
                     PASTE,
                     "Ctrl+I",
-                    "In clipboard history: paste the selected clip into the app you came from (text or image)",
+                    "Paste the selected file/folder, or every pick, into the app you came from; in clipboard history, the selected clip",
                 ),
                 Entry::new(
                     TRASH,
@@ -183,6 +195,16 @@ fn build() -> Vec<Group> {
                 ),
                 Entry::new(MOVE_ARROWS, "Up / Down", "Move selection"),
                 Entry::new(
+                    OPEN_BY_DIGIT,
+                    "Ctrl+1..9",
+                    "Open the row whose icon shows that digit",
+                ),
+                Entry::new(
+                    APPS_FOCUS,
+                    "Alt+1..9",
+                    "Focus a running app by its badge number (strip at the right of the search bar)",
+                ),
+                Entry::new(
                     ACTIONS,
                     "Ctrl+K / Ctrl+J",
                     "Show the selected result's actions; inside it, Ctrl+J / Ctrl+K move, Esc closes",
@@ -198,7 +220,13 @@ fn build() -> Vec<Group> {
                     "Open a terminal at the selected file/folder",
                 ),
                 Entry::new(REVEAL, "Ctrl+F", "Reveal selected item in file manager"),
-                Entry::new(WEB_SEARCH, "Ctrl+Enter", "Search query on Google"),
+                #[cfg(target_os = "windows")]
+                Entry::new(
+                    RUN_AS_ADMIN,
+                    "Ctrl+Shift+Enter",
+                    "Run selected app or script as administrator",
+                ),
+                Entry::new(WEB_SEARCH, "Ctrl+Enter", "Search query on the web"),
                 Entry::new(
                     QUICK_TOGGLE,
                     "Ctrl+O",
@@ -210,7 +238,11 @@ fn build() -> Vec<Group> {
                     ":cmd",
                     "Jump to a command from home (e.g. :calc 2+2, :kill chrome, :sys, :pomo)",
                 ),
-                Entry::new(SETTINGS, "Ctrl+Shift+,", "Open/close settings panel"),
+                Entry::new(
+                    SETTINGS,
+                    "Ctrl+, / Ctrl+Shift+,",
+                    "Open/close settings panel",
+                ),
                 Entry::new(RELOAD_CONFIG, "Ctrl+Shift+;", "Reload .look/config"),
                 Entry::new(
                     SWITCH_LAYOUT,
@@ -227,11 +259,6 @@ fn build() -> Vec<Group> {
             topic: Topic::Main,
             entries: vec![
                 Entry::new(
-                    "apps.focus",
-                    "Alt+1..9",
-                    "Focus a running app by its badge number (strip at the right of the search bar)",
-                ),
-                Entry::new(
                     "apps.click",
                     "Click icon",
                     "Focus the running app under the pointer",
@@ -239,7 +266,7 @@ fn build() -> Vec<Group> {
                 Entry::new(
                     "apps.strip",
                     "Settings > Appearance",
-                    "Toggle the running apps strip on or off",
+                    "Choose what the search bar holds: running apps, a task for today, a script's line, or nothing",
                 ),
             ],
         },

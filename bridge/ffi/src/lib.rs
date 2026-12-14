@@ -2,11 +2,13 @@
 
 mod ai_api;
 mod answers_api;
+mod bar_slot_api;
 mod calc_api;
 mod calling_api;
 mod clipboard_api;
 mod connectors_api;
 mod hotkey_api;
+mod lookbook_api;
 mod lunar_api;
 mod markdown_api;
 mod matching_api;
@@ -17,6 +19,7 @@ mod qactions_api;
 mod runtime_config;
 mod search_api;
 mod seed_api;
+mod snow_api;
 mod sources_api;
 mod state;
 mod todo_api;
@@ -24,6 +27,7 @@ mod tools_api;
 mod translate_api;
 mod url_history_api;
 mod usage_api;
+mod web_search_api;
 
 use look_engine::QueryEngine;
 use search_api::FfiSearchResult;
@@ -103,10 +107,11 @@ pub extern "C" fn look_record_usage_json(
 }
 
 /// Starts every declared connector, and restarts any that died. Safe to call
-/// repeatedly; the shell calls it at launch and after a reload.
+/// repeatedly; the shell calls it at launch and after a reload. `app_version`
+/// is the shell's own, which `hello` passes on to each connector.
 #[unsafe(no_mangle)]
-pub extern "C" fn look_connectors_start() {
-    let _ = std::panic::catch_unwind(connectors_api::start);
+pub extern "C" fn look_connectors_start(app_version: *const c_char) {
+    let _ = std::panic::catch_unwind(|| connectors_api::start(app_version));
 }
 
 /// Ends every connector. Their rows stay cached, so the next launch shows what
@@ -201,6 +206,88 @@ pub extern "C" fn look_lunar_date_json(year: i64, month: i64, day: i64, tz: f64)
         lunar_api::look_lunar_date_json_impl(year, month, day, tz)
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// The search bar slot's settings from the config's key/value map (JSON
+/// object): `{slot, pinned, script}`. Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_bar_config_json(entries_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bar_slot_api::look_bar_config_json_impl(entries_json)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// The most apps the bar holds pinned.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_bar_max_pinned() -> usize {
+    look_engine::bar_slot::MAX_PINNED
+}
+
+/// Each pinned id (JSON array) as `{id, title, path}`, title and path null
+/// when the index no longer has it. Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_bar_pins_json(ids_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bar_slot_api::look_bar_pins_json_impl(ids_json)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// The first line `command` prints, as `{"line": ...}` or `{"error": ...}`.
+/// Blocks for up to two seconds. Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_bar_script_line_json(command: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bar_slot_api::look_bar_script_line_json_impl(command)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// The most flakes `look_snow_frame` writes, for sizing its buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_snow_max_flakes() -> usize {
+    look_snow::MAX_FLAKES
+}
+
+/// The snowfall at `seconds`, `amount` times the default, into `out` as five
+/// floats per flake (x, y, radius, alpha, crystal glyph or -1). Returns how
+/// many were written.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_snow_frame(
+    width: f64,
+    height: f64,
+    seconds: f64,
+    amount: f64,
+    out: *mut f32,
+    capacity: usize,
+) -> usize {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        snow_api::look_snow_frame_impl(width, height, seconds, amount, out, capacity)
+    }))
+    .unwrap_or(0)
+}
+
+/// The most glows `look_bokeh_frame` writes, for sizing its buffer.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_bokeh_max_glows() -> usize {
+    look_snow::bokeh::MAX_GLOWS
+}
+
+/// The bokeh at `seconds` into `out` as seven floats per glow (x, y, radius,
+/// r, g, b, centre alpha). Returns how many were written.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_bokeh_frame(
+    width: f64,
+    height: f64,
+    seconds: f64,
+    out: *mut f32,
+    capacity: usize,
+) -> usize {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        snow_api::look_bokeh_frame_impl(width, height, seconds, out, capacity)
+    }))
+    .unwrap_or(0)
 }
 
 /// The resolved `launcher_hotkey`. Free with `look_free_cstring`.
@@ -321,6 +408,17 @@ pub extern "C" fn look_translate_json(
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Parses a raw `translate_languages` config value and returns an owned JSON C
+/// string: an array of `{code, label}` in the configured order. Free the result
+/// with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_translate_languages_json(raw: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        translate_api::look_translate_languages_json_impl(raw)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// Resolves a shared instant answer (currency/weather/crypto) for `query`,
 /// returning an owned JSON C string - an `Answer` object on a hit, or the JSON
 /// literal `null` otherwise. Free the result with `look_free_cstring`.
@@ -385,11 +483,57 @@ pub extern "C" fn look_source_rows_json(
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// What a lookbook entry's `toml` declares and what it would need on this
+/// machine, before any of it is written. Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_lookbook_preview_json(toml: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(|| lookbook_api::look_lookbook_preview_json(toml))
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// A preview of a declaration with its answers filled in.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_lookbook_preview_filled_json(file_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(|| lookbook_api::look_lookbook_preview_filled_json(file_json))
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Which of a catalog entry's `requires` are not installed here. Takes a JSON
+/// array of program names.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_lookbook_missing_json(programs_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(|| lookbook_api::look_lookbook_missing_json(programs_json))
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Which of an entry's files are already on disk, so the sheet can say what
+/// installing would replace.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_lookbook_present_json(request_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(|| lookbook_api::look_lookbook_present_json(request_json))
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Writes a fetched entry into the user's directories.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_lookbook_install_json(request_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(|| lookbook_api::look_lookbook_install_json(request_json))
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Every declared block as `{id, name, icon}`, for the shell's row-icon cache.
 /// Everything declared, for the Extend screen. Free with `look_free_cstring`.
 #[unsafe(no_mangle)]
 pub extern "C" fn look_installed_json() -> *mut c_char {
     std::panic::catch_unwind(sources_api::look_installed_json_impl).unwrap_or(std::ptr::null_mut())
+}
+
+/// Turns every block declared in `file` on or off. `{changed, problems}`, free
+/// with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_source_set_enabled_json(file: *const c_char, enabled: bool) -> *mut c_char {
+    std::panic::catch_unwind(|| sources_api::look_source_set_enabled_json_impl(file, enabled))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
@@ -837,6 +981,51 @@ pub extern "C" fn look_ai_markdown_segments_json(text: *const c_char) -> *mut c_
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Reads or presses a control a declaration supplied. JSON `{on, error}`.
+/// Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_control_json(action_id: *const c_char, press: bool) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sources_api::look_control_json_impl(action_id, press)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// What a connector's verb would do against the selected row. JSON
+/// `{plan, title, detail, error}`. Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_plan_verb_json(
+    block_id: *const c_char,
+    candidate_id: *const c_char,
+    row_id: *const c_char,
+    row_title: *const c_char,
+    row_path: *const c_char,
+    query: *const c_char,
+    ancestors_json: *const c_char,
+) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sources_api::look_plan_verb_json_impl(
+            block_id,
+            candidate_id,
+            row_id,
+            row_title,
+            row_path,
+            query,
+            ancestors_json,
+        )
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Runs a plan the user confirmed. JSON `{ok, summary, error}`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_run_verb_json(candidate_id: *const c_char, plan: u64) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sources_api::look_run_verb_json_impl(candidate_id, plan)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// Markdown block structure for the preview pane: JSON array of
 /// `{kind: "heading"|"paragraph"|"list"|"code", ...}`, YAML frontmatter
 /// dropped. Free with `look_free_cstring`.
@@ -865,6 +1054,28 @@ pub extern "C" fn look_web_suggestions_json(query: *const c_char, limit: u32) ->
         answers_api::look_web_suggestions_json_impl(query, limit)
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// Web search URL for `query` on the configured `value` (`google` |
+/// `duckduckgo` | `bing`, or an http(s) URL template with `%s`; Google
+/// for anything else). Null when the trimmed query is empty. Free the result
+/// with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_web_search_url(value: *const c_char, query: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        web_search_api::look_web_search_url_impl(value, query)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Whether `value` is a `web_search_engine` the core accepts; Settings marks
+/// the box when it is not.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_web_search_is_valid(value: *const c_char) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        web_search_api::look_web_search_is_valid_impl(value)
+    }))
+    .unwrap_or(false)
 }
 
 /// DuckDuckGo instant-answer JSON for `query` (an `Answer` object or `null`).

@@ -4,7 +4,7 @@
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use gpui::{App, Bounds, Pixels, Size, Window, WindowBackgroundAppearance, WindowKind};
+use gpui::{App, Bounds, Pixels, Size, Window, WindowKind, WindowOptions, WindowsWindowBackground};
 use linows_backend::platform::windows::window_focus::bring_to_front;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HANDLE, HWND, POINT, RECT};
@@ -20,7 +20,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Per-pixel alpha, so the cards' rounded edges stay anti-aliased.
-pub const BACKGROUND: WindowBackgroundAppearance = WindowBackgroundAppearance::Transparent;
+pub fn with_background(options: WindowOptions) -> WindowOptions {
+    WindowOptions {
+        windows_window_background: WindowsWindowBackground::Transparent,
+        ..options
+    }
+}
 
 /// A hide keeps the window and its swap chain: each new one costs ~100 MB that
 /// the D3D runtime keeps after the close, worst under software rendering.
@@ -85,6 +90,10 @@ pub fn screen_height(cx: &App) -> Option<f32> {
         .map(|d| f32::from(d.bounds().size.height))
 }
 
+pub fn screen_width() -> Option<f32> {
+    None
+}
+
 pub fn bounds(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
     Bounds::centered(None, size, cx)
 }
@@ -94,8 +103,8 @@ pub fn fitted(_: Size<Pixels>) {}
 
 pub fn fit(_: &mut Window, _: Size<Pixels>, _: &App) {}
 
-/// DWM always composites.
-pub fn probe_opaque() {}
+/// DWM always composites, and `bounds` centres on the primary monitor.
+pub fn probe_screen(_: &App) {}
 
 /// The Windows heap decommits on its own.
 pub fn trim_heap() {}

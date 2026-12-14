@@ -153,7 +153,8 @@ extension LauncherView {
         // honest "no files" state instead of the knowledge-lookup AI card;
         // results from a relaxed retry or a model interpretation say so.
         if isFileRecall {
-            fileRecallEmptyMessage = results.isEmpty
+            fileRecallEmptyMessage =
+                results.isEmpty
                 ? "No files match \u{201C}\(requestedQuery)\u{201D}."
                 : nil
             let note = [
@@ -275,21 +276,20 @@ extension LauncherView {
         performWebSearch(for: trimmed)
     }
 
-    /// Opens a Google search for `text` in the default browser. Shared by the
-    /// Cmd+Enter web-search shortcut and the autocomplete suggestion rows.
+    /// Opens a web search for `text` in the default browser, on the engine from
+    /// Settings. Shared by the Cmd+Enter shortcut and the suggestion rows.
     func performWebSearch(for text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        var components = URLComponents(string: "https://www.google.com/search")
-        components?.queryItems = [URLQueryItem(name: "q", value: trimmed)]
-        guard let url = components?.url else { return }
+        let value = themeStore.settings.webSearchEngine
+        guard let url = bridge.webSearchURL(value: value, query: trimmed) else { return }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         NSWorkspace.shared.open(url, configuration: config, completionHandler: nil)
     }
 
-    /// Fetches Google autocomplete rows for the current query, debounced, and
+    /// Fetches search autocomplete rows for the current query, debounced, and
     /// only for plain text queries while online features are on. Self-gating -
     /// clears the rows in any non-applicable mode.
     func refreshWebSuggestions() {
@@ -298,9 +298,9 @@ extension LauncherView {
         let trimmed = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard themeStore.settings.aiEnabled,
-              !isCommandMode, !isClipboardQuery, !isClipboardImageQuery, !isPrefixSuggestionQuery,
-              !isCommandSuggestionQuery, !isTranslationQuery,
-              trimmed.count >= AppConstants.Launcher.minSuggestionQueryLength
+            !isCommandMode, !isClipboardQuery, !isClipboardImageQuery, !isPrefixSuggestionQuery,
+            !isCommandSuggestionQuery, !isTranslationQuery,
+            trimmed.count >= AppConstants.Launcher.minSuggestionQueryLength
         else {
             if !webSuggestions.isEmpty { webSuggestions = [] }
             return
@@ -321,7 +321,7 @@ extension LauncherView {
                 // selection. For a query with no local results selection is nil,
                 // so re-seed it onto the first suggestion, otherwise Enter on a
                 // suggestion-only list does nothing. NOT while the answer card
-                // is answering: a highlighted Google row would misread as what
+                // is answering: a highlighted web-search row would misread as what
                 // Enter does; arrow keys still reach the rows deliberately.
                 if selectedResultID == nil, !aiAnswer.isActive {
                     setInitialSelection()
@@ -339,7 +339,7 @@ extension LauncherView {
         let trimmed = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard allowsSuggestionRows, !isTranslationQuery,
-              trimmed.count >= AppConstants.Launcher.minSuggestionQueryLength
+            trimmed.count >= AppConstants.Launcher.minSuggestionQueryLength
         else {
             if !recentURLEntries.isEmpty { recentURLEntries = [] }
             return
@@ -390,6 +390,8 @@ extension LauncherView {
         let hotkeyWarning = LauncherHotkeyController.shared.reload()
         clipboardStore.reloadFromConfig()
         reloadQueryRetentionPolicy()
+        reloadTranslateLanguages()
+        refreshBarSlot()
         // Declared block icons and `then` targets are cached for the process, so
         // a reload is the point where an edited file should start showing. The
         // launchpad drawing is cached the same way and for the same reason.

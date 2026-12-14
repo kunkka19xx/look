@@ -3,7 +3,7 @@
 //!
 //! Transport only. Resolving a candidate id back to its block, expanding a
 //! target's `confirm` against the row, the depth cap and the drilled id
-//! encoding all live in the engine, shared with the Tauri shell, so the two
+//! encoding all live in the engine, shared with the linows shell, so the two
 //! cannot answer the same question differently.
 
 use look_sources::ParentRow;
@@ -34,6 +34,18 @@ pub(crate) fn look_source_block_json_impl(
 /// screen. Reads both source directories, so call it when that screen opens.
 pub(crate) fn look_installed_json_impl() -> *mut c_char {
     json(home_dir().map(|home| look_engine::sources::inventory(&home)))
+}
+
+/// Turns every block in `file` on or off, by writing `enabled` into it.
+/// Returns `{changed, problems}`. The caller reloads afterwards: the bytes are
+/// on disk and nothing has read them yet.
+pub(crate) fn look_source_set_enabled_json_impl(file: *const c_char, enabled: bool) -> *mut c_char {
+    let file = cstr_to_string(file);
+    json(
+        home_dir().map(|home| {
+            look_engine::sources::set_enabled(std::path::Path::new(&file), enabled, &home)
+        }),
+    )
 }
 
 /// Every declared block as `{id, name, icon}`. The shell caches this once per
@@ -111,6 +123,41 @@ pub(crate) fn look_source_preview_json_impl(
     let query = cstr_to_string(query);
     let row = row_context(row_id, row_title, row_path, &query, ancestors_json);
     json(look_engine::sources::preview(&candidate_id, &row))
+}
+
+/// Asks the connector that owns the row what `block_id`'s verb would do, and
+/// returns `{plan, title, detail, error}`. The question the user confirms.
+pub(crate) fn look_plan_verb_json_impl(
+    block_id: *const c_char,
+    candidate_id: *const c_char,
+    row_id: *const c_char,
+    row_title: *const c_char,
+    row_path: *const c_char,
+    query: *const c_char,
+    ancestors_json: *const c_char,
+) -> *mut c_char {
+    let block_id = cstr_to_string(block_id);
+    let candidate_id = cstr_to_string(candidate_id);
+    let query = cstr_to_string(query);
+    let row = row_context(row_id, row_title, row_path, &query, ancestors_json);
+    json(Some(look_engine::sources::plan_verb(
+        &block_id,
+        &candidate_id,
+        &row,
+    )))
+}
+
+/// Runs a plan the user confirmed, returning `{ok, summary, error}`.
+pub(crate) fn look_run_verb_json_impl(candidate_id: *const c_char, plan: u64) -> *mut c_char {
+    let candidate_id = cstr_to_string(candidate_id);
+    json(Some(look_engine::sources::run_verb(&candidate_id, plan)))
+}
+
+/// Reads a declared control, or presses it and reads where it ended up.
+/// Returns `{on, error}`.
+pub(crate) fn look_control_json_impl(action_id: *const c_char, press: bool) -> *mut c_char {
+    let action_id = cstr_to_string(action_id);
+    json(Some(look_engine::sources::control(&action_id, press)))
 }
 
 /// The selected row as a user's command sees it.

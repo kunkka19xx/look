@@ -19,7 +19,10 @@ pub const CONNECTORS_DIR_ENV: &str = "LOOK_CONNECTORS_DIR";
 
 const SOURCES_DIR_NAME: &str = ".look/sources";
 const CONNECTORS_DIR_NAME: &str = ".look/connectors";
-const DECLARATION_EXTENSION: &str = "toml";
+const SCRIPTS_DIR_NAME: &str = ".look/bin";
+/// What a declaration or manifest file ends in; anything else in the two
+/// directories is left alone.
+pub const DECLARATION_EXTENSION: &str = "toml";
 /// Between a manifest's name and a block's own id.
 const NAMESPACE: char = '.';
 
@@ -50,6 +53,17 @@ pub fn sources_dir(home: &Path) -> PathBuf {
 /// is then one file, and neither can take the other's blocks down with it.
 pub fn connectors_dir(home: &Path) -> PathBuf {
     configured_dir(CONNECTORS_DIR_ENV, home, CONNECTORS_DIR_NAME)
+}
+
+/// Where a source's helper scripts live: `~/.look/bin`. A `run` or `preview`
+/// too long to sit on one line goes in a file, and every example that does so
+/// already points here, so installing one has somewhere to put it.
+///
+/// No environment override: the path is written into the declarations
+/// themselves (`run = "~/.look/bin/docker-rows"`), so moving the directory
+/// would break the very files that name it.
+pub fn scripts_dir(home: &Path) -> PathBuf {
+    home.join(SCRIPTS_DIR_NAME)
 }
 
 fn configured_dir(env_key: &str, home: &Path, name: &str) -> PathBuf {
@@ -349,7 +363,7 @@ fn executable_command(path: &Path) -> String {
 }
 
 #[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
 
     const ANY_EXECUTE_BIT: u32 = 0o111;
@@ -357,7 +371,7 @@ fn is_executable(path: &Path) -> bool {
 }
 
 #[cfg(windows)]
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     const EXECUTABLE_EXTENSIONS: [&str; 5] = ["exe", "cmd", "bat", "ps1", "com"];
 
     path.extension().is_some_and(|extension| {

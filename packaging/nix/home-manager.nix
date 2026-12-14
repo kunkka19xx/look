@@ -9,9 +9,8 @@ self:
 let
   cfg = config.programs.lookapp;
 
-  # `ui_theme` values as written by the settings dropdown
-  # (src/html/screens/settings.html). An unset key means the built-in default,
-  # so every name here is written literally.
+  # `ui_theme` values as written by the settings dropdown. An unset key means
+  # the built-in default, so every name here is written literally.
   themeIds = [
     "catppuccin"
     "tokyo-night"
@@ -28,7 +27,7 @@ let
 
   # macOS matches `ui_theme` against the Swift preset names, which are
   # camelCase for these two, while Linux and Windows use the hyphenated
-  # spelling (docs/user-guide.md). The option takes one name either way and
+  # spelling (noah-code.com/docs/look, Configuration). The option takes one name either way and
   # writes whichever the installed app understands.
   darwinThemeIds = {
     "tokyo-night" = "tokyoNight";
@@ -284,7 +283,7 @@ in
       example = lib.literalExpression ''
         {
           ui_tint_opacity = 0.93;
-          running_apps_placement = "right";
+          bar_slot = "running";
           file_scan_extra_roots = [ "~/Projects" "/mnt/data" ];
           ai_enabled = false;
         }

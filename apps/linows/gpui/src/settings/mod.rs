@@ -1,39 +1,41 @@
-//! Ctrl+Shift+, : the settings screen, the webview's `settings.js` and
-//! `settings.html` on this shell, run the way the macOS ThemeStore runs:
+//! Ctrl+, : the settings screen, run the way the macOS ThemeStore runs:
 //! every control edits a working copy that the theme follows at once, Save
 //! Config writes the lot to the file in one go, Esc discards.
 
 mod advanced;
+mod browse;
+mod extend;
 mod shortcuts;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString,
-    deferred, div, px, relative,
+    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, Pixels, Point, ScrollHandle,
+    SharedString, deferred, div, px, relative,
 };
 use linows_backend::config::{self, ConfigUpdate, LauncherLayout};
+use linows_backend::look_engine::bar_slot::{self, BarSlot};
 use linows_backend::platform::{self, CandidateDrive};
-use linows_backend::search as engine;
 use linows_backend::{autostart, cli_path, files, hotkey};
 
 use crate::bg;
 use crate::bindings;
+use crate::blocks;
 use crate::commands::KeyOutcome;
 use crate::controls::{self, Option_, Range, SliderEvent, SliderPhase};
 use crate::fonts;
 use crate::launcher::Launcher;
 use crate::launchpad::Tone;
 use crate::search::{Changed, SearchInput, input_for, search_field};
-use crate::state as app_state;
 use crate::theme::{self, Theme};
 use crate::update::Update;
 
 const SAVE: &str = "Save Config";
 const SAVED: &str = "Saved";
 const SAVE_FAILED: &str = "Save failed";
+const SAVE_BLOCKED_OPACITY: f32 = 0.45;
 const SAVE_MESSAGE_MS: u64 = 1600;
 const SAVE_FAILED_BANNER_SECS: f32 = 4.0;
 pub const RELOADED: &str = "Config reloaded from file";
@@ -52,9 +54,8 @@ const SAVE_FLOAT_INSET: f32 = 10.0;
 const SAVE_FLOAT_CLEARANCE: f32 = 36.0;
 const TAB_PADDING_Y: f32 = 7.0;
 const BODY_PADDING_BOTTOM: f32 = 14.0;
-/// The header row's items, spaced as the webview's `margin-left: 40px`.
-const HEADER_ROW_GAP: f32 = 40.0;
-const HEADER_ITEM_GAP: f32 = 10.0;
+const SWITCHES_GAP: f32 = 30.0;
+const SWITCH_LABEL_GAP: f32 = 10.0;
 const FONT_BOX_W: f32 = 200.0;
 const FONT_PLACEHOLDER: &str = "Installed font name";
 const SUGGESTIONS_MAX: usize = 8;
@@ -84,8 +85,36 @@ const THEMES: &[Option_] = &[
     (LIQUID, "Liquid"),
     (theme::CUSTOM_THEME, "Custom"),
 ];
+const LAUNCHER_SECTION: &str = "Launcher";
+const THEME_LABEL: &str = "Theme";
+const BAR_SLOT_LABEL: &str = "Search Bar";
+const BAR_SLOTS: &[Option_] = &[
+    (BarSlot::Running.as_str(), "Running Apps"),
+    (BarSlot::Pinned.as_str(), PINNED_LABEL),
+    (BarSlot::Todo.as_str(), "Today's Task"),
+    (BarSlot::Script.as_str(), "Script"),
+    (BarSlot::None.as_str(), "Nothing"),
+];
+const PINNED_LABEL: &str = "Pinned Apps";
+const PINNED_EMPTY: &str = "Pin an app from its row's actions menu";
+const PINNED_MISSING: &str = "missing";
+const PINNED_GAP: f32 = 6.0;
+const BAR_SCRIPT_LABEL: &str = "Bar Script";
+const BAR_SCRIPT_UNSET: &str =
+    "Set bar_script in .look/config to a command or the path of a script, then reload the config";
+const BAR_SCRIPT_COMMAND_MAX_W: f32 = 320.0;
+const BAR_SCRIPT_PENDING: &str = "Runs when the launcher opens";
+const BAR_SCRIPT_SILENT: &str = "Printed nothing";
+const BAR_SCRIPT_COPIED: &str = "Script output copied";
 const SESSION_LAYOUT_HINT: &str = "Ringed: this session only (Ctrl+Shift+C)";
 const LAYOUTS: &[Option_] = &[("split", "Split"), ("compact", "Compact")];
+/// The core's `SNOW_AMOUNTS`, as the config spells them.
+const SNOW_AMOUNTS: &[Option_] = &[
+    ("1", "Snow 1x"),
+    ("1.25", "Snow 1.25x"),
+    ("1.5", "Snow 1.5x"),
+    ("2", "Snow 2x"),
+];
 
 #[cfg(target_os = "linux")]
 const BLUR_STYLES: &[Option_] = &[
@@ -125,14 +154,6 @@ pub(super) struct Switch {
     pub default_on: bool,
 }
 
-const RUNNING_APPS: Switch = Switch {
-    id: "settings-running",
-    key: "running_apps_placement",
-    label: "Running Apps",
-    on: "right",
-    off: "none",
-    default_on: true,
-};
 const SUPER_ACTIONS: Switch = Switch {
     id: "settings-launchpad",
     key: "super_actions_enabled",
@@ -140,6 +161,14 @@ const SUPER_ACTIONS: Switch = Switch {
     on: "true",
     off: "false",
     default_on: false,
+};
+const ROW_DIGITS: Switch = Switch {
+    id: "settings-row-digits",
+    key: theme::ROW_DIGITS_KEY,
+    label: "Row Digits",
+    on: "true",
+    off: "false",
+    default_on: true,
 };
 /// Saved only: the motion pass (M7) reads it.
 const ANIMATIONS: Switch = Switch {
@@ -149,6 +178,14 @@ const ANIMATIONS: Switch = Switch {
     on: "true",
     off: "false",
     default_on: true,
+};
+const CHRISTMAS: Switch = Switch {
+    id: "settings-christmas",
+    key: "christmas_decorations",
+    label: "Christmas",
+    on: "true",
+    off: "false",
+    default_on: false,
 };
 
 /// Where a slider's value comes from when the config has none: a preset
@@ -319,15 +356,18 @@ static SLIDERS: [&Slider; 18] = [
 ];
 
 /// The keys this screen owns besides the sliders'.
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 11] = [
     THEME_KEY,
     SURFACE_KEY,
     LAYOUT_KEY,
     FONT_NAME_KEY,
     BLUR_STYLE_KEY,
-    RUNNING_APPS.key,
+    bar_slot::SLOT_KEY,
     SUPER_ACTIONS.key,
+    ROW_DIGITS.key,
     ANIMATIONS.key,
+    CHRISTMAS.key,
+    theme::SNOW_AMOUNT_KEY,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -336,23 +376,25 @@ pub enum Tab {
     Appearance,
     Advanced,
     Shortcuts,
+    Extend,
 }
 
 impl Tab {
-    const ALL: [Tab; 3] = [Tab::Appearance, Tab::Advanced, Tab::Shortcuts];
+    const ALL: [Tab; 4] = [Tab::Appearance, Tab::Advanced, Tab::Shortcuts, Tab::Extend];
 
     fn label(self) -> &'static str {
         match self {
             Tab::Appearance => "Appearance",
             Tab::Advanced => "Advanced",
             Tab::Shortcuts => "Shortcuts",
+            Tab::Extend => "Extend",
         }
     }
 
-    /// The footer line; Appearance has none, as on macOS.
+    /// The footer line; Appearance and Extend have none, as on macOS.
     fn hint(self) -> Option<SharedString> {
         match self {
-            Tab::Appearance => None,
+            Tab::Appearance | Tab::Extend => None,
             Tab::Advanced => Some(
                 format!(
                     "Save Config applies changes immediately. {} is only needed after editing .look/config manually.",
@@ -376,8 +418,16 @@ impl Tab {
 pub(super) enum FieldKind {
     Font,
     Number(&'static advanced::Number),
+    WebSearch,
     /// Filters as typed, so Enter only closes the box.
     ShortcutSearch,
+    LookbookFilter,
+    /// A `[[setup]]` field in the install sheet: the file's and the
+    /// field's places in it.
+    Setup {
+        file: usize,
+        field: usize,
+    },
 }
 
 /// A box while it edits.
@@ -393,10 +443,39 @@ struct SaveMessage {
     ok: bool,
 }
 
+/// The screen as a hide leaves it, so the next open lands back on it: the
+/// working copy, the tab and how far it is scrolled.
+pub struct Kept {
+    tab: Tab,
+    scroll: Point<Pixels>,
+    shortcuts_view: shortcuts::View,
+    entries: HashMap<String, String>,
+    /// False while the file is still being read: the resume reads it again
+    /// rather than save an empty copy over it.
+    loaded: bool,
+    edited: HashSet<String>,
+    pending: HashMap<&'static str, String>,
+    browse: browse::Browse,
+}
+
+impl Kept {
+    /// The file changed behind the screen's back: the resume reads it
+    /// again, and edits do not carry across an explicit reload.
+    pub fn forget_entries(&mut self) {
+        self.loaded = false;
+        self.edited.clear();
+    }
+}
+
 pub struct Settings {
     pub tab: Tab,
     /// The config as this screen last read it, with its own changes on top.
     entries: HashMap<String, String>,
+    /// Whether `entries` has been read from the file since the last request.
+    loaded: bool,
+    /// Keys changed while that read was in flight, laid back over it when
+    /// it lands.
+    edited: HashSet<String>,
     fonts: Vec<String>,
     /// Windows: the fixed drives that are not the system's.
     drives: Vec<CandidateDrive>,
@@ -417,6 +496,8 @@ pub struct Settings {
     /// Why the last extra scan dir was refused, under that list until the
     /// next add or remove, as macOS's `extraScanDirectoryMessage`.
     extra_dir_message: Option<String>,
+    extend: extend::Extend,
+    browse: browse::Browse,
 }
 
 impl Settings {
@@ -424,6 +505,8 @@ impl Settings {
         Self {
             tab: Tab::default(),
             entries: HashMap::new(),
+            loaded: false,
+            edited: HashSet::new(),
             fonts: Vec::new(),
             drives: Vec::new(),
             recorder: shortcuts::Recorder::default(),
@@ -436,19 +519,90 @@ impl Settings {
             save_message: None,
             save_seq: 0,
             extra_dir_message: None,
+            extend: extend::Extend::default(),
+            browse: browse::Browse::default(),
         }
     }
 
     pub fn enter(&mut self, cx: &mut Context<Launcher>) {
         self.tab = Tab::default();
         self.shortcuts_view = shortcuts::View::default();
+        self.extend.forget();
+        self.browse.forget();
         self.scroll.set_offset(Default::default());
-        self.reload(cx);
+        self.edited.clear();
+        self.load(true, cx);
+        // A pick Esc left unsaved is still on the bar: Save Config keeps it.
+        if let Some(slot) = crate::barslot::session_slot() {
+            self.set(bar_slot::SLOT_KEY, slot.as_str());
+        }
+        self.fetch_fonts(cx);
+    }
+
+    /// The Extend tab reads what is installed whenever it comes into view
+    /// or the sources reload, so a fixed problem leaves the screen.
+    pub fn read_extend(&mut self, cx: &mut Context<Launcher>) {
+        if self.tab == Tab::Extend {
+            self.extend.read(cx);
+            self.browse.read(cx);
+        }
+    }
+
+    pub fn kept(&self) -> Kept {
+        Kept {
+            tab: self.tab,
+            scroll: self.scroll.offset(),
+            shortcuts_view: self.shortcuts_view.clone(),
+            entries: self.entries.clone(),
+            loaded: self.loaded,
+            edited: self.edited.clone(),
+            pending: self.recorder.pending(),
+            browse: self.browse.clone(),
+        }
+    }
+
+    /// Back where a hide left it, the working copy standing in for the file
+    /// when it had been read; otherwise the read runs again.
+    pub fn resume(&mut self, kept: Kept, cx: &mut Context<Launcher>) {
+        self.tab = kept.tab;
+        self.scroll.set_offset(kept.scroll);
+        self.shortcuts_view = kept.shortcuts_view;
+        self.recorder.resume(kept.pending);
+        self.entries = kept.entries;
+        self.edited = kept.edited;
+        self.loaded = kept.loaded;
+        self.browse = kept.browse;
+        self.browse.resume(cx);
+        if kept.loaded {
+            self.load(false, cx);
+            self.apply(cx);
+        } else {
+            self.load(true, cx);
+        }
+        self.fetch_fonts(cx);
+        self.read_extend(cx);
+    }
+
+    fn fetch_fonts(&mut self, cx: &mut Context<Launcher>) {
         if self.fonts.is_empty() {
             bg::fetch(cx, files::list_fonts, |this, fonts, _| {
                 this.settings.fonts = fonts;
             });
         }
+    }
+
+    /// Every way onto another tab, key or click. The sheet is drawn on
+    /// Extend only; left open it would still take Enter and Escape from
+    /// elsewhere.
+    fn switch_tab(&mut self, tab: Tab, cx: &mut Context<Launcher>) {
+        if self.sheet_open() {
+            self.close_sheet(cx);
+        }
+        self.leave();
+        self.tab = tab;
+        self.scroll.set_offset(Default::default());
+        self.read_extend(cx);
+        cx.notify();
     }
 
     pub fn leave(&mut self) {
@@ -464,34 +618,68 @@ impl Settings {
     /// their switches read the OS, not the file, and the drives come along
     /// on Windows.
     pub fn reload(&mut self, cx: &mut Context<Launcher>) {
+        self.edited.clear();
+        self.load(true, cx);
+        self.read_extend(cx);
+    }
+
+    /// `read` takes the entries from the file; a resume keeps its own, and
+    /// a change made meanwhile must not be overwritten when the rest lands.
+    fn load(&mut self, read: bool, cx: &mut Context<Launcher>) {
+        if read {
+            self.loaded = false;
+        }
         bg::fetch(
             cx,
-            || {
-                let mut entries = (*theme::entries()).clone();
-                let flag = |on: bool| if on { "true" } else { "false" }.to_string();
-                entries.insert(
-                    advanced::LAUNCH_AT_LOGIN.key.to_string(),
-                    flag(autostart::get_autostart()),
-                );
-                if cfg!(windows) {
-                    entries.insert(
-                        advanced::ADD_TO_PATH.key.to_string(),
-                        flag(cli_path::get_cli_path()),
-                    );
-                }
+            move || {
                 (
-                    entries,
+                    read.then(Self::read_entries),
                     platform::list_candidate_drives(),
                     hotkey::launcher_hotkey_state(),
                 )
             },
-            |this, (entries, drives, hotkey), _| {
-                this.settings.entries = entries;
+            |this, (entries, drives, hotkey), cx| {
+                if let Some(entries) = entries {
+                    this.settings.land(entries, cx);
+                }
                 this.settings.drives = drives;
                 this.settings.recorder.state = Some(hotkey);
                 this.settings.recorder.refresh();
             },
         );
+    }
+
+    /// The read in, under whatever was changed while it ran.
+    fn land(&mut self, read: HashMap<String, String>, cx: &mut Context<Launcher>) {
+        let edited = std::mem::take(&mut self.edited);
+        let interim = std::mem::replace(&mut self.entries, read);
+        self.loaded = true;
+        if edited.is_empty() {
+            return;
+        }
+        for key in edited {
+            match interim.get(&key) {
+                Some(value) => self.entries.insert(key, value.clone()),
+                None => self.entries.remove(&key),
+            };
+        }
+        self.apply(cx);
+    }
+
+    fn read_entries() -> HashMap<String, String> {
+        let mut entries = (*theme::entries()).clone();
+        let flag = |on: bool| if on { "true" } else { "false" }.to_string();
+        entries.insert(
+            advanced::LAUNCH_AT_LOGIN.key.to_string(),
+            flag(autostart::get_autostart()),
+        );
+        if cfg!(windows) {
+            entries.insert(
+                advanced::ADD_TO_PATH.key.to_string(),
+                flag(cli_path::get_cli_path()),
+            );
+        }
+        entries
     }
 
     pub fn hint(&self) -> Option<SharedString> {
@@ -530,12 +718,18 @@ impl Settings {
         }
         if let Some(kind) = self.field.as_ref().map(|f| f.kind) {
             return match (kind, ks.key.as_str()) {
-                (_, "escape") | (FieldKind::ShortcutSearch, "enter") => {
+                (_, "escape")
+                | (FieldKind::ShortcutSearch | FieldKind::LookbookFilter, "enter") => {
                     self.field = None;
                     cx.notify();
                     KeyOutcome::Consumed
                 }
                 (FieldKind::Number(spec), "enter" | "tab") => self.commit_number(spec, cx),
+                (FieldKind::WebSearch, "enter" | "tab") => self.commit_web_search(cx),
+                (FieldKind::Setup { file, field }, "enter" | "tab") => {
+                    self.commit_setup(file, field, cx);
+                    KeyOutcome::Consumed
+                }
                 (FieldKind::Font, "enter") => {
                     self.commit_font(cx);
                     KeyOutcome::Consumed
@@ -546,11 +740,18 @@ impl Settings {
             };
         }
         match ks.key.as_str() {
+            // The sheet owns Escape and Enter while it is up.
+            "escape" if self.sheet_open() => {
+                self.close_sheet(cx);
+                KeyOutcome::Consumed
+            }
+            "enter" if self.sheet_open() => {
+                self.browse.install(cx);
+                KeyOutcome::Consumed
+            }
             "escape" => KeyOutcome::Exit,
             "tab" => {
-                self.tab = self.tab.step(shift);
-                self.scroll.set_offset(Default::default());
-                cx.notify();
+                self.switch_tab(self.tab.step(shift), cx);
                 KeyOutcome::Consumed
             }
             _ => KeyOutcome::Consumed,
@@ -616,6 +817,9 @@ impl Settings {
     /// Set a key on the working copy; empty unsets it.
     fn set(&mut self, key: &str, value: impl Into<String>) {
         let value = value.into();
+        if !self.loaded {
+            self.edited.insert(key.to_string());
+        }
         if value.is_empty() {
             self.entries.remove(key);
         } else {
@@ -684,6 +888,12 @@ impl Settings {
         self.apply(cx);
     }
 
+    fn pick_snow_amount(&mut self, amount: &str, cx: &mut Context<Launcher>) {
+        self.select = None;
+        self.set(theme::SNOW_AMOUNT_KEY, amount);
+        self.apply(cx);
+    }
+
     fn pick_layout(&mut self, layout: &str, cx: &mut Context<Launcher>) {
         theme::clear_session_layout();
         self.set(LAYOUT_KEY, layout);
@@ -702,6 +912,29 @@ impl Settings {
             format_value(BLUR_STYLE_OPACITY[at], BLUR_OPACITY.decimals),
         );
         self.apply(cx);
+    }
+
+    fn bar_slot(&self) -> BarSlot {
+        BarSlot::from_entries(&self.entries)
+    }
+
+    fn pick_bar_slot(&mut self, slot: &str, cx: &mut Context<Launcher>) {
+        self.select = None;
+        self.set(bar_slot::SLOT_KEY, slot);
+        crate::barslot::pick_for_session(self.bar_slot());
+        // Deferred: the bar is the launcher's.
+        let launcher = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = launcher.update(cx, |this, cx| {
+                this.bar.refresh(cx);
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    fn bar_script(&self) -> &str {
+        self.get(bar_slot::SCRIPT_KEY).unwrap_or_default()
     }
 
     fn open_font_field(&mut self, cx: &mut Context<Launcher>) {
@@ -792,10 +1025,18 @@ impl Settings {
     /// Save Config: the screen's keys, in one write, then the engine reads
     /// the file again and the OS takes the startup switches.
     fn save_all(&mut self, cx: &mut Context<Launcher>) {
-        if let Some(field) = &self.field
-            && let FieldKind::Number(spec) = field.kind
-        {
-            self.commit_number(spec, cx);
+        // Nothing to write until the file has been read.
+        if !self.loaded || self.recorder.blocks_save() {
+            return;
+        }
+        match self.field.as_ref().map(|field| field.kind) {
+            Some(FieldKind::Number(spec)) => {
+                self.commit_number(spec, cx);
+            }
+            Some(FieldKind::WebSearch) => {
+                self.commit_web_search(cx);
+            }
+            _ => {}
         }
         self.field = None;
         self.select = None;
@@ -825,7 +1066,7 @@ impl Settings {
                 if let Err(err) = config::write_config(updates, &removals) {
                     return (false, Err(err));
                 }
-                engine::reload_config(app_state(), || {});
+                blocks::reload_engine();
                 let os = autostart::set_autostart(launch).and_then(|()| {
                     if cfg!(windows) {
                         cli_path::set_cli_path(add_to_path)
@@ -851,6 +1092,7 @@ impl Settings {
                 // the bindings below are built from.
                 if written {
                     theme::load();
+                    this.bar.reload(cx);
                 }
                 bindings::load();
                 this.settings.recorder.state = Some(hotkey::launcher_hotkey_state());
@@ -893,6 +1135,7 @@ impl Settings {
             Tab::Appearance => self.appearance(th, cx).into_any_element(),
             Tab::Advanced => self.advanced(th, update, cx).into_any_element(),
             Tab::Shortcuts => self.shortcuts(th, cx).into_any_element(),
+            Tab::Extend => self.extend(th, cx).into_any_element(),
         };
         div()
             .size_full()
@@ -920,16 +1163,22 @@ impl Settings {
     /// is one: no row of its own, the user's call ahead of macOS. The frame
     /// places it, since an absolute child anchors to its own parent. It
     /// occludes, or a click on it also lands on the slider scrolled under it.
-    pub fn save_float(&self, th: &Theme, cx: &mut Context<Launcher>) -> AnyElement {
-        deferred(
-            div()
-                .occlude()
-                .absolute()
-                .bottom(px(SAVE_FLOAT_INSET))
-                .right(px(SAVE_FLOAT_INSET))
-                .child(self.save_controls(th, cx)),
+    /// Nothing on Extend is a setting to save, so it has no button.
+    pub fn save_float(&self, th: &Theme, cx: &mut Context<Launcher>) -> Option<AnyElement> {
+        if self.tab == Tab::Extend {
+            return None;
+        }
+        Some(
+            deferred(
+                div()
+                    .occlude()
+                    .absolute()
+                    .bottom(px(SAVE_FLOAT_INSET))
+                    .right(px(SAVE_FLOAT_INSET))
+                    .child(self.save_controls(th, cx)),
+            )
+            .into_any_element(),
         )
-        .into_any_element()
     }
 
     /// The Saved pill, then Save Config.
@@ -952,6 +1201,9 @@ impl Settings {
             .children(pill)
             .child(
                 controls::button("settings-save", SAVE, th)
+                    .when(self.recorder.blocks_save(), |b| {
+                        b.opacity(SAVE_BLOCKED_OPACITY)
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.settings.save_all(cx))),
             )
     }
@@ -971,7 +1223,10 @@ impl Settings {
                     .flex_1()
                     .py(px(TAB_PADDING_Y))
                     .rounded(px(th.control_radius()))
-                    .text_center()
+                    // Centred by the flex pass, not by text alignment, which
+                    // measures before the tab has its width.
+                    .flex()
+                    .justify_center()
                     .text_size(px(th.font_size - 1.0))
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
@@ -986,10 +1241,7 @@ impl Settings {
                         }
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.tab = tab;
-                        this.settings.scroll.set_offset(Default::default());
-                        this.settings.leave();
-                        cx.notify();
+                        this.settings.switch_tab(tab, cx);
                     }))
                     .child(tab.label())
             }))
@@ -1000,8 +1252,7 @@ impl Settings {
         div()
             .flex()
             .flex_col()
-            .child(self.header_row(th, cx))
-            .child(controls::divider(th))
+            .child(self.launcher_rows(th, cx))
             .child(controls::section("Layout", th))
             .child(self.layout_row(th, cx))
             .child(self.slider_row(&INNER_GAP, th, cx))
@@ -1055,55 +1306,159 @@ impl Settings {
             .children(live.map(|_| controls::hint(SESSION_LAYOUT_HINT, th)))
     }
 
-    /// Theme, then the switches; the strip ones only in the split layout,
-    /// which is the only one with a strip.
-    fn header_row(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
+    /// Compact has no bar and no home, so their rows are split only.
+    fn launcher_rows(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
         let split = th.split();
-        let switch = |sw: &'static Switch| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(HEADER_ITEM_GAP))
-                .child(
-                    div()
-                        .text_size(px(th.font_size - 1.0))
-                        .text_color(th.text_secondary)
-                        .child(sw.label),
-                )
-                .child(
-                    controls::toggle(sw.id, self.is_on(sw), th)
-                        .on_click(cx.listener(move |this, _, _, cx| this.settings.flip(sw, cx))),
-                )
-        };
+        let slot = self.bar_slot();
         div()
-            .py(px(HEADER_PADDING_Y))
             .flex()
-            .items_center()
-            .gap(px(HEADER_ROW_GAP))
-            .child(
+            .flex_col()
+            .child(controls::section(LAUNCHER_SECTION, th))
+            .child(controls::row(THEME_LABEL, th).child(self.select_control(
+                "settings-theme",
+                THEMES,
+                self.theme_id(),
+                THEME_KEY,
+                Settings::pick_theme,
+                th,
+                cx,
+            )))
+            .when(split, |el| {
+                el.child(controls::row(BAR_SLOT_LABEL, th).child(self.select_control(
+                    "settings-bar-slot",
+                    BAR_SLOTS,
+                    slot.as_str(),
+                    bar_slot::SLOT_KEY,
+                    Settings::pick_bar_slot,
+                    th,
+                    cx,
+                )))
+            })
+            .when(split && slot == BarSlot::Script, |el| {
+                el.child(self.bar_script_row(th, cx))
+            })
+            .when(split && slot == BarSlot::Pinned, |el| {
+                el.child(self.pinned_row(th, cx))
+            })
+            .child(if split {
+                self.switches_row(&SUPER_ACTIONS, &[&ANIMATIONS], th, cx)
+            } else {
+                self.switches_row(&ANIMATIONS, &[], th, cx)
+            })
+            .child(self.decoration_switches_row(th, cx))
+            .child(controls::divider(th))
+    }
+
+    /// One line: the first in the label column, the rest after it.
+    fn switches_row(
+        &self,
+        first: &'static Switch,
+        rest: &[&'static Switch],
+        th: &Theme,
+        cx: &mut Context<Launcher>,
+    ) -> Div {
+        self.switch_row(first, th, cx)
+            .children(rest.iter().map(|&sw| {
                 div()
+                    .ml(px(SWITCHES_GAP))
                     .flex()
                     .items_center()
-                    .gap(px(HEADER_ITEM_GAP))
-                    .child(
-                        div()
-                            .text_size(px(th.font_size - 1.0))
-                            .text_color(th.text_secondary)
-                            .child("Theme"),
-                    )
-                    .child(self.select_control(
-                        "settings-theme",
-                        THEMES,
-                        self.theme_id(),
-                        THEME_KEY,
-                        Settings::pick_theme,
+                    .gap(px(SWITCH_LABEL_GAP))
+                    .child(controls::label(sw.label, th))
+                    .child(self.switch(sw, th, cx))
+            }))
+    }
+
+    fn decoration_switches_row(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
+        self.switches_row(&ROW_DIGITS, &[&CHRISTMAS], th, cx)
+            .when(self.is_on(&CHRISTMAS), |el| {
+                el.child(
+                    self.select_control(
+                        "settings-snow",
+                        SNOW_AMOUNTS,
+                        self.get(theme::SNOW_AMOUNT_KEY)
+                            .unwrap_or(SNOW_AMOUNTS[0].0),
+                        theme::SNOW_AMOUNT_KEY,
+                        Settings::pick_snow_amount,
                         th,
                         cx,
-                    )),
+                    ),
+                )
+            })
+    }
+
+    /// Removing a pin writes the config at once, as pinning from a row does.
+    fn pinned_row(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
+        let pills: Vec<Div> = crate::barslot::pins()
+            .iter()
+            .enumerate()
+            .map(|(i, pin)| {
+                let id = pin.id.clone();
+                let name = pin.title.clone().unwrap_or_else(|| id.clone());
+                let label = div()
+                    .text_size(px(th.font_size - 1.0))
+                    .child(SharedString::from(name.clone()))
+                    .when(pin.title.is_none(), |el| {
+                        el.text_color(th.text_muted)
+                            .child(format!(" ({PINNED_MISSING})"))
+                    });
+                controls::removable_pill(
+                    ("settings-unpin", i),
+                    label,
+                    th,
+                    cx.listener(move |this, _, _, cx| {
+                        this.toggle_pin(id.clone(), name.clone(), cx)
+                    }),
+                )
+            })
+            .collect();
+        controls::row(PINNED_LABEL, th).child(div().flex().flex_wrap().gap(px(PINNED_GAP)).map(
+            |el| {
+                if pills.is_empty() {
+                    el.child(controls::hint(PINNED_EMPTY, th))
+                } else {
+                    el.children(pills)
+                }
+            },
+        ))
+    }
+
+    /// Read-only: the command is set in the config file.
+    fn bar_script_row(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
+        let command = self.bar_script();
+        if command.is_empty() {
+            return controls::row(BAR_SCRIPT_LABEL, th).child(controls::hint(BAR_SCRIPT_UNSET, th));
+        }
+        let (text, said, failed): (SharedString, bool, bool) =
+            match crate::barslot::script_result(command) {
+                None => (BAR_SCRIPT_PENDING.into(), false, false),
+                Some(Ok(line)) if line.is_empty() => (BAR_SCRIPT_SILENT.into(), false, false),
+                Some(Ok(line)) => (line.into(), true, false),
+                Some(Err(why)) => (why.into(), true, true),
+            };
+        let status = controls::hint(text.clone(), th)
+            .when(failed, |el| el.text_color(th.danger))
+            .id("settings-bar-script-status")
+            .when(said, |el| {
+                let copied = text.to_string();
+                el.cursor_pointer()
+                    .tooltip(controls::tooltip(text))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_text(copied.clone(), BAR_SCRIPT_COPIED.into(), cx);
+                    }))
+            });
+        controls::row(BAR_SCRIPT_LABEL, th)
+            .child(
+                div()
+                    .max_w(px(BAR_SCRIPT_COMMAND_MAX_W))
+                    .flex_shrink_0()
+                    .truncate()
+                    .font_family(th.mono_family.clone())
+                    .text_size(px(th.font_size - 2.0))
+                    .text_color(th.text_secondary)
+                    .child(SharedString::from(command.to_string())),
             )
-            .when(split, |el| el.child(switch(&RUNNING_APPS)))
-            .when(split, |el| el.child(switch(&SUPER_ACTIONS)))
-            .child(switch(&ANIMATIONS))
+            .child(status.flex_1().min_w_0().truncate())
     }
 
     /// A dropdown whose open state is `self.select == Some(key)`; `pick`
@@ -1225,8 +1580,9 @@ mod tests {
     #[test]
     fn tabs_cycle_both_ways() {
         assert_eq!(Tab::Appearance.step(false), Tab::Advanced);
-        assert_eq!(Tab::Shortcuts.step(false), Tab::Appearance);
-        assert_eq!(Tab::Appearance.step(true), Tab::Shortcuts);
+        assert_eq!(Tab::Shortcuts.step(false), Tab::Extend);
+        assert_eq!(Tab::Extend.step(false), Tab::Appearance);
+        assert_eq!(Tab::Appearance.step(true), Tab::Extend);
     }
 
     #[test]
@@ -1236,8 +1592,9 @@ mod tests {
     }
 
     #[test]
-    fn appearance_alone_has_no_footer() {
+    fn appearance_and_extend_have_no_footer() {
         assert!(Tab::Appearance.hint().is_none());
+        assert!(Tab::Extend.hint().is_none());
         assert!(Tab::Advanced.hint().is_some());
         assert!(Tab::Shortcuts.hint().is_some());
     }

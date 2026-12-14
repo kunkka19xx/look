@@ -2,312 +2,468 @@ import Foundation
 
 @_silgen_name("look_search_json")
 nonisolated
-private func look_search_json(_ query: UnsafePointer<CChar>?, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
+    private func look_search_json(_ query: UnsafePointer<CChar>?, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_search_json_compact")
 nonisolated
-private func look_search_json_compact(_ query: UnsafePointer<CChar>?, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
+    private func look_search_json_compact(
+        _ query: UnsafePointer<CChar>?, _ limit: UInt32
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_search_files_json")
 nonisolated
-private func look_search_files_json(_ query: UnsafePointer<CChar>?, _ now: Int64, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
+    private func look_search_files_json(
+        _ query: UnsafePointer<CChar>?, _ now: Int64, _ limit: UInt32
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_record_usage_json")
 nonisolated
-private func look_record_usage_json(_ candidateID: UnsafePointer<CChar>?, _ action: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_record_usage_json(
+        _ candidateID: UnsafePointer<CChar>?, _ action: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_lookbook_preview_json")
+private nonisolated func look_lookbook_preview_json(_ toml: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_lookbook_preview_filled_json")
+private nonisolated func look_lookbook_preview_filled_json(
+    _ fileJSON: UnsafePointer<CChar>?
+) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_lookbook_missing_json")
+private nonisolated func look_lookbook_missing_json(
+    _ programsJSON: UnsafePointer<CChar>?
+) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_lookbook_present_json")
+private nonisolated func look_lookbook_present_json(
+    _ requestJSON: UnsafePointer<CChar>?
+) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_lookbook_install_json")
+private nonisolated func look_lookbook_install_json(
+    _ requestJSON: UnsafePointer<CChar>?
+) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_free_cstring")
 nonisolated
-private func look_free_cstring(_ ptr: UnsafeMutablePointer<CChar>?)
+    private func look_free_cstring(_ ptr: UnsafeMutablePointer<CChar>?)
 
 @_silgen_name("look_connectors_start")
-private nonisolated func look_connectors_start()
+private nonisolated func look_connectors_start(_ appVersion: UnsafePointer<CChar>?)
 
 @_silgen_name("look_connectors_stop")
 private nonisolated func look_connectors_stop()
 
 @_silgen_name("look_reload_config")
 nonisolated
-private func look_reload_config() -> Bool
+    private func look_reload_config() -> Bool
 
 @_silgen_name("look_request_index_refresh")
 nonisolated
-private func look_request_index_refresh() -> Bool
+    private func look_request_index_refresh() -> Bool
 
 @_silgen_name("look_translate_json")
 nonisolated
-private func look_translate_json(_ text: UnsafePointer<CChar>?, _ targetLang: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_translate_json(
+        _ text: UnsafePointer<CChar>?, _ targetLang: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_translate_languages_json")
+nonisolated
+    private func look_translate_languages_json(_ raw: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_fuzzy_score")
 nonisolated
-private func look_fuzzy_score(_ query: UnsafePointer<CChar>?, _ title: UnsafePointer<CChar>?) -> Int64
+    private func look_fuzzy_score(_ query: UnsafePointer<CChar>?, _ title: UnsafePointer<CChar>?) -> Int64
 
 @_silgen_name("look_instant_answer_json")
 nonisolated
-private func look_instant_answer_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_instant_answer_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_is_referent")
 nonisolated
-private func look_ai_is_referent(_ phrase: UnsafePointer<CChar>?) -> Bool
+    private func look_ai_is_referent(_ phrase: UnsafePointer<CChar>?) -> Bool
 
 @_silgen_name("look_search_files_params_json")
 nonisolated
-private func look_search_files_params_json(_ paramsJSON: UnsafePointer<CChar>?, _ now: Int64, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
+    private func look_search_files_params_json(
+        _ paramsJSON: UnsafePointer<CChar>?, _ now: Int64, _ limit: UInt32
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_query_window")
 nonisolated
-private func look_ai_query_window(_ query: UnsafePointer<CChar>?, _ nowEpoch: Int64) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_query_window(_ query: UnsafePointer<CChar>?, _ nowEpoch: Int64) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_day_phrase")
 nonisolated
-private func look_ai_day_phrase(_ phrase: UnsafePointer<CChar>?, _ nowEpoch: Int64) -> Int64
+    private func look_ai_day_phrase(_ phrase: UnsafePointer<CChar>?, _ nowEpoch: Int64) -> Int64
 
 @_silgen_name("look_ai_plan_start")
 nonisolated
-private func look_ai_plan_start(_ host: UnsafePointer<CChar>?, _ model: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?) -> UInt64
+    private func look_ai_plan_start(
+        _ host: UnsafePointer<CChar>?, _ model: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?
+    ) -> UInt64
 
 @_silgen_name("look_ai_plan_poll")
 nonisolated
-private func look_ai_plan_poll(_ id: UInt64) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_plan_poll(_ id: UInt64) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_plan_cancel")
 nonisolated
-private func look_ai_plan_cancel(_ id: UInt64)
+    private func look_ai_plan_cancel(_ id: UInt64)
 
 @_silgen_name("look_ai_warm_planner")
 nonisolated
-private func look_ai_warm_planner(_ host: UnsafePointer<CChar>?, _ model: UnsafePointer<CChar>?)
+    private func look_ai_warm_planner(_ host: UnsafePointer<CChar>?, _ model: UnsafePointer<CChar>?)
 
 @_silgen_name("look_ai_conversations_json")
 nonisolated
-private func look_ai_conversations_json(_ path: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_conversations_json(_ path: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_conversation_upsert")
 nonisolated
-private func look_ai_conversation_upsert(_ path: UnsafePointer<CChar>?, _ json: UnsafePointer<CChar>?) -> Bool
+    private func look_ai_conversation_upsert(_ path: UnsafePointer<CChar>?, _ json: UnsafePointer<CChar>?) -> Bool
 
 @_silgen_name("look_ai_conversation_delete")
 nonisolated
-private func look_ai_conversation_delete(_ path: UnsafePointer<CChar>?, _ id: UnsafePointer<CChar>?) -> Bool
+    private func look_ai_conversation_delete(_ path: UnsafePointer<CChar>?, _ id: UnsafePointer<CChar>?) -> Bool
 
 @_silgen_name("look_ai_resolve")
 nonisolated
-private func look_ai_resolve(_ requestJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_resolve(_ requestJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_load_targets")
 nonisolated
-private func look_ai_load_targets(_ eventsJSON: UnsafePointer<CChar>?, _ remindersJSON: UnsafePointer<CChar>?)
+    private func look_ai_load_targets(_ eventsJSON: UnsafePointer<CChar>?, _ remindersJSON: UnsafePointer<CChar>?)
 
 @_silgen_name("look_ai_memory_context")
 nonisolated
-private func look_ai_memory_context(_ path: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_memory_context(_ path: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_context_window")
 nonisolated
-private func look_ai_context_window(_ textsJSON: UnsafePointer<CChar>?, _ budget: UInt32) -> UInt32
+    private func look_ai_context_window(_ textsJSON: UnsafePointer<CChar>?, _ budget: UInt32) -> UInt32
 
 @_silgen_name("look_ai_parse_explicit")
 nonisolated
-private func look_ai_parse_explicit(_ input: UnsafePointer<CChar>?, _ modelAvailable: Bool) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_parse_explicit(
+        _ input: UnsafePointer<CChar>?, _ modelAvailable: Bool
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_route")
 nonisolated
-private func look_ai_route(_ memoryPath: UnsafePointer<CChar>?, _ input: UnsafePointer<CChar>?, _ modelAvailable: Bool, _ now: Int64) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_route(
+        _ memoryPath: UnsafePointer<CChar>?, _ input: UnsafePointer<CChar>?, _ modelAvailable: Bool, _ now: Int64
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_meeting_join_query_json")
 nonisolated
-private func look_meeting_join_query_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_meeting_join_query_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_call_query_json")
 nonisolated
-private func look_call_query_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_call_query_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_call_url")
 nonisolated
-private func look_call_url(_ modality: UnsafePointer<CChar>?, _ handle: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_call_url(
+        _ modality: UnsafePointer<CChar>?, _ handle: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_call_default_modality")
 nonisolated
-private func look_call_default_modality() -> UnsafeMutablePointer<CChar>?
+    private func look_call_default_modality() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_meeting_outcome_json")
 nonisolated
-private func look_meeting_outcome_json(_ eventsJSON: UnsafePointer<CChar>?, _ now: Int64, _ name: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_meeting_outcome_json(
+        _ eventsJSON: UnsafePointer<CChar>?, _ now: Int64, _ name: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_chat_start")
 nonisolated
-private func look_ai_chat_start(_ host: UnsafePointer<CChar>?, _ model: UnsafePointer<CChar>?, _ messagesJSON: UnsafePointer<CChar>?, _ optionsJSON: UnsafePointer<CChar>?) -> UInt64
+    private func look_ai_chat_start(
+        _ host: UnsafePointer<CChar>?, _ model: UnsafePointer<CChar>?, _ messagesJSON: UnsafePointer<CChar>?,
+        _ optionsJSON: UnsafePointer<CChar>?
+    ) -> UInt64
 
 @_silgen_name("look_ai_chat_poll")
 nonisolated
-private func look_ai_chat_poll(_ id: UInt64) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_chat_poll(_ id: UInt64) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_ai_chat_cancel")
 nonisolated
-private func look_ai_chat_cancel(_ id: UInt64)
+    private func look_ai_chat_cancel(_ id: UInt64)
 
 @_silgen_name("look_ai_future_leaning")
 nonisolated
-private func look_ai_future_leaning(_ phrase: UnsafePointer<CChar>?, _ resolvedEpoch: Int64, _ nowEpoch: Int64) -> Int64
+    private func look_ai_future_leaning(
+        _ phrase: UnsafePointer<CChar>?, _ resolvedEpoch: Int64, _ nowEpoch: Int64
+    ) -> Int64
 
 @_silgen_name("look_ai_markdown_segments_json")
 nonisolated
-private func look_ai_markdown_segments_json(_ text: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_ai_markdown_segments_json(_ text: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_plan_verb_json")
+nonisolated
+    private func look_plan_verb_json(
+        _ blockID: UnsafePointer<CChar>?, _ candidateID: UnsafePointer<CChar>?, _ rowID: UnsafePointer<CChar>?,
+        _ rowTitle: UnsafePointer<CChar>?,
+        _ rowPath: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_control_json")
+nonisolated
+    private func look_control_json(_ actionID: UnsafePointer<CChar>?, _ press: Bool) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_run_verb_json")
+nonisolated
+    private func look_run_verb_json(
+        _ candidateID: UnsafePointer<CChar>?, _ plan: UInt64
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_markdown_blocks_json")
 nonisolated
-private func look_markdown_blocks_json(_ text: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_markdown_blocks_json(_ text: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_instant_has_match")
 nonisolated
-private func look_instant_has_match(_ query: UnsafePointer<CChar>?) -> Bool
+    private func look_instant_has_match(_ query: UnsafePointer<CChar>?) -> Bool
 
 @_silgen_name("look_calc_eval_json")
 nonisolated
-private func look_calc_eval_json(_ expr: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_calc_eval_json(_ expr: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_calc_inline_json")
 nonisolated
-private func look_calc_inline_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_calc_inline_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_web_suggestions_json")
 nonisolated
-private func look_web_suggestions_json(_ query: UnsafePointer<CChar>?, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
+    private func look_web_suggestions_json(
+        _ query: UnsafePointer<CChar>?, _ limit: UInt32
+    ) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_web_search_url")
+nonisolated
+private func look_web_search_url(
+    _ value: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?
+) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_web_search_is_valid")
+nonisolated
+private func look_web_search_is_valid(_ value: UnsafePointer<CChar>?) -> Bool
 
 @_silgen_name("look_duckduckgo_answer_json")
 nonisolated
-private func look_duckduckgo_answer_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_duckduckgo_answer_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_wikipedia_answer_json")
 nonisolated
-private func look_wikipedia_answer_json(_ searchTerm: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_wikipedia_answer_json(_ searchTerm: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_classify_url_json")
 nonisolated
-private func look_classify_url_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_classify_url_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_record_url_hit")
 nonisolated
-private func look_record_url_hit(_ url: UnsafePointer<CChar>?) -> Bool
+    private func look_record_url_hit(_ url: UnsafePointer<CChar>?) -> Bool
 
 @_silgen_name("look_recent_urls_json")
 nonisolated
-private func look_recent_urls_json(_ query: UnsafePointer<CChar>?, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
+    private func look_recent_urls_json(_ query: UnsafePointer<CChar>?, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_clipboard_record")
 nonisolated
-private func look_clipboard_record(_ content: UnsafePointer<CChar>?, _ appBundleID: UnsafePointer<CChar>?) -> Int64
+    private func look_clipboard_record(_ content: UnsafePointer<CChar>?, _ appBundleID: UnsafePointer<CChar>?) -> Int64
 
 @_silgen_name("look_clipboard_record_image")
 nonisolated
-private func look_clipboard_record_image(_ label: UnsafePointer<CChar>?, _ imageHash: UnsafePointer<CChar>?, _ appBundleID: UnsafePointer<CChar>?) -> Int64
+    private func look_clipboard_record_image(
+        _ label: UnsafePointer<CChar>?, _ imageHash: UnsafePointer<CChar>?, _ appBundleID: UnsafePointer<CChar>?
+    ) -> Int64
 
 @_silgen_name("look_clipboard_images_dir")
 nonisolated
-private func look_clipboard_images_dir() -> UnsafeMutablePointer<CChar>?
+    private func look_clipboard_images_dir() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_clipboard_list_json")
 nonisolated
-private func look_clipboard_list_json(_ kind: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?, _ limit: UInt32) -> UnsafeMutablePointer<CChar>?
+    private func look_clipboard_list_json(
+        _ kind: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?, _ limit: UInt32
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_clipboard_delete")
 nonisolated
-private func look_clipboard_delete(_ id: Int64) -> Bool
+    private func look_clipboard_delete(_ id: Int64) -> Bool
 
 @_silgen_name("look_clipboard_clear")
 nonisolated
-private func look_clipboard_clear() -> UInt32
+    private func look_clipboard_clear() -> UInt32
 
 @_silgen_name("look_qactions_json")
 nonisolated
-private func look_qactions_json(_ resultID: UnsafePointer<CChar>?, _ kind: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_qactions_json(
+        _ resultID: UnsafePointer<CChar>?, _ kind: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_quick_actions_launchpad_json")
 nonisolated
-private func look_quick_actions_launchpad_json() -> UnsafeMutablePointer<CChar>?
+    private func look_quick_actions_launchpad_json() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_launchpad_warnings_json")
 nonisolated
-private func look_launchpad_warnings_json() -> UnsafeMutablePointer<CChar>?
+    private func look_launchpad_warnings_json() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_launchpad_tile_values_json")
 nonisolated
-private func look_launchpad_tile_values_json() -> UnsafeMutablePointer<CChar>?
+    private func look_launchpad_tile_values_json() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_launchpad_refresh_tiles_json")
 nonisolated
-private func look_launchpad_refresh_tiles_json() -> UnsafeMutablePointer<CChar>?
+    private func look_launchpad_refresh_tiles_json() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_launchpad_press_tile_json")
 nonisolated
-private func look_launchpad_press_tile_json(_ name: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_launchpad_press_tile_json(_ name: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_definitional_entity_json")
 nonisolated
-private func look_definitional_entity_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_definitional_entity_json(_ query: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_todo_list_json")
 nonisolated
-private func look_todo_list_json() -> UnsafeMutablePointer<CChar>?
+    private func look_todo_list_json() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_todo_save_json")
 nonisolated
-private func look_todo_save_json(_ json: UnsafePointer<CChar>?) -> Bool
+    private func look_todo_save_json(_ json: UnsafePointer<CChar>?) -> Bool
 
 @_silgen_name("look_launcher_hotkey_json")
 nonisolated
-private func look_launcher_hotkey_json() -> UnsafeMutablePointer<CChar>?
+    private func look_launcher_hotkey_json() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_hotkey_check_local_json")
 nonisolated
-private func look_hotkey_check_local_json(_ spec: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_hotkey_check_local_json(_ spec: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_hotkey_check_json")
 nonisolated
-private func look_hotkey_check_json(_ spec: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_hotkey_check_json(_ spec: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_bar_config_json")
+nonisolated
+    private func look_bar_config_json(_ entriesJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_bar_max_pinned")
+nonisolated
+    private func look_bar_max_pinned() -> Int
+
+@_silgen_name("look_bar_pins_json")
+nonisolated
+    private func look_bar_pins_json(_ idsJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_bar_script_line_json")
+nonisolated
+    private func look_bar_script_line_json(_ command: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_lunar_date_json")
 nonisolated
-private func look_lunar_date_json(_ year: Int64, _ month: Int64, _ day: Int64, _ tz: Double) -> UnsafeMutablePointer<CChar>?
+    private func look_lunar_date_json(
+        _ year: Int64, _ month: Int64, _ day: Int64, _ tz: Double
+    ) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_snow_max_flakes")
+nonisolated
+    private func look_snow_max_flakes() -> Int
+
+@_silgen_name("look_snow_frame")
+nonisolated
+    private func look_snow_frame(
+        _ width: Double, _ height: Double, _ seconds: Double, _ amount: Double, _ out: UnsafeMutablePointer<Float>?,
+        _ capacity: Int
+    ) -> Int
+
+@_silgen_name("look_bokeh_max_glows")
+nonisolated
+    private func look_bokeh_max_glows() -> Int
+
+@_silgen_name("look_bokeh_frame")
+nonisolated
+    private func look_bokeh_frame(
+        _ width: Double, _ height: Double, _ seconds: Double, _ out: UnsafeMutablePointer<Float>?, _ capacity: Int
+    ) -> Int
 
 @_silgen_name("look_refresh_run_blocks_json")
 nonisolated
-private func look_refresh_run_blocks_json() -> UnsafeMutablePointer<CChar>?
+    private func look_refresh_run_blocks_json() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_source_preview_json")
 nonisolated
-private func look_source_preview_json(_ candidateID: UnsafePointer<CChar>?, _ rowID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?, _ rowPath: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_source_preview_json(
+        _ candidateID: UnsafePointer<CChar>?, _ rowID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?,
+        _ rowPath: UnsafePointer<CChar>?,
+        _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_installed_json")
 private nonisolated func look_installed_json() -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_source_blocks_json")
 nonisolated
-private func look_source_blocks_json() -> UnsafeMutablePointer<CChar>?
+    private func look_source_blocks_json() -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_source_set_enabled_json")
+private nonisolated func look_source_set_enabled_json(
+    _ file: UnsafePointer<CChar>?, _ enabled: Bool
+) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_source_rows_json")
 nonisolated
-private func look_source_rows_json(_ blockID: UnsafePointer<CChar>?, _ parentCandidateID: UnsafePointer<CChar>?, _ parentTitle: UnsafePointer<CChar>?, _ parentPath: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_source_rows_json(
+        _ blockID: UnsafePointer<CChar>?, _ parentCandidateID: UnsafePointer<CChar>?,
+        _ parentTitle: UnsafePointer<CChar>?, _ parentPath: UnsafePointer<CChar>?,
+        _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_source_block_json")
 nonisolated
-private func look_source_block_json(_ candidateID: UnsafePointer<CChar>?, _ rowID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?, _ rowPath: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_source_block_json(
+        _ candidateID: UnsafePointer<CChar>?, _ rowID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?,
+        _ rowPath: UnsafePointer<CChar>?,
+        _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_perform_block_json")
 nonisolated
-private func look_perform_block_json(_ blockID: UnsafePointer<CChar>?, _ rowID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?, _ rowPath: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?, _ asTarget: Bool) -> UnsafeMutablePointer<CChar>?
+    private func look_perform_block_json(
+        _ blockID: UnsafePointer<CChar>?, _ rowID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?,
+        _ rowPath: UnsafePointer<CChar>?,
+        _ query: UnsafePointer<CChar>?, _ ancestorsJSON: UnsafePointer<CChar>?, _ asTarget: Bool
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_tool_action_json")
 nonisolated
-private func look_tool_action_json(_ action: UnsafePointer<CChar>?, _ candidateID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?, _ path: UnsafePointer<CChar>?, _ isDir: Bool, _ ancestorsJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_tool_action_json(
+        _ action: UnsafePointer<CChar>?, _ candidateID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?,
+        _ path: UnsafePointer<CChar>?, _ isDir: Bool,
+        _ ancestorsJSON: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_perform_tool_action_json")
 nonisolated
-private func look_perform_tool_action_json(_ action: UnsafePointer<CChar>?, _ candidateID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?, _ path: UnsafePointer<CChar>?, _ isDir: Bool, _ ancestorsJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_perform_tool_action_json(
+        _ action: UnsafePointer<CChar>?, _ candidateID: UnsafePointer<CChar>?, _ rowTitle: UnsafePointer<CChar>?,
+        _ path: UnsafePointer<CChar>?, _ isDir: Bool,
+        _ ancestorsJSON: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_netspeed_run_json")
 nonisolated
-private func look_netspeed_run_json() -> UnsafeMutablePointer<CChar>?
+    private func look_netspeed_run_json() -> UnsafeMutablePointer<CChar>?
 
 /// One measurement from the shared `core/netspeed` crate. The display strings
 /// are formatted in core so every shell prints the same text.
@@ -354,6 +510,19 @@ nonisolated struct LunarDate: Decodable {
     let month: Int
     let year: Int
     let leap: Bool
+}
+
+/// A `core/snow` flake in points from the top-left; a crystal is a glyph
+/// `radius * 2` tall, its index into the core's `CRYSTALS`.
+nonisolated struct Snowflake {
+    let x, y, radius, alpha: Double
+    let crystal: Int?
+}
+
+/// A `core/snow` light: `alpha` at its centre, fading out at its radius.
+nonisolated struct BokehGlow {
+    let center: CGPoint
+    let radius, red, green, blue, alpha: Double
 }
 
 /// The six strings every row-scoped export takes, held as C pointers for one
@@ -638,7 +807,7 @@ final class EngineBridge: @unchecked Sendable {
     /// call repeatedly: a reload is how a manifest installed since launch is
     /// noticed. Spawns processes, so call it off the main thread.
     nonisolated func startConnectors() {
-        look_connectors_start()
+        (AppVersion.short ?? "").withCString { look_connectors_start($0) }
     }
 
     /// Ends them. Their rows stay cached, so the next launch shows what they
@@ -691,6 +860,24 @@ final class EngineBridge: @unchecked Sendable {
         return try? JSONDecoder().decode(T.self, from: Data(String(cString: ptr).utf8))
     }
 
+    nonisolated static let maxPinnedApps = look_bar_max_pinned()
+
+    nonisolated func barConfig(entries: [String: String]) -> BarConfig? {
+        encode(entries).flatMap { json in Self.decodeOwnedJSON(json.withCString { look_bar_config_json($0) }) }
+    }
+
+    nonisolated func barPins(ids: [String]) -> [BarPin] {
+        encode(ids).flatMap { json in Self.decodeOwnedJSON(json.withCString { look_bar_pins_json($0) }) } ?? []
+    }
+
+    /// Blocks for up to the script timeout.
+    nonisolated func barScriptLine(_ command: String) -> BarScriptOutcome {
+        Self.decodeOwnedJSON(command.withCString { look_bar_script_line_json($0) })
+            ?? BarScriptOutcome(line: nil, error: Self.noAnswer)
+    }
+
+    private nonisolated static let noAnswer = "no answer from the core"
+
     /// Lunar date from the shared core. `tzHours` is the viewer's UTC offset,
     /// which selects the calendar variant (7 = Vietnamese, 8 = Chinese).
     nonisolated func lunarDate(year: Int, month: Int, day: Int, tzHours: Double) -> LunarDate? {
@@ -700,6 +887,56 @@ final class EngineBridge: @unchecked Sendable {
         defer { look_free_cstring(ptr) }
         guard let data = String(cString: ptr).data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(LunarDate.self, from: data)
+    }
+
+    /// Record widths of `look_snow_frame` and `look_bokeh_frame`.
+    private nonisolated static let flakeFloats = 5
+    private nonisolated static let glowFloats = 7
+    private nonisolated static let flakeCapacity = look_snow_max_flakes() * flakeFloats
+    private nonisolated static let glowCapacity = look_bokeh_max_glows() * glowFloats
+
+    /// Every flake at `seconds`, `amount` times the default snow.
+    nonisolated func forEachSnowflake(
+        width: Double, height: Double, seconds: Double, amount: Double, _ body: (Snowflake) -> Void
+    ) {
+        Self.records(capacity: Self.flakeCapacity, floats: Self.flakeFloats) {
+            look_snow_frame(width, height, seconds, amount, $0, $1)
+        } each: { value in
+            let crystal = value(4)
+            body(
+                Snowflake(
+                    x: value(0), y: value(1), radius: value(2), alpha: value(3),
+                    crystal: crystal < 0 ? nil : Int(crystal)))
+        }
+    }
+
+    /// Every bokeh glow at `seconds`, each light as its halo then its core.
+    nonisolated func forEachBokehGlow(
+        width: Double, height: Double, seconds: Double, _ body: (BokehGlow) -> Void
+    ) {
+        Self.records(capacity: Self.glowCapacity, floats: Self.glowFloats) {
+            look_bokeh_frame(width, height, seconds, $0, $1)
+        } each: { value in
+            body(
+                BokehGlow(
+                    center: CGPoint(x: value(0), y: value(1)), radius: value(2),
+                    red: value(3), green: value(4), blue: value(5), alpha: value(6)))
+        }
+    }
+
+    /// Lets `write` fill a stack buffer, then hands on each `floats`-wide
+    /// record as a reader of its values. Runs once per drawn frame.
+    private nonisolated static func records(
+        capacity: Int,
+        floats: Int,
+        write: (UnsafeMutablePointer<Float>?, Int) -> Int,
+        each: ((Int) -> Double) -> Void
+    ) {
+        withUnsafeTemporaryAllocation(of: Float.self, capacity: capacity) { buffer in
+            for index in 0..<write(buffer.baseAddress, buffer.count) {
+                each { Double(buffer[index * floats + $0]) }
+            }
+        }
     }
 
     /// Runs the shared core speed test. Blocks for 15 seconds and up, so call it
@@ -749,6 +986,27 @@ final class EngineBridge: @unchecked Sendable {
         return try? JSONDecoder().decode(TranslationResult.self, from: data)
     }
 
+    /// The validated target languages parsed from a raw `translate_languages`
+    /// value, in the configured order; the table and fallback live in
+    /// `look_answers`. Empty only if the bridge call itself fails.
+    nonisolated func translateLanguages(rawConfig: String) -> [TranslateLanguage] {
+        let result = rawConfig.withCString { look_translate_languages_json($0) }
+
+        guard let result else {
+            return []
+        }
+
+        defer {
+            look_free_cstring(result)
+        }
+
+        guard let data = String(cString: result).data(using: .utf8) else {
+            return []
+        }
+
+        return (try? JSONDecoder().decode([TranslateLanguage].self, from: data)) ?? []
+    }
+
     /// Shared `core/matching` fuzzy score for `query` vs `title` (identical
     /// ranking to linows), or nil on no match. Both sides must be pre-lowercased
     /// by the caller (the scorer is case-sensitive). Cheap - safe while typing.
@@ -793,7 +1051,8 @@ final class EngineBridge: @unchecked Sendable {
         return (
             Date(timeIntervalSince1970: TimeInterval(window.start)),
             Date(timeIntervalSince1970: TimeInterval(window.end)),
-            window.label)
+            window.label
+        )
     }
 
     /// One line of a planning session poll: pending until `done`, then the
@@ -908,7 +1167,9 @@ final class EngineBridge: @unchecked Sendable {
 
     /// The explicit `>verb title @ when` parser (Rust core). Nil = natural
     /// language, deferred to the model.
-    nonisolated func aiParseExplicit(_ input: String, modelAvailable: Bool) -> (toolID: String, params: [String: String])? {
+    nonisolated func aiParseExplicit(
+        _ input: String, modelAvailable: Bool
+    ) -> (toolID: String, params: [String: String])? {
         struct RawCall: Decodable {
             let tool: String
             let params: [String: String]
@@ -1017,6 +1278,50 @@ final class EngineBridge: @unchecked Sendable {
         return segments
     }
 
+    /// Asks the connector that owns the row what the verb would do. Spawns no
+    /// process but waits on one, so call it off the main thread.
+    nonisolated func planVerb(
+        blockID: String, candidateID: String, row: RowRef, query: String, ancestorsJSON: String
+    ) -> VerbPlan? {
+        let ptr = blockID.withCString { block in
+            candidateID.withCString { candidate in
+                row.id.withCString { id in
+                    row.title.withCString { title in
+                        row.path.withCString { path in
+                            query.withCString { query in
+                                ancestorsJSON.withCString { ancestors in
+                                    look_plan_verb_json(
+                                        block, candidate, id, title, path, query, ancestors)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        guard let ptr else { return nil }
+        defer { look_free_cstring(ptr) }
+        guard let data = String(cString: ptr).data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(VerbPlan.self, from: data)
+    }
+
+    /// Reads a declared control, or presses it and reads where it ended up.
+    /// Waits on a connector, so call it off the main thread.
+    nonisolated func control(actionID: String, press: Bool) -> ControlState? {
+        guard let ptr = actionID.withCString({ look_control_json($0, press) }) else { return nil }
+        defer { look_free_cstring(ptr) }
+        guard let data = String(cString: ptr).data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(ControlState.self, from: data)
+    }
+
+    /// Runs a plan the user confirmed.
+    nonisolated func runVerb(candidateID: String, plan: UInt64) -> VerbRun? {
+        guard let ptr = candidateID.withCString({ look_run_verb_json($0, plan) }) else { return nil }
+        defer { look_free_cstring(ptr) }
+        guard let data = String(cString: ptr).data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(VerbRun.self, from: data)
+    }
+
     /// Markdown as blocks, frontmatter already dropped. Rust core
     /// (core/markdown), so the shells agree on what a heading is.
     nonisolated func markdownBlocks(_ text: String) -> [MarkdownBlock] {
@@ -1035,7 +1340,7 @@ final class EngineBridge: @unchecked Sendable {
                 look_fuzzy_score(queryCstr, titleCstr)
             }
         }
-        return score == Int64.min ? nil : Int(score) // Int64.min = NO_MATCH sentinel
+        return score == Int64.min ? nil : Int(score)  // Int64.min = NO_MATCH sentinel
     }
 
     /// Network-free gate: whether `query` matches a shared instant-answer
@@ -1093,6 +1398,23 @@ final class EngineBridge: @unchecked Sendable {
             let list = try? JSONDecoder().decode([String].self, from: data)
         else { return [] }
         return list
+    }
+
+    /// The URL for a web search of `query` on the `web_search_engine` value.
+    /// Google when the core refuses `value`; nil when the query is blank.
+    /// Shares the core's URL builder and encoding with linows.
+    nonisolated func webSearchURL(value: String, query: String) -> URL? {
+        let ptr = value.withCString { valueC in
+            query.withCString { look_web_search_url(valueC, $0) }
+        }
+        guard let ptr else { return nil }
+        defer { look_free_cstring(ptr) }
+        return URL(string: String(cString: ptr))
+    }
+
+    /// Whether the core accepts `value` as a `web_search_engine`.
+    nonisolated func isValidWebSearch(_ value: String) -> Bool {
+        value.withCString { look_web_search_is_valid($0) }
     }
 
     /// Classifies `query` as a URL, or nil to leave it as a search term.
@@ -1189,7 +1511,7 @@ final class EngineBridge: @unchecked Sendable {
         }
         defer { look_free_cstring(ptr) }
         guard let data = String(cString: ptr).data(using: .utf8),
-              let outcome = try? JSONDecoder().decode(RunBlockRefreshOutcome.self, from: data)
+            let outcome = try? JSONDecoder().decode(RunBlockRefreshOutcome.self, from: data)
         else {
             return RunBlockRefreshOutcome(refreshed: 0, errors: [])
         }
@@ -1225,6 +1547,65 @@ final class EngineBridge: @unchecked Sendable {
         return try? decoder.decode(Inventory.self, from: data)
     }
 
+    /// Turns every block declared in `file` on or off, by writing `enabled`
+    /// into the declaration. A reload is what makes it take effect.
+    nonisolated func setSourceEnabled(file: String, _ enabled: Bool) -> SourceSwitch? {
+        decode(file.withCString { look_source_set_enabled_json($0, enabled) })
+    }
+
+    /// What a lookbook entry's TOML declares and what it would need on this
+    /// machine, before a byte of it is written. The same check the Extend
+    /// screen runs on an installed block, so a card cannot promise one thing
+    /// and the screen then say another.
+    nonisolated func lookbookPreview(toml: String) -> LookbookPreview? {
+        decode(toml.withCString { look_lookbook_preview_json($0) })
+    }
+
+    /// The same for a declaration whose answers are chosen, so the sheet can
+    /// show what Install would land rather than what the author shipped.
+    nonisolated func lookbookPreviewFilled(_ file: LookbookInstall.NamedFile) -> LookbookPreview? {
+        guard let json = encode(file) else { return nil }
+        return decode(json.withCString { look_lookbook_preview_filled_json($0) })
+    }
+
+    /// Which of a catalog entry's `requires` are not installed here. These
+    /// have no block behind them: whatever runs them is inside a helper
+    /// script, so only the entry knows to ask.
+    nonisolated func lookbookMissing(programs: [String]) -> [String] {
+        guard let json = encode(programs) else { return [] }
+        return decode(json.withCString { look_lookbook_missing_json($0) }) ?? []
+    }
+
+    /// Which of an entry's files are already on disk. Asked before writing,
+    /// because one of them may be the copy somebody edited, and the sheet
+    /// cannot see `~/.look/bin` any other way.
+    nonisolated func lookbookPresent(_ request: LookbookPresent.Request) -> LookbookPresent? {
+        guard let json = encode(request) else { return nil }
+        return decode(json.withCString { look_lookbook_present_json($0) })
+    }
+
+    /// Writes a fetched entry into `~/.look/sources` and `~/.look/bin`.
+    nonisolated func lookbookInstall(_ request: LookbookInstall) -> LookbookInstalled? {
+        guard let json = encode(request) else { return nil }
+        return decode(json.withCString { look_lookbook_install_json($0) })
+    }
+
+    /// The shape every call above shares: take ownership of the C string,
+    /// free it however this returns, decode snake_case like the rest.
+    private nonisolated func decode<T: Decodable>(_ ptr: UnsafeMutablePointer<CChar>?) -> T? {
+        guard let ptr else { return nil }
+        defer { look_free_cstring(ptr) }
+        guard let data = String(cString: ptr).data(using: .utf8) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try? decoder.decode(T.self, from: data)
+    }
+
+    private nonisolated func encode<T: Encodable>(_ value: T) -> String? {
+        guard let data = try? JSONEncoder().encode(value) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     /// Every declared block, for the row-icon cache. Reads the sources
     /// directory, so call it off the main thread.
     nonisolated func sourceBlocks() -> [SourceBlockSummary] {
@@ -1255,7 +1636,7 @@ final class EngineBridge: @unchecked Sendable {
         guard let ptr else {
             return PerformBlockOutcome(
                 performed: 0, errors: ["the core did not answer"], producesRows: false,
-                opensPath: false)
+                pressesControl: false, opensPath: false)
         }
         defer { look_free_cstring(ptr) }
         // The core sends snake_case, so `produces_rows` only reaches
@@ -1263,11 +1644,11 @@ final class EngineBridge: @unchecked Sendable {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let data = String(cString: ptr).data(using: .utf8),
-              let outcome = try? decoder.decode(PerformBlockOutcome.self, from: data)
+            let outcome = try? decoder.decode(PerformBlockOutcome.self, from: data)
         else {
             return PerformBlockOutcome(
                 performed: 0, errors: ["the core's answer could not be read"],
-                producesRows: false, opensPath: false)
+                producesRows: false, pressesControl: false, opensPath: false)
         }
         return outcome
     }
@@ -1529,6 +1910,13 @@ nonisolated struct TranslationResult: Decodable {
     let error: BridgeError?
 }
 
+/// Wire shape of `look_answers::TranslateLanguage`: a validated target
+/// language's lowercase code and display label.
+nonisolated struct TranslateLanguage: Decodable {
+    let code: String
+    let label: String
+}
+
 /// Wire shape of `look_answers::UrlMatch`: the resolved openable URL and how
 /// certain the classification is. `tier` decodes the lowercased Rust enum
 /// (`structural` / `barehost`).
@@ -1576,7 +1964,7 @@ nonisolated struct ToolAction: Decodable {
 }
 
 /// The row a block's placeholders expand against. One struct because the three
-/// always travel together, mirroring `RowArgs` on the Tauri side - and because
+/// always travel together, mirroring `RowArgs` on the linows side - and because
 /// they used to be three defaulted parameters, which let a call site drop the
 /// row and render `shortcuts run ''` while Enter still ran the real command.
 nonisolated struct RowRef {
@@ -1626,8 +2014,32 @@ nonisolated struct SourceBlockTarget: Decodable, Identifiable {
     let name: String
     let icon: String?
     let performs: Bool
+    /// A connector works out what this verb would do, so the question comes
+    /// from it rather than from a declared string.
+    let plans: Bool
     /// Already expanded against the row, so it names what will actually happen.
     let confirm: String?
+}
+
+/// What a verb would do, for the question the user confirms.
+nonisolated struct VerbPlan: Decodable {
+    let plan: UInt64
+    let title: String
+    let detail: String?
+    let error: String?
+}
+
+/// Where a declared control stands, or why it could not be read.
+nonisolated struct ControlState: Decodable {
+    let on: Bool
+    let error: String?
+}
+
+/// How running a confirmed plan went.
+nonisolated struct VerbRun: Decodable {
+    let ok: Bool
+    let summary: String?
+    let error: String?
 }
 
 /// A declared block as the row layer needs it: what to call it and what icon it
@@ -1659,11 +2071,29 @@ nonisolated struct MarkdownBlock: Decodable, Equatable {
     let text: String?
 }
 
+/// What turning a declaration off did, or why it did nothing.
+nonisolated struct SourceSwitch: Decodable {
+    let changed: Bool
+    let problems: [String]
+}
+
 /// A file that declared something Look could not use.
 nonisolated struct Reported: Decodable, Identifiable {
     let file: String
     let message: String
     var id: String { "\(file)\u{1}\(message)" }
+}
+
+/// Something to change in a declaration before the block works on this
+/// machine. Not a `Reported` problem: the file is valid, it just names a folder
+/// or a program that is not here, which is what a copied example gets wrong.
+nonisolated struct Needed: Decodable, Identifiable {
+    /// The key to change: a producer key, `cwd`, `preview`, or a verb.
+    let key: String
+    /// The declared value as written in the file.
+    let value: String
+    let message: String
+    var id: String { "\(key)\u{1}\(value)\u{1}\(message)" }
 }
 
 /// One declared block as the Extend screen lists it.
@@ -1679,6 +2109,82 @@ nonisolated struct InstalledBlock: Decodable, Identifiable {
     let fromApp: Bool
     /// Only meaningful for `connect`: whether its process is up.
     let running: Bool
+    /// What to change before this block works here. Empty is the normal case.
+    let needs: [Needed]
+    /// This connector's recent trouble, oldest first. The only place it is
+    /// visible without a terminal.
+    let log: [String]
+}
+
+/// What a lookbook entry would add, read without installing it.
+nonisolated struct LookbookPreview: Decodable {
+    let blocks: [LookbookPreviewBlock]
+    /// What the example asks the installer for, in the order declared.
+    let fields: [LookbookField]
+    /// Parts of the file that did not parse. The rest still previews.
+    let problems: [String]
+}
+
+/// One value the example asks for, declared by whoever wrote it.
+///
+/// This is how the form reaches what the check cannot see: `vault=look` is a
+/// perfectly good string that happens to name somebody else's vault.
+nonisolated struct LookbookField: Decodable, Identifiable {
+    let label: String
+    /// `folder`, `file`, `text` or `choice`.
+    let kind: String
+    let note: String?
+    let options: [String]
+    /// What the author wrote, which the control starts on.
+    let current: String?
+    var id: String { label }
+}
+
+nonisolated struct LookbookPreviewBlock: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let icon: String?
+    /// `do`, `dir`, `file`, `run`, `connect` or `ask`.
+    let kind: String
+    let needs: [Needed]
+}
+
+/// Files the catalog fetched, ready to write.
+nonisolated struct LookbookInstall: Encodable {
+    let declarations: [NamedFile]
+    /// Helper scripts. A `run` block pointing at one installs into a row that
+    /// does nothing without it.
+    let scripts: [NamedFile]
+
+    struct NamedFile: Encodable {
+        let name: String
+        let contents: String
+        /// Answers to this file's fields, in the order declared. The engine
+        /// decides which bytes they replace, so nothing here builds TOML.
+        var answers: [String?] = []
+    }
+}
+
+/// What an install would land on top of.
+nonisolated struct LookbookPresent: Decodable {
+    let declarations: [String]
+    let scripts: [String]
+
+    struct Request: Encodable {
+        let declarations: [String]
+        let scripts: [String]
+    }
+
+    /// Everything it would replace, in the order a sentence wants them.
+    var all: [String] { declarations + scripts }
+}
+
+nonisolated struct LookbookInstalled: Decodable {
+    let written: [String]
+    /// Paths that already held something, one of which may be a file the user
+    /// had edited.
+    let replaced: [String]
+    let problems: [String]
 }
 
 nonisolated struct SourceBlockSummary: Decodable {
@@ -1758,6 +2264,8 @@ nonisolated struct PerformBlockOutcome: Decodable {
     /// The target lists rows to pick from rather than steps to run. An explicit
     /// flag, because "nothing performed" is also what a failure looks like.
     let producesRows: Bool
+    /// The block supplies a control and nothing else, so Enter presses it.
+    let pressesControl: Bool
     /// Nothing declared and the row has a path, so it opens like any file. The
     /// core decides this, not the row's kind.
     let opensPath: Bool

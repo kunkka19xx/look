@@ -1,36 +1,31 @@
 //! The Advanced tab: web answers, the background picture, indexing, logs,
-//! startup, the config file, and the behind-window frost on Linux. The
-//! webview's WebKitGTK switches (GPU compositing, blur fallback) have no
-//! meaning on this shell and are not here.
+//! startup, the config file, and the behind-window frost on Linux.
 
 use std::path::PathBuf;
 
 use super::{Field, FieldKind, Settings, Slider, Slot, Switch, unit};
 use crate::answers;
-use crate::banner;
 use crate::commands::KeyOutcome;
 use crate::config_list;
 use crate::controls::{self, Option_, Range};
 use crate::elide::middle_elided;
 use crate::launcher::Launcher;
-use crate::launchpad::Tone;
 use crate::pick;
 use crate::search::{Changed, input_for, search_field};
 use crate::theme::{self, BgLayout, Theme};
 use crate::update::Update;
 use gpui::prelude::*;
-use gpui::{Context, Div, FontWeight, div, px};
+use gpui::{Context, Div, FontWeight, Stateful, div, px};
 use linows_backend::look_engine::config::{ExtraRootProblem, RuntimeConfig};
+use linows_backend::look_storage::{SearchEngine, WebSearchTarget, parse_web_search};
+use linows_backend::weburl;
 
 const NUMBER_BOX_W: f32 = 80.0;
 const ABOUT_PADDING_BOTTOM: f32 = 6.0;
 const DIR_GAP_X: f32 = 6.0;
-const DIR_GAP_Y: f32 = 4.0;
 const DIR_PADDING_X: f32 = 8.0;
 const DIR_PADDING_Y: f32 = 3.0;
-const DIR_REMOVE: &str = "\u{2715}";
-const DIR_REMOVE_PADDING_X: f32 = 6.0;
-const DIR_REMOVE_PADDING_Y: f32 = 2.0;
+const DIR_GAP_Y: f32 = 4.0;
 const DIR_LIST_MAX_W: f32 = 520.0;
 const BUTTON_GAP: f32 = 8.0;
 const NO_BG_IMAGE: &str = "No background image";
@@ -38,10 +33,9 @@ const CHOOSE_BG: &str = "Choose Background Image";
 const CLEAR_BG: &str = "Clear";
 const BG_PROMPT: &str = "Choose";
 const DIR_PROMPT: &str = "Add";
-const NO_PICKER: &str = "No file dialog";
 const FRESH_CONFIG: &str = "Create Fresh Config";
 const FRESH_CONFIG_HINT: &str = "Regenerate a fresh default config file";
-const AI_HINT: &str = "Inline answers + Google autocomplete over HTTPS";
+const AI_HINT: &str = "Inline answers + web search suggestions over HTTPS";
 const AI_NOTE: &str = "On-device AI (model that rewrites queries, drafts answers) is macOS-only.";
 const LAZY_HINT: &str = "Refresh index automatically when file/app changes";
 const DRIVES_HINT: &str = "Toggle non-system drives to scan them";
@@ -118,6 +112,17 @@ const BG_LAYOUT_HINTS: [&str; 4] = [
     "Stretch to fill exactly",
     "Repeat as tiles",
 ];
+
+const WEB_SEARCH_CUSTOM: &str = "custom";
+const WEB_SEARCH_ENGINES: &[Option_] = &[
+    (SearchEngine::Google.key(), "Google"),
+    (SearchEngine::DuckDuckGo.key(), "DuckDuckGo"),
+    (SearchEngine::Bing.key(), "Bing"),
+    (WEB_SEARCH_CUSTOM, "Custom"),
+];
+const WEB_SEARCH_URL_BOX_W: f32 = 320.0;
+const WEB_SEARCH_URL_EXAMPLE: &str = "https://search.brave.com/search?q=%s";
+const WEB_SEARCH_URL_HINT: &str = "%s is the query";
 
 const LOG_LEVEL_KEY: &str = "backend_log_level";
 const LOG_LEVELS: &[Option_] = &[
@@ -198,13 +203,14 @@ pub(super) fn keys() -> Vec<&'static str> {
         LAZY_INDEXING.key,
         EXTRA_DIRS.key,
         SKIP_DIRS.key,
+        weburl::WEB_SEARCH_ENGINE_KEY,
         LOG_LEVEL_KEY,
         LAUNCH_AT_LOGIN.key,
     ];
     if cfg!(windows) {
         keys.push(ADD_TO_PATH.key);
     }
-    if cfg!(target_os = "linux") {
+    if cfg!(any(windows, target_os = "linux")) {
         keys.push(theme::COMPOSITOR_BLUR_KEY);
     }
     keys
@@ -240,6 +246,17 @@ impl Settings {
         self.get(LOG_LEVEL_KEY).unwrap_or(LOG_LEVEL_DEFAULT)
     }
 
+    /// As written in the file, so a refused hand edit stays visible.
+    fn web_search_value(&self) -> &str {
+        self.get(weburl::WEB_SEARCH_ENGINE_KEY).unwrap_or_default()
+    }
+
+    fn web_search_field(&self) -> Option<&Field> {
+        self.field
+            .as_ref()
+            .filter(|field| matches!(field.kind, FieldKind::WebSearch))
+    }
+
     /// Set means what it says; unset is the compositor's default.
     fn compositor_blur_on(&self) -> bool {
         match self.get(theme::COMPOSITOR_BLUR_KEY) {
@@ -270,26 +287,9 @@ impl Settings {
     }
 
     fn add_dir(&mut self, list: &'static DirList, cx: &mut Context<Launcher>) {
-        let picked = pick::folder(DIR_PROMPT, cx);
-        cx.spawn(async move |this, cx| {
-            let folder = match picked.await {
-                Ok(Some(folder)) => folder,
-                Ok(None) => return,
-                Err(err) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.banner.show(
-                            format!("{NO_PICKER}: {err}"),
-                            Tone::Error,
-                            banner::SHORT,
-                            cx,
-                        );
-                    });
-                    return;
-                }
-            };
-            let _ = this.update(cx, |this, cx| this.settings.push_dir(list, folder, cx));
-        })
-        .detach();
+        pick::folder(DIR_PROMPT, cx, |this, folder, cx| {
+            this.settings.push_dir(list, folder, cx)
+        });
     }
 
     /// macOS's rules: an extra root may not nest with any scan root, and
@@ -341,30 +341,11 @@ impl Settings {
     }
 
     fn choose_bg(&mut self, cx: &mut Context<Launcher>) {
-        let picked = pick::image(BG_PROMPT, cx);
-        cx.spawn(async move |this, cx| {
-            let image = match picked.await {
-                Ok(Some(image)) => image,
-                Ok(None) => return,
-                Err(err) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.banner.show(
-                            format!("{NO_PICKER}: {err}"),
-                            Tone::Error,
-                            banner::SHORT,
-                            cx,
-                        );
-                    });
-                    return;
-                }
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.settings
-                    .set(theme::BG_IMAGE_KEY, image.to_string_lossy().into_owned());
-                this.settings.apply(cx);
-            });
-        })
-        .detach();
+        pick::image(BG_PROMPT, cx, |this, image, cx| {
+            this.settings
+                .set(theme::BG_IMAGE_KEY, image.to_string_lossy().into_owned());
+            this.settings.apply(cx);
+        });
     }
 
     fn clear_bg(&mut self, cx: &mut Context<Launcher>) {
@@ -382,6 +363,53 @@ impl Settings {
         self.select = None;
         self.set(LOG_LEVEL_KEY, level);
         cx.notify();
+    }
+
+    fn pick_web_search(&mut self, engine: &str, cx: &mut Context<Launcher>) {
+        self.select = None;
+        if engine == WEB_SEARCH_CUSTOM {
+            self.open_web_search_field(cx);
+        } else {
+            self.set(weburl::WEB_SEARCH_ENGINE_KEY, engine);
+            cx.notify();
+        }
+    }
+
+    /// The URL box, empty when coming from a built-in engine.
+    fn open_web_search_field(&mut self, cx: &mut Context<Launcher>) {
+        let value = self.web_search_value();
+        let text = match parse_web_search(value) {
+            Some(WebSearchTarget::Engine(_)) => String::new(),
+            _ => value.to_string(),
+        };
+        let input = input_for(cx);
+        input.update(cx, |input, cx| {
+            input.set_text(&text, cx);
+            input.select_all(cx);
+        });
+        cx.subscribe(&input, |_, _, _: &Changed, cx| cx.notify())
+            .detach();
+        self.field = Some(Field {
+            input,
+            highlighted: None,
+            kind: FieldKind::WebSearch,
+        });
+        cx.notify();
+    }
+
+    /// Enter, or a click away: keep what was typed, a refused URL included,
+    /// so the box shows it in red. Nothing typed leaves the engine as it was.
+    pub(super) fn commit_web_search(&mut self, cx: &mut Context<Launcher>) -> KeyOutcome {
+        let Some(field) = self.field.take() else {
+            return KeyOutcome::Consumed;
+        };
+        let typed = field.input.read(cx).committed();
+        let typed = typed.trim();
+        if !typed.is_empty() {
+            self.set(weburl::WEB_SEARCH_ENGINE_KEY, typed);
+        }
+        cx.notify();
+        KeyOutcome::Consumed
     }
 
     fn flip_compositor_blur(&mut self, cx: &mut Context<Launcher>) {
@@ -436,12 +464,13 @@ impl Settings {
         div()
             .flex()
             .flex_col()
-            .child(controls::section("Web answers", th))
+            .child(controls::section("Web", th))
             .child(
                 self.switch_row(&AI, th, cx)
                     .child(controls::hint(AI_HINT, th)),
             )
             .child(controls::row("", th).child(controls::hint(AI_NOTE, th)))
+            .child(self.web_search_rows(th, cx))
             .child(controls::divider(th))
             .child(controls::section("Background", th))
             .child(self.bg_rows(th, cx))
@@ -493,22 +522,37 @@ impl Settings {
                     )
                     .child(controls::hint(FRESH_CONFIG_HINT, th)),
             )
-            .when(cfg!(target_os = "linux"), |el| {
-                el.child(controls::divider(th))
-                    .child(controls::section("Rendering", th))
-                    .child(self.frost_row(th, cx))
-            })
+            .when(
+                cfg!(target_os = "linux") || crate::blur::is_supported(),
+                |el| {
+                    el.child(controls::divider(th))
+                        .child(controls::section("Rendering", th))
+                        .child(self.frost_row(th, cx))
+                },
+            )
             // About, at the foot of the scroll as on macOS.
             .child(controls::divider(th))
             .child(controls::section("About", th))
             .child(update.about(th, cx).pb(px(ABOUT_PADDING_BOTTOM)))
     }
 
-    fn switch_row(&self, sw: &'static Switch, th: &Theme, cx: &mut Context<Launcher>) -> Div {
-        controls::row(sw.label, th).child(
-            controls::toggle(sw.id, self.is_on(sw), th)
-                .on_click(cx.listener(move |this, _, _, cx| this.settings.flip(sw, cx))),
-        )
+    pub(super) fn switch_row(
+        &self,
+        sw: &'static Switch,
+        th: &Theme,
+        cx: &mut Context<Launcher>,
+    ) -> Div {
+        controls::row(sw.label, th).child(self.switch(sw, th, cx))
+    }
+
+    pub(super) fn switch(
+        &self,
+        sw: &'static Switch,
+        th: &Theme,
+        cx: &mut Context<Launcher>,
+    ) -> Stateful<Div> {
+        controls::toggle(sw.id, self.is_on(sw), th)
+            .on_click(cx.listener(move |this, _, _, cx| this.settings.flip(sw, cx)))
     }
 
     fn bg_rows(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
@@ -560,6 +604,76 @@ impl Settings {
             .child(self.slider_row(&BG_BLUR, th, cx))
     }
 
+    /// The engine select, and under it the URL box while the choice is Custom:
+    /// the saved value is a template, or the box is open to type one.
+    fn web_search_rows(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
+        let value = self.web_search_value();
+        let editing = self.web_search_field();
+        let (built_in, refused) = match editing {
+            Some(field) => {
+                let typed = field.input.read(cx).text().trim();
+                (None, !typed.is_empty() && parse_web_search(typed).is_none())
+            }
+            None => match parse_web_search(value) {
+                Some(WebSearchTarget::Engine(engine)) => (Some(engine.key()), false),
+                Some(WebSearchTarget::Custom(_)) => (None, false),
+                None => (None, true),
+            },
+        };
+        let rows = div()
+            .flex()
+            .flex_col()
+            .child(
+                controls::row("Search Engine", th).child(self.select_control(
+                    "settings-web-search-engine",
+                    WEB_SEARCH_ENGINES,
+                    built_in.unwrap_or(WEB_SEARCH_CUSTOM),
+                    weburl::WEB_SEARCH_ENGINE_KEY,
+                    Settings::pick_web_search,
+                    th,
+                    cx,
+                )),
+            );
+        if built_in.is_some() {
+            return rows;
+        }
+        let content = match editing {
+            Some(field) => {
+                search_field(field.input.clone(), WEB_SEARCH_URL_EXAMPLE).into_any_element()
+            }
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .child(middle_elided(value.to_string()))
+                .into_any_element(),
+        };
+        let boxed = controls::text_box(
+            "settings-web-search-url",
+            WEB_SEARCH_URL_BOX_W,
+            content,
+            editing.is_some(),
+            th,
+        )
+        .flex_shrink_0()
+        .overflow_hidden()
+        .when(refused, |el| {
+            el.border_color(th.danger).text_color(th.danger)
+        })
+        .when(editing.is_none(), |el| {
+            el.on_click(cx.listener(|this, _, _, cx| {
+                this.settings.open_web_search_field(cx);
+            }))
+        })
+        .when(editing.is_some(), |el| {
+            el.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.settings.commit_web_search(cx);
+            }))
+        });
+        rows.child(controls::row("", th).child(boxed).child(
+            controls::hint(WEB_SEARCH_URL_HINT, th).when(refused, |el| el.text_color(th.danger)),
+        ))
+    }
+
     fn number_row(&self, spec: &'static Number, th: &Theme, cx: &mut Context<Launcher>) -> Div {
         let editing = self
             .field
@@ -569,7 +683,8 @@ impl Settings {
             Some(field) => search_field(field.input.clone(), "").into_any_element(),
             None => div()
                 .flex_1()
-                .text_center()
+                .flex()
+                .justify_center()
                 .child(self.number_value(spec).to_string())
                 .into_any_element(),
         };
@@ -598,39 +713,19 @@ impl Settings {
             .enumerate()
             .map(|(i, dir)| {
                 let path = dir.clone();
-                div()
-                    .id((list.id, i))
-                    .max_w(px(DIR_LIST_MAX_W))
-                    .px(px(DIR_PADDING_X))
-                    .py(px(DIR_PADDING_Y))
-                    .rounded(px(th.chip_radius()))
-                    .bg(th.panel_fill)
-                    .flex()
-                    .items_center()
-                    .gap(px(DIR_GAP_X))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .font_family(th.mono_family.clone())
-                            .text_size(px(th.font_size - 2.0))
-                            .text_color(th.text_secondary)
-                            .child(middle_elided(dir.clone())),
-                    )
-                    .child(
-                        div()
-                            .id(("remove", i))
-                            .px(px(DIR_REMOVE_PADDING_X))
-                            .py(px(DIR_REMOVE_PADDING_Y))
-                            .rounded(px(th.chip_radius()))
-                            .text_size(px(th.font_size - 3.0))
-                            .text_color(th.text_muted)
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(th.danger).bg(th.control_fill))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.settings.remove_dir(list, &path, cx)
-                            }))
-                            .child(DIR_REMOVE),
-                    )
+                let label = div()
+                    .min_w_0()
+                    .font_family(th.mono_family.clone())
+                    .text_size(px(th.font_size - 2.0))
+                    .text_color(th.text_secondary)
+                    .child(middle_elided(dir.clone()));
+                controls::removable_pill(
+                    (list.id, i),
+                    label,
+                    th,
+                    cx.listener(move |this, _, _, cx| this.settings.remove_dir(list, &path, cx)),
+                )
+                .max_w(px(DIR_LIST_MAX_W))
             })
             .collect();
         div()
@@ -716,7 +811,7 @@ impl Settings {
             )
     }
 
-    /// Linux: the frost switch with what each side costs, since the tint
+    /// The frost switch with what each side costs, since the tint
     /// sliders cannot reach a sharp view through while the frost is on.
     fn frost_row(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
         controls::row("Blur behind window", th)
@@ -735,11 +830,15 @@ impl Settings {
                 "Clear glass; card shadows on"
             };
         }
-        if cfg!(windows) {
-            return "Windows blur cannot follow rounded corners; Look stays clear glass";
-        }
         if !crate::blur::is_supported() {
             return "Your compositor does not offer it; Look stays clear glass";
+        }
+        if cfg!(windows) {
+            return if self.compositor_blur_on() {
+                "Frosted by Windows behind each card; turn off to see through"
+            } else {
+                "Clear glass: the desktop shows sharp behind the tint"
+            };
         }
         let niri = compositor_is("niri");
         match (self.compositor_blur_on(), niri) {
@@ -781,6 +880,14 @@ fn compositor_is(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_url_example_is_a_template_the_core_accepts() {
+        assert!(matches!(
+            parse_web_search(WEB_SEARCH_URL_EXAMPLE),
+            Some(WebSearchTarget::Custom(_))
+        ));
+    }
 
     #[test]
     fn numbers_snap_into_range() {

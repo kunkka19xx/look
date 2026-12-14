@@ -1,8 +1,8 @@
 //! Everything the linows launcher does that is not drawing.
 //!
-//! Search, launching, clipboard, controls, config, health: the Tauri shell and
-//! the gpui port both call into here, so a fix lands once. The crate owns no
-//! window and no event loop; what it needs from the shell goes through
+//! Search, launching, clipboard, controls, config, health: the gpui shell
+//! calls into here, so none of it is tied to the drawing layer. The crate owns
+//! no window and no event loop; what it needs from the shell goes through
 //! [`host`].
 
 pub mod answers;
@@ -12,6 +12,7 @@ pub mod cli_path;
 pub mod clipboard;
 pub mod clipimage;
 pub mod config;
+pub mod connectors;
 pub mod consts;
 pub mod crash;
 pub mod files;
@@ -22,6 +23,7 @@ pub mod host;
 pub mod hotkey;
 pub mod launch;
 pub mod launch_query;
+pub mod lookbook;
 pub mod lunar;
 pub mod music;
 pub mod netspeed;
@@ -34,6 +36,7 @@ pub mod query_retention;
 pub mod search;
 pub mod shell;
 pub mod sources;
+pub mod sources_watch;
 pub mod startup;
 pub mod state;
 pub mod sysinfo;
@@ -51,9 +54,11 @@ pub use look_answers;
 pub use look_calc;
 pub use look_engine;
 pub use look_lunar;
+pub use look_markdown;
 pub use look_matching;
 pub use look_netspeed;
 pub use look_qactions;
+pub use look_snow;
 pub use look_sources;
 pub use look_storage;
 pub use look_todo;

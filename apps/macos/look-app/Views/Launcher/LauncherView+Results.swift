@@ -7,6 +7,28 @@ import SwiftUI
 nonisolated private let openLaunchLog = Logger(subsystem: "noah-code.Look", category: "open")
 
 extension LauncherView {
+    /// Nothing ahead of the results list in the content chain has taken the
+    /// panel, so the rows and their digits are on screen.
+    var showsResultRows: Bool {
+        isLauncherIdle && !isAIMode && !isTranslationQuery && !hidesResultsForEmptyQuery
+    }
+
+    /// ⌃`digit`: open the row wearing that digit, as a click on it would. Takes
+    /// the chord whenever the list shows, even with no row on that digit.
+    func openResultRow(digit: Int) -> Bool {
+        typealias RowDigits = AppConstants.Launcher.ResultRowDigits
+        guard showsResultRows, !isActionMenuOpen, RowDigits.digits.contains(digit) else { return false }
+        let rows = displayedResults
+        let firstInView = RowDigits.firstInView(rows, id: firstResultRowInView)
+        if let index = RowDigits.row(forDigit: digit, firstInView: firstInView),
+            rows.indices.contains(index)
+        {
+            selectedResultID = rows[index].id
+            openSelectedApp()
+        }
+        return true
+    }
+
     func openSelectedApp() {
         guard let selectedResultID,
             let selected = displayedResults.first(where: { $0.id == selectedResultID })
@@ -20,7 +42,7 @@ extension LauncherView {
             isQueryFocused = true
             return
         case .webSuggestion(let suggestion):
-            // Google autocomplete row: run the web search for that suggestion.
+            // Search autocomplete row: run the web search for that suggestion.
             performWebSearch(for: suggestion)
             hideLauncherWindow(restorePreviousApp: false)
             return
@@ -38,8 +60,9 @@ extension LauncherView {
         case .calc(let raw):
             // Calculator row: copy the raw value, launcher out of the way.
             // History keeps the labeled working (`2+2 = 4`); the paste is the number.
+            // Nothing opens to take focus, so hand it back to the previous app.
             clipboardStore.recordLabeled(display: "\(selected.calcExpression ?? "") = \(selected.title)", payload: raw)
-            hideLauncherWindow(restorePreviousApp: false)
+            hideLauncherWindow()
             return
         case .aiAction:
             // Planner-proposed action row: the row the user just read IS the
@@ -60,10 +83,7 @@ extension LauncherView {
 
         switch selected.kind {
         case .app:
-            guard ensureTargetExists(selected) else { return }
-            launchApp(at: selected.path)
-            recordOpen(selected, action: "open_app")
-            hideLauncherWindow(restorePreviousApp: false)
+            openApp(path: selected.path, candidateID: selected.id)
         case .file:
             guard ensureTargetExists(selected) else { return }
             // A row a block produced answers to its block first: what Enter does
@@ -116,6 +136,13 @@ extension LauncherView {
         }
     }
 
+    func openApp(path: String, candidateID: String) {
+        guard ensureTargetExists(path: path, kind: .app) else { return }
+        launchApp(at: path)
+        recordOpen(candidateID: candidateID, action: "open_app")
+        hideLauncherWindow(restorePreviousApp: false)
+    }
+
     func openTargetAsync(_ target: String) {
         if isURLScheme(target) {
             openURLScheme(target)
@@ -139,7 +166,9 @@ extension LauncherView {
         NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: config) { runningApp, error in
             DispatchQueue.main.async {
                 if let error {
-                    openLaunchLog.error("openApplication failed for \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    openLaunchLog.error(
+                        "openApplication failed for \(path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                    )
                     return
                 }
                 guard let runningApp else { return }
@@ -147,8 +176,9 @@ extension LauncherView {
                 // launching. If the user has since moved to a different app,
                 // don't steal focus back.
                 if let frontmost = NSWorkspace.shared.frontmostApplication,
-                   frontmost.processIdentifier != ownPID,
-                   frontmost.processIdentifier != runningApp.processIdentifier {
+                    frontmost.processIdentifier != ownPID,
+                    frontmost.processIdentifier != runningApp.processIdentifier
+                {
                     return
                 }
                 runningApp.activate()
@@ -174,7 +204,8 @@ extension LauncherView {
         config.activates = true
         NSWorkspace.shared.open(URL(fileURLWithPath: target), configuration: config) { _, error in
             if let error {
-                openLaunchLog.error("open failed for \(target, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                openLaunchLog.error(
+                    "open failed for \(target, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -263,6 +294,19 @@ extension LauncherView {
                     openTargetAsync(row.path)
                     return
                 }
+                // The control is the row's purpose, so Enter is its press.
+                // `.run`, not `.toggle`: a toggle is resolved against the state
+                // on screen, and Enter may land before the pane has read one.
+                // A connector decides a press for itself and answers with where
+                // it ended up, so there is nothing here to take the opposite of.
+                if outcome.pressesControl,
+                    let control = bridge.quickActions(
+                        forResultID: selected.id, kind: selected.kind.rawValue
+                    ).first
+                {
+                    runQuickAction(control, intent: .run)
+                    return
+                }
                 guard let failure = outcome.errors.first else { return }
                 // Steps are detached, so this only fires when one could not be
                 // started at all. A step's own exit code is its business.
@@ -272,7 +316,11 @@ extension LauncherView {
     }
 
     private func recordOpen(_ selected: LauncherResult, action: String) {
-        if let error = bridge.recordUsage(candidateID: selected.id, action: action) {
+        recordOpen(candidateID: selected.id, action: action)
+    }
+
+    private func recordOpen(candidateID: String, action: String) {
+        if let error = bridge.recordUsage(candidateID: candidateID, action: action) {
             showBanner(error.userFacingMessage, style: .info, duration: 1.4)
         }
     }
@@ -290,14 +338,14 @@ extension LauncherView {
     /// signal worth keeping.
     ///
     /// Returns `true` when the target is openable.
-    private func ensureTargetExists(_ selected: LauncherResult) -> Bool {
+    private func ensureTargetExists(path: String, kind: LauncherResultKind) -> Bool {
         // URL-scheme targets (settings panes, custom schemes) aren't filesystem
         // paths and can't be stat'd - treat them as openable.
-        if isURLScheme(selected.path) { return true }
-        if FileManager.default.fileExists(atPath: selected.path) { return true }
+        if isURLScheme(path) { return true }
+        if FileManager.default.fileExists(atPath: path) { return true }
 
         showBanner(
-            "This \(selected.kind.rawValue) no longer exists - refreshing index",
+            "This \(kind.rawValue) no longer exists - refreshing index",
             style: .error,
             duration: 1.6
         )
@@ -305,12 +353,16 @@ extension LauncherView {
         return false
     }
 
+    private func ensureTargetExists(_ selected: LauncherResult) -> Bool {
+        ensureTargetExists(path: selected.path, kind: selected.kind)
+    }
+
     /// The result eligible for a selection-scoped action (reveal, pick, copy)
     /// right now, or nil when command mode or the prefix-discovery menu has
     /// the field, or nothing (or an unmatched id) is selected.
     func actionableSelectedResult() -> LauncherResult? {
         guard !isCommandMode, !isPrefixSuggestionQuery,
-              let selectedID = selectedResultID
+            let selectedID = selectedResultID
         else { return nil }
         return displayedResults.first(where: { $0.id == selectedID })
     }
@@ -416,9 +468,24 @@ extension LauncherView {
     /// Picked FILES, in pick order. Folders are excluded: a text op reads
     /// contents, and a folder has none.
     func pickedFilePathsForTextOp() -> [String] {
+        pickedResults().filter { $0.kind == .file }.map(\.path)
+    }
+
+    /// Every pick, in pick order.
+    func pickedResults() -> [LauncherResult] {
         pickedKeys.compactMap { pickedResultsByKey[$0] }
-            .filter { $0.kind == .file }
-            .map(\.path)
+    }
+
+    /// One URL and one string per path, the pair Finder and a text field each
+    /// take one of. Replaces whatever the pasteboard held.
+    @discardableResult
+    func writeFilesToPasteboard(_ paths: [String]) -> Bool {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let objects = paths.flatMap { path -> [NSPasteboardWriting] in
+            [URL(fileURLWithPath: path) as NSURL, path as NSString]
+        }
+        return pasteboard.writeObjects(objects)
     }
 
     func removePicked(key: String) {
@@ -437,17 +504,12 @@ extension LauncherView {
     }
 
     func writePickedToPasteboard() {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        guard !pickedKeys.isEmpty else { return }
-        var objects: [NSPasteboardWriting] = []
-        for key in pickedKeys {
-            guard let r = pickedResultsByKey[key], r.kind.isFileOrFolder else { continue }
-            objects.append(URL(fileURLWithPath: r.path) as NSURL)
-            objects.append(r.path as NSString)
+        guard !pickedKeys.isEmpty else {
+            NSPasteboard.general.clearContents()
+            return
         }
-        let didWrite = pasteboard.writeObjects(objects)
-        if didWrite {
+        let paths = pickedResults().filter { $0.kind.isFileOrFolder }.map(\.path)
+        if writeFilesToPasteboard(paths) {
             showBanner("Picked \(pickedKeys.count) item(s)", style: .success, duration: 1.0)
         } else {
             showBanner("Pick failed", style: .error, duration: 1.0)
@@ -466,11 +528,7 @@ extension LauncherView {
 
         guard selected.kind.isFileOrFolder else { return false }
 
-        let targetURL = URL(fileURLWithPath: selected.path)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        let didWrite = pasteboard.writeObjects([targetURL as NSURL, selected.path as NSString])
-
+        let didWrite = writeFilesToPasteboard([selected.path])
         if didWrite {
             showBanner("Copied \(selected.kind.rawValue) to pasteboard", style: .success, duration: 1.0)
         } else {
@@ -550,19 +608,22 @@ extension LauncherView {
         )
     }
 
-    /// Cmd+I: put the selected clip on the pasteboard, get out of the way, and
-    /// type ⌘V into the app that owned the cursor. False leaves the chord
-    /// unclaimed.
+    /// Cmd+I: put the selected clip, the picks, or the selected file on the
+    /// pasteboard, get out of the way, and type ⌘V into the app that owned
+    /// the cursor. False leaves the chord unclaimed.
     func pasteSelectedClipboardEntry() -> Bool {
-        guard ClipboardPasteTarget.allowsKeyboardPaste(
-            showsThemeSettings: appUIState.showsThemeSettings,
-            showsHelpScreen: showsHelpScreen,
-            inCommandMode: isCommandMode,
-            inAIMode: isAIMode
-        ) else { return false }
+        guard
+            ClipboardPasteTarget.allowsKeyboardPaste(
+                showsThemeSettings: appUIState.showsThemeSettings,
+                showsHelpScreen: showsHelpScreen,
+                inCommandMode: isCommandMode,
+                inAIMode: isAIMode
+            )
+        else { return false }
 
         let selected = displayedResults.first { $0.id == selectedResultID }
-        guard let target = ClipboardPasteTarget.resolve(selected) else { return false }
+        guard let target = ClipboardPasteTarget.resolve(selected, picked: pickedResults())
+        else { return false }
 
         // Asked before hiding: a banner behind a closed window explains nothing.
         if let blocker = FrontmostAppPaste.blocker() {
@@ -596,6 +657,8 @@ extension LauncherView {
                 let entry = clipboardStore.imageEntries.first(where: { $0.id == entryID })
             else { return false }
             return clipboardStore.copyImage(entry: entry)
+        case .files(let paths):
+            return writeFilesToPasteboard(paths)
         }
     }
 
@@ -610,13 +673,15 @@ extension LauncherView {
         if !pickedKeys.isEmpty {
             candidates = pickedKeys.compactMap { pickedResultsByKey[$0] }
         } else if let selectedResultID,
-                  let selected = displayedResults.first(where: { $0.id == selectedResultID }) {
+            let selected = displayedResults.first(where: { $0.id == selectedResultID })
+        {
             candidates = [selected]
         } else {
             candidates = []
         }
 
-        return DeleteTargetLogic
+        return
+            DeleteTargetLogic
             .eligible(from: candidates, fileExists: { FileManager.default.fileExists(atPath: $0) })
             .map { result in
                 DeleteCommand.Target(
@@ -647,10 +712,11 @@ extension LauncherView {
 
         // Cmd+D on the pinned Trash folder empties it rather than trashing it.
         if pickedKeys.isEmpty,
-           let selectedResultID,
-           let selected = displayedResults.first(where: { $0.id == selectedResultID }),
-           selected.kind == .folder,
-           DeleteTargetLogic.isTrashPath(selected.path, homeDirectory: NSHomeDirectory()) {
+            let selectedResultID,
+            let selected = displayedResults.first(where: { $0.id == selectedResultID }),
+            selected.kind == .folder,
+            DeleteTargetLogic.isTrashPath(selected.path, homeDirectory: NSHomeDirectory())
+        {
             // Count comes from Finder (TCC blocks reading ~/.Trash directly);
             // this is the right moment to prompt for Automation permission.
             guard let count = EmptyTrashCommand.itemCount() else {
@@ -759,7 +825,8 @@ extension LauncherView {
         guard !isCommandMode, isClipboardQuery || isClipboardImageQuery else { return }
 
         if let selectedResultID,
-           displayedResults.contains(where: { $0.id == selectedResultID }) {
+            displayedResults.contains(where: { $0.id == selectedResultID })
+        {
             return
         }
 
