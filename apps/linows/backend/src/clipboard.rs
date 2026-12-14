@@ -384,7 +384,7 @@ pub fn start_monitor() {
             if let Ok(text) = clipboard.get_text() {
                 image_backoff = IMAGE_POLL_MIN_TICKS;
                 image_wait = 0;
-                capture_text(text);
+                capture_text(&mut clipboard, text);
                 continue;
             }
 
@@ -429,7 +429,7 @@ fn connect() -> arboard::Clipboard {
     }
 }
 
-fn capture_text(text: String) {
+fn capture_text(clipboard: &mut arboard::Clipboard, text: String) {
     if text.is_empty() || text.len() > MAX_ENTRY_BYTES {
         return;
     }
@@ -459,6 +459,11 @@ fn capture_text(text: String) {
     if clipsecret::current_is_marked() {
         return;
     }
+    // The marker was read after the text: a copy in between means it was
+    // another clip's marker. The next poll files the new clip.
+    if clipboard.get_text().ok().as_ref() != Some(&text) {
+        return;
+    }
 
     let mut lock = STATE.lock().unwrap();
     let Some(state) = lock.as_mut() else { return };
@@ -476,18 +481,25 @@ fn claim_self_text(text: &str) -> bool {
     false
 }
 
+/// The picture on the clipboard and the hash of its pixels, if it is one the
+/// history can hold.
+fn read_image(clipboard: &mut arboard::Clipboard) -> Option<(arboard::ImageData<'static>, String)> {
+    let image = clipboard.get_image().ok()?;
+    if image.width == 0 || image.height == 0 || image.width * image.height > clipimage::MAX_PIXELS {
+        return None;
+    }
+    let hash = clipimage::hash_pixels(image.width as u32, image.height as u32, &image.bytes);
+    Some((image, hash))
+}
+
 /// Whether a new picture was filed, which decides how soon to look again. The
 /// lock is not held across the encode: that would stall a `ci"` query.
 fn capture_image(clipboard: &mut arboard::Clipboard) -> bool {
-    let Ok(image) = clipboard.get_image() else {
+    let Some((image, hash)) = read_image(clipboard) else {
         return false;
     };
-    if image.width == 0 || image.height == 0 || image.width * image.height > clipimage::MAX_PIXELS {
-        return false;
-    }
     let width = image.width as u32;
     let height = image.height as u32;
-    let hash = clipimage::hash_pixels(width, height, &image.bytes);
 
     match STATE.lock().unwrap().as_ref() {
         Some(state) if state.last_image_hash == hash => return false,
@@ -498,6 +510,10 @@ fn capture_image(clipboard: &mut arboard::Clipboard) -> bool {
     // Remembered, so the same picture is not asked about on every poll.
     if clipsecret::current_is_marked() {
         swap_last_image_hash(hash);
+        return false;
+    }
+    // As for text: the marker has to be this picture's own.
+    if read_image(clipboard).is_none_or(|(_, current)| current != hash) {
         return false;
     }
 
@@ -512,6 +528,9 @@ fn capture_image(clipboard: &mut arboard::Clipboard) -> bool {
         return false;
     };
     if !history_enabled() {
+        // Switched off during the encode, after the sweep: the files just
+        // written go the same way.
+        save_images(&state.images);
         return false;
     }
     state.last_image_hash = stored.hash.clone();

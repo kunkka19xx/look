@@ -29,10 +29,16 @@ fn marked<'a>(formats: impl IntoIterator<Item = &'a str>) -> bool {
     formats.into_iter().any(|format| MARKERS.contains(&format))
 }
 
-/// `CanIncludeInClipboardHistory`: absent or non-zero leaves the clip alone.
+/// The value of `CanIncludeInClipboardHistory` that keeps a clip out.
 #[cfg(any(windows, test))]
-fn history_denied(can_include: Option<u32>) -> bool {
-    can_include == Some(0)
+const WIN_HISTORY_DENIED: u32 = 0;
+
+/// `CanIncludeInClipboardHistory`: absent or non-zero leaves the clip alone.
+/// Offered but unreadable (another process holds the clipboard) keeps it
+/// out: an owner that sets the format almost always sets it to deny.
+#[cfg(any(windows, test))]
+fn history_denied(offered: bool, can_include: Option<u32>) -> bool {
+    offered && can_include.unwrap_or(WIN_HISTORY_DENIED) == WIN_HISTORY_DENIED
 }
 
 /// Whether what is on the clipboard now must stay out of the history. A
@@ -49,7 +55,10 @@ pub fn current_is_marked() -> bool {
         use crate::platform::windows::clipboard::{format_dword, format_offered};
 
         marked(MARKERS.into_iter().filter(|name| format_offered(name)))
-            || history_denied(format_dword(WIN_CAN_INCLUDE_IN_HISTORY))
+            || history_denied(
+                format_offered(WIN_CAN_INCLUDE_IN_HISTORY),
+                format_dword(WIN_CAN_INCLUDE_IN_HISTORY),
+            )
     }
 
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -180,8 +189,13 @@ mod tests {
 
     #[test]
     fn only_a_zero_keeps_a_clip_out_of_the_windows_history() {
-        assert!(history_denied(Some(0)));
-        assert!(!history_denied(Some(1)));
-        assert!(!history_denied(None));
+        assert!(history_denied(true, Some(0)));
+        assert!(!history_denied(true, Some(1)));
+        assert!(!history_denied(false, None));
+    }
+
+    #[test]
+    fn an_unreadable_windows_history_flag_keeps_the_clip_out() {
+        assert!(history_denied(true, None));
     }
 }
