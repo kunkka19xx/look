@@ -178,6 +178,10 @@ impl AiAnswer {
 
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DEBOUNCE).await;
+            let current = this.update(cx, |this, _| this.ai.version == version);
+            if !current.unwrap_or(false) {
+                return;
+            }
             // One source at a time lands as it answers; a matched instant
             // provider is what the user wants, so the encyclopedias wait.
             let fetches: Vec<Box<dyn FnOnce() -> Option<Answer> + Send>> = if instant {
