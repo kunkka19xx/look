@@ -552,6 +552,20 @@ mod tests {
         )));
         assert!(!launches_new_instance(&row("file", "C:/tools/Build.CMD")));
         assert!(!launches_new_instance(&row("folder", "C:/tools")));
+        assert!(!launches_new_instance(&Row::url(
+            "https://example.com",
+            "Open in browser",
+            0,
+        )));
+        assert!(!launches_new_instance(&Row::command_hint(
+            "sys",
+            "System commands",
+            crate::glyphs::ZAP,
+            0,
+        )));
+        let mut declared = row("app", "C:/Programs/Code.lnk");
+        declared.id = "src:custom:code".into();
+        assert!(!launches_new_instance(&declared));
     }
 
     #[test]

@@ -1023,7 +1023,15 @@ impl Launcher {
             Some(shortcuts::COPY) => self.copy(cx),
             Some(shortcuts::REVEAL) if !menu => self.reveal_selected(cx),
             Some(shortcuts::RUN_AS_ADMIN) if !menu => self.run_as_admin(cx),
-            Some(shortcuts::NEW_INSTANCE) if !menu => self.launch_new_instance(cx),
+            Some(shortcuts::NEW_INSTANCE)
+                if !menu
+                    && self.menu.is_none()
+                    && self
+                        .selected_row()
+                        .is_some_and(actions::launches_new_instance) =>
+            {
+                self.launch_new_instance(cx)
+            }
             Some(shortcuts::TRASH) if !menu => self.delete(cx),
             Some(shortcuts::CLIP_PASTE) if !menu => self.paste_selected_clip(cx),
             _ => match ks.key.as_str() {
@@ -1455,17 +1463,13 @@ impl Launcher {
     }
 
     /// Ctrl+N: launch the selected app again, even when it already runs.
-    /// Any other row opens as Enter would.
     fn launch_new_instance(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.selected_row().cloned() else {
             return true;
         };
         let Open::Path { usage } = row.open else {
-            return self.enter(cx);
+            return true;
         };
-        if !actions::launches_new_instance(&row) {
-            return self.enter(cx);
-        }
         match launch::open_new_instance(&self.shell, row.path, Some(&row.kind), Some(&row.id)) {
             Ok(()) => {
                 engine::record_usage(app_state(), &row.id, usage);
