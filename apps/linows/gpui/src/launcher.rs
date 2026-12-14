@@ -640,12 +640,17 @@ impl Launcher {
                 if refresh && mode == Mode::Process {
                     this.refresh_processes = false;
                 }
+                let before = this.selected_row().map(|r| r.id.clone());
                 this.publish(rows, &query, 0);
                 if let Some((for_query, id)) = this.pending_restore.take()
                     && for_query == query
                     && let Some(at) = this.rows.iter().position(|r| r.id == id)
                 {
                     this.selected = at;
+                }
+                // A menu opened while the search ran belongs to the old row.
+                if this.selected_row().map(|r| &r.id) != before.as_ref() {
+                    this.close_menu();
                 }
                 this.scroll
                     .scroll_to_item(this.selected, ScrollStrategy::Top);
@@ -983,6 +988,7 @@ impl Launcher {
                 "up" => self.move_menu(-1, cx),
                 "j" if vim => self.move_menu(1, cx),
                 "k" if vim => self.move_menu(-1, cx),
+                "n" if ctrl && !shift => self.move_menu(1, cx),
                 "enter" => {
                     let at = self.menu.as_ref().map_or(0, |m| m.focused);
                     self.activate_menu_item(at, cx);
@@ -1030,6 +1036,15 @@ impl Launcher {
             Some(shortcuts::COPY) => self.copy(cx),
             Some(shortcuts::REVEAL) if !menu => self.reveal_selected(cx),
             Some(shortcuts::RUN_AS_ADMIN) if !menu => self.run_as_admin(cx),
+            Some(shortcuts::NEW_INSTANCE)
+                if !menu
+                    && self.menu.is_none()
+                    && self
+                        .selected_row()
+                        .is_some_and(actions::launches_new_instance) =>
+            {
+                self.launch_new_instance(cx)
+            }
             Some(shortcuts::TRASH) if !menu => self.delete(cx),
             Some(shortcuts::CLIP_PASTE) if !menu => self.paste_selected_clip(cx),
             _ => match ks.key.as_str() {
@@ -1457,6 +1472,27 @@ impl Launcher {
                 Err(err) => this.banner.show(err, Tone::Error, banner::MEDIUM, cx),
             },
         );
+        true
+    }
+
+    /// Ctrl+N: launch the selected app again, even when it already runs.
+    fn launch_new_instance(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(row) = self.selected_row().cloned() else {
+            return true;
+        };
+        // The menu can outlive the row it was opened on.
+        if !actions::launches_new_instance(&row) {
+            return true;
+        }
+        let Open::Path { usage } = row.open else {
+            return true;
+        };
+        match launch::open_new_instance(&self.shell, row.path, Some(&row.kind), Some(&row.id)) {
+            Ok(()) => {
+                engine::record_usage(app_state(), &row.id, usage);
+            }
+            Err(err) => self.banner.show(err, Tone::Error, banner::MEDIUM, cx),
+        }
         true
     }
 
@@ -2187,6 +2223,9 @@ impl Launcher {
             }
             ActionId::RunAsAdmin => {
                 self.run_as_admin(cx);
+            }
+            ActionId::NewInstance => {
+                self.launch_new_instance(cx);
             }
             ActionId::OpenConfirmed(row_id) => {
                 if let Some(row) = self.selected_row().filter(|r| r.id == row_id).cloned() {
