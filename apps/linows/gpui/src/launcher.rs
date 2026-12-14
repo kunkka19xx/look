@@ -640,12 +640,17 @@ impl Launcher {
                 if refresh && mode == Mode::Process {
                     this.refresh_processes = false;
                 }
+                let before = this.selected_row().map(|r| r.id.clone());
                 this.publish(rows, &query, 0);
                 if let Some((for_query, id)) = this.pending_restore.take()
                     && for_query == query
                     && let Some(at) = this.rows.iter().position(|r| r.id == id)
                 {
                     this.selected = at;
+                }
+                // A menu opened while the search ran belongs to the old row.
+                if this.selected_row().map(|r| &r.id) != before.as_ref() {
+                    this.close_menu();
                 }
                 this.scroll
                     .scroll_to_item(this.selected, ScrollStrategy::Top);
