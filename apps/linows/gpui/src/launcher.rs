@@ -976,6 +976,7 @@ impl Launcher {
                 "up" => self.move_menu(-1, cx),
                 "j" if vim => self.move_menu(1, cx),
                 "k" if vim => self.move_menu(-1, cx),
+                "n" if ctrl && !shift => self.move_menu(1, cx),
                 "enter" => {
                     let at = self.menu.as_ref().map_or(0, |m| m.focused);
                     self.activate_menu_item(at, cx);
