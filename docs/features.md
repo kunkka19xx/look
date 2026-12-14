@@ -24,6 +24,7 @@ This document tracks what `look` supports today and what is planned next.
 - multi-pick files/folders with `Cmd+P` (toggle); picked set is mirrored to the system pasteboard for paste anywhere. `Cmd+Shift+P` clears the set
 - paste the selected file/folder, or the whole picked set, straight into the app you came from with `Cmd+I` / `Ctrl+I`: a file manager or chat app gets the items, a text field gets the paths
 - move selected file/folder (or all picked items) to the Trash with `Cmd+D` - recoverable, no confirmation (macOS only for now)
+- quick folders: a query that matches part of a home folder's name (Desktop, Documents, Downloads, Pictures, Movies or Videos, Music) or Applications (macOS) pins that folder above the results. `quick_folders_enabled=false` turns the pins off, Trash included, and leaves folders to the file index
 - pinned **Trash** quick folder (type `trash`): `Enter` opens it in Finder, its preview shows the item count with an icon that reads empty or full to match (macOS), and `Cmd+D` empties it via Finder (confirmed, since it's permanent)
 - preview pane: text/image file previews, markdown drawn as headings, lists and fenced code rather than shown as source, plus folder previews listing the immediate children (folders first, capped at 30, click to open)
 - hide the selected app from Look with `Cmd+Shift+H` / `Ctrl+Shift+H` so it stops appearing in results

@@ -10,7 +10,7 @@ use linows_backend::{calc, clipboard, files, process, search, weburl};
 
 use crate::modes::{self, Mode};
 use crate::rows::{self, Row};
-use crate::{actions, blocks, state};
+use crate::{actions, blocks, state, theme};
 
 /// The engine's cap; the list scrolls past the first screenful.
 const SEARCH_LIMIT: u32 = 40;
@@ -99,7 +99,11 @@ fn plain(query: &str) -> Vec<Row> {
         .into_iter()
         .map(dress)
         .collect();
-    let mut rows = rows::prepend_quick_folders(local, query, quick_folders());
+    let mut rows = if theme::get().quick_folders {
+        rows::prepend_quick_folders(local, query, quick_folders())
+    } else {
+        local
+    };
     // The engine's own scopes (`a"`, `f"`, `d"`, `r"`) asked for one kind of
     // thing: no URL or calc rows.
     if query.trim_start().contains('"') {
