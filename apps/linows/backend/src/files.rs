@@ -81,6 +81,15 @@ pub fn copy_files_to_clipboard(paths: &[String]) -> Result<(), String> {
         Err("file clipboard not supported on this platform".to_string())
     }
 }
+/// Look's folder under the user's data directory.
+const DATA_DIR_NAME: &str = "look";
+
+/// Where Look keeps what stays on this machine: `~/.local/share/look`,
+/// `%LOCALAPPDATA%\look`.
+pub fn local_data_dir() -> Option<std::path::PathBuf> {
+    dirs::data_local_dir().map(|dir| dir.join(DATA_DIR_NAME))
+}
+
 pub fn get_home_dir() -> Option<String> {
     // Windows has USERPROFILE, not HOME - prefer it there so JS-side quick
     // folders (Desktop/Documents/…) resolve. Fall back to HOME for Linux/macOS.
