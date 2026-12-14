@@ -12,13 +12,13 @@ cargo run --release -- --hidden
 printf toggle | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/lookapp.sock
 ```
 
-`lookapp --toggle` reaches a running launcher the way the hotkey does, over the `com.look.Desktop` D-Bus call; `lookapp reload-config` goes over the control socket. On Windows the socket is `127.0.0.1:47811`, and `make app-run` from the repo root wraps cargo in the VS 2022 Build Tools environment.
+`lookapp --toggle` reaches a running launcher the way the hotkey does, over the `com.look.Desktop` D-Bus call; `lookapp reload-config` goes over the control socket. On Windows it is a Unix socket too, `%LOCALAPPDATA%\look\lookapp.sock`, and `make app-run` from the repo root wraps cargo in the VS 2022 Build Tools environment.
 
-Commands on the socket: `toggle`, `show`, `hide`, `reload-config`, `quit`, `query <text>`, `key <keystroke>`, `click <x> <y>`, `drag <x1> <y1> <x2> <y2>`, `wheel <x> <y> <lines>`. `query` fills the field without typing, `key ctrl-<` reaches what a chord reaches, `click`, `drag` and `wheel` what the pointer reaches, in window pixels. Probes go through this socket, never through wtype or ydotool.
+Commands on the socket: `toggle`, `show`, `hide`, `reload-config`, `quit` and `launch <text>`, which is what a second `lookapp` sends. A debug build, or any build started with `LOOK_PACE_PROBE=1`, also takes the dev commands: `query <text>`, `key <keystroke>`, `click <x> <y>`, `drag <x1> <y1> <x2> <y2>`, `wheel <x> <y> <lines>`. `query` fills the field without typing, `key ctrl-<` reaches what a chord reaches, `click`, `drag` and `wheel` what the pointer reaches, in window pixels. Probes go through this socket, never through wtype or ydotool.
 
 ## Measuring
 
-A second instance runs beside the launcher in use when `LOOK_CONTROL_SOCKET` (Linux, keep the path short) or `LOOK_CONTROL_PORT` (Windows) names its own endpoint. With `LOOK_PACE_PROBE=1` it also logs a timestamp per frame and each search's time, and takes neither the hotkey nor the D-Bus name.
+A second instance runs beside the launcher in use when `LOOK_CONTROL_SOCKET` names its own socket (keep the path short). With `LOOK_PACE_PROBE=1` it also logs a timestamp per frame and each search's time, and takes neither the hotkey nor the D-Bus name.
 
 ```sh
 tools/capture.sh gpui 8        # eight summon cycles, scored for one-frame dips

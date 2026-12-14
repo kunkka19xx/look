@@ -3667,6 +3667,7 @@ dependencies = [
  "palette",
  "raw-window-handle",
  "resvg 0.49.0",
+ "uds_windows",
  "uuid",
  "windows 0.62.2",
  "windows-numerics 0.3.1",
