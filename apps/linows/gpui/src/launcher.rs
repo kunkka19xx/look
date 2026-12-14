@@ -1475,6 +1475,10 @@ impl Launcher {
         let Some(row) = self.selected_row().cloned() else {
             return true;
         };
+        // The menu can outlive the row it was opened on.
+        if !actions::launches_new_instance(&row) {
+            return true;
+        }
         let Open::Path { usage } = row.open else {
             return true;
         };
