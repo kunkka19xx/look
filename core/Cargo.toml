@@ -4,6 +4,7 @@ members = [
   "qactions",
   "answers",
   "calc",
+  "cli",
   "engine",
   "indexing",
   "lunar",
