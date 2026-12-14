@@ -1006,7 +1006,7 @@ fn parse_positive_usize(value: &str) -> Option<usize> {
         .filter(|parsed| *parsed > 0)
 }
 
-fn parse_bool(value: &str) -> Option<bool> {
+pub fn parse_bool(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Some(true),
         "0" | "false" | "no" | "off" => Some(false),
