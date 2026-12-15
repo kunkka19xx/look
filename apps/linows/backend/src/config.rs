@@ -172,6 +172,11 @@ const TODO_TASK_LIMIT_KEY: &str = "todo_task_limit";
 pub const TODO_TASK_LIMIT_DEFAULT: usize = 3;
 pub const TODO_TASK_LIMIT_MIN: usize = 1;
 pub const TODO_TASK_LIMIT_MAX: usize = 20;
+const TODO_REPEAT_LIMIT_KEY: &str = "todo_repeat_limit";
+/// Days a repeated /todo task reaches ahead, counting the day it starts on.
+pub const TODO_REPEAT_LIMIT_DEFAULT: usize = 30;
+pub const TODO_REPEAT_LIMIT_MIN: usize = 1;
+pub const TODO_REPEAT_LIMIT_MAX: usize = 365;
 const QUERY_RETENTION_SECONDS_KEY: &str = "query_retention_seconds";
 const TRANSLATE_LANGUAGES_KEY: &str = "translate_languages";
 pub const QUERY_RETENTION_SECONDS_DEFAULT: i64 = 5;
@@ -257,6 +262,7 @@ struct ShowValues {
     retention_secs: i64,
     translate_languages: Vec<look_answers::TranslateLanguage>,
     todo_task_limit: usize,
+    todo_repeat_limit: usize,
 }
 
 static SHOW_VALUES: std::sync::Mutex<Option<ShowValues>> = std::sync::Mutex::new(None);
@@ -276,6 +282,12 @@ fn show_values<T>(pick: impl FnOnce(&ShowValues) -> T) -> T {
                 TODO_TASK_LIMIT_KEY,
                 TODO_TASK_LIMIT_MIN..=TODO_TASK_LIMIT_MAX,
                 TODO_TASK_LIMIT_DEFAULT,
+            ),
+            todo_repeat_limit: parse_limit(
+                &contents,
+                TODO_REPEAT_LIMIT_KEY,
+                TODO_REPEAT_LIMIT_MIN..=TODO_REPEAT_LIMIT_MAX,
+                TODO_REPEAT_LIMIT_DEFAULT,
             ),
         }
     });
@@ -340,6 +352,11 @@ pub fn translate_languages() -> Vec<look_answers::TranslateLanguage> {
 /// range as macOS.
 pub fn todo_task_limit() -> usize {
     show_values(|v| v.todo_task_limit)
+}
+
+/// Days a repeated `/todo` task reaches ahead at most, `todo_repeat_limit`.
+pub fn todo_repeat_limit() -> usize {
+    show_values(|v| v.todo_repeat_limit)
 }
 
 /// A count out of range is a typo, not a request, so the default stands rather
@@ -426,6 +443,25 @@ mod tests {
         assert_eq!(parse("todo_task_limit=0\n"), 3);
         assert_eq!(parse("todo_task_limit=21\n"), 3);
         assert_eq!(parse("todo_task_limit=many\n"), 3);
+    }
+
+    #[test]
+    fn todo_repeat_limit_takes_its_range_and_falls_back() {
+        let parse = |contents| {
+            parse_limit(
+                contents,
+                TODO_REPEAT_LIMIT_KEY,
+                TODO_REPEAT_LIMIT_MIN..=TODO_REPEAT_LIMIT_MAX,
+                TODO_REPEAT_LIMIT_DEFAULT,
+            )
+        };
+        assert_eq!(parse(""), 30);
+        assert_eq!(parse("todo_repeat_limit=90\n"), 90);
+        assert_eq!(parse("todo_repeat_limit=1\n"), 1);
+        assert_eq!(parse("todo_repeat_limit=365\n"), 365);
+        assert_eq!(parse("todo_repeat_limit=0\n"), 30);
+        assert_eq!(parse("todo_repeat_limit=366\n"), 30);
+        assert_eq!(parse("todo_repeat_limit=long\n"), 30);
     }
 
     #[test]
@@ -705,5 +741,6 @@ mod tests {
     fn reset_template_includes_translate_languages() {
         assert!(default_config_contents().contains("\ntranslate_languages=vi,en,ja\n"));
         assert!(default_config_contents().contains("\ntodo_task_limit=3\n"));
+        assert!(default_config_contents().contains("\ntodo_repeat_limit=30\n"));
     }
 }

@@ -644,6 +644,10 @@ clipboard_history_limit=10\n\
 # Out-of-range values fall back to 3.\n\
 todo_task_limit=3\n\
 \n\
+# Days a repeated /todo task reaches ahead, counting its first day (1-365).\n\
+# A repeat with no end date runs this long. Out-of-range values fall back to 30.\n\
+todo_repeat_limit=30\n\
+\n\
 # How long the main query survives while Look is hidden, in seconds. 0 clears\n\
 # it on every hide; a negative value keeps it indefinitely.\n\
 query_retention_seconds=5\n\
