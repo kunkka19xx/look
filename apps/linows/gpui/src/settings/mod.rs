@@ -298,6 +298,18 @@ static FONT_SIZE: Slider = Slider {
     slot: Slot::Plain,
     decimals: 0,
 };
+static ROW_WEIGHT: Slider = Slider {
+    key: theme::ROW_WEIGHT_KEY,
+    label: "Row Weight",
+    range: Range {
+        min: 300.0,
+        max: 700.0,
+        step: 100.0,
+    },
+    default: theme::ROW_WEIGHT_DEFAULT,
+    slot: Slot::Plain,
+    decimals: 0,
+};
 static FONT: [Slider; 4] = [
     unit("ui_font_red", "Text Red", 0.0, Slot::Font(0)),
     unit("ui_font_green", "Text Green", 0.0, Slot::Font(1)),
@@ -334,7 +346,7 @@ static BORDER: [Slider; 4] = [
 ];
 
 /// Every slider, for Save Config and the custom flip.
-static SLIDERS: [&Slider; 18] = [
+static SLIDERS: [&Slider; 19] = [
     &INNER_GAP,
     &CORNER_RADIUS,
     &TINT[0],
@@ -344,6 +356,7 @@ static SLIDERS: [&Slider; 18] = [
     &BLUR_OPACITY,
     &SETTINGS_BLUR,
     &FONT_SIZE,
+    &ROW_WEIGHT,
     &FONT[0],
     &FONT[1],
     &FONT[2],
@@ -1279,6 +1292,7 @@ impl Settings {
             .child(controls::section("Font", th))
             .child(self.font_row(th, cx))
             .child(self.slider_row(&FONT_SIZE, th, cx))
+            .child(self.slider_row(&ROW_WEIGHT, th, cx))
             .child(controls::section("Font Color", th))
             .children(FONT.iter().map(|s| self.slider_row(s, th, cx)))
             .child(controls::section("Border", th))
