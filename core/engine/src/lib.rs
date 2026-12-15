@@ -3,6 +3,7 @@ pub mod bar_slot;
 pub mod config;
 pub mod config_path;
 pub mod connectors;
+pub mod db_path;
 pub mod hotkey;
 pub mod index;
 pub mod launchpad;
