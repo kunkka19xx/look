@@ -12,6 +12,10 @@ use std::sync::mpsc;
 /// for a real `.app` but keeps the candidate from having an empty title.
 const FALLBACK_APP_NAME: &str = "App";
 
+/// Ends a web app's subtitle (`Chrome web app`); the macOS row shows app
+/// subtitles only when they end with it.
+const WEB_APP_SUFFIX: &str = "web app";
+
 pub(crate) fn discover_installed_apps(config: &RuntimeConfig, tx: mpsc::SyncSender<Candidate>) {
     let mut bundles = Vec::new();
     for root in merged_app_scan_roots(
@@ -26,6 +30,12 @@ pub(crate) fn discover_installed_apps(config: &RuntimeConfig, tx: mpsc::SyncSend
             &mut bundles,
         );
     }
+
+    // `/Applications/Utilities/Feedback Assistant.app` is a symlink to the
+    // copy in CoreServices, and both roots are scanned: one row per bundle.
+    // The first path seen wins, so the one in the user's own folders keeps
+    // its usage history.
+    dedupe_same_bundle(&mut bundles);
 
     // Resolved in one batch rather than inline in the walk: each name costs an
     // Info.plist read, and batching lets those run on a thread pool.
@@ -59,7 +69,33 @@ fn emit_app(
         "{APP_CANDIDATE_ID_PREFIX}{}",
         candidate_id_path_component(path)
     );
-    let _ = tx.send(Candidate::new(&key, CandidateKind::App, &title, path));
+    let mut candidate = Candidate::new(&key, CandidateKind::App, &title, path);
+    if let Some(browser) = web_app_browser(path) {
+        candidate.subtitle = Some(format!("{browser} {WEB_APP_SUFFIX}").into());
+    }
+    let _ = tx.send(candidate);
+}
+
+/// Drops bundles that resolve to a path already in `bundles`, keeping order.
+fn dedupe_same_bundle(bundles: &mut Vec<String>) {
+    let mut seen = HashSet::with_capacity(bundles.len());
+    bundles.retain(|path| {
+        let real = fs::canonicalize(path).unwrap_or_else(|_| Path::new(path).to_path_buf());
+        seen.insert(real)
+    });
+}
+
+/// The browser that installed `path` as a web app: Chromium browsers put them
+/// in `~/Applications/<Browser> Apps.localized/`. A web app usually shares
+/// its name with the site's desktop app (Claude, Slack), so the row says
+/// which one it is.
+fn web_app_browser(path: &str) -> Option<&str> {
+    let parent = Path::new(path).parent()?.file_name()?.to_str()?;
+    let browser = parent
+        .strip_suffix(".localized")
+        .unwrap_or(parent)
+        .strip_suffix(" Apps")?;
+    (!browser.is_empty()).then_some(browser)
 }
 
 fn merged_app_scan_roots(
@@ -173,8 +209,8 @@ fn should_exclude_app(title: &str, bundle_name: &str, app_exclude_names: &[Strin
 #[cfg(test)]
 mod tests {
     use super::{
-        collect_app_bundles, emit_app, merged_app_scan_roots, should_exclude_app,
-        should_exclude_app_name, should_exclude_path,
+        collect_app_bundles, dedupe_same_bundle, emit_app, merged_app_scan_roots,
+        should_exclude_app, should_exclude_app_name, should_exclude_path, web_app_browser,
     };
     use crate::platform::macos::test_support::TempDir;
     use look_indexing::Candidate;
@@ -362,5 +398,47 @@ mod tests {
         let excludes = vec!["WeChat".to_string()];
         assert!(should_exclude_app("微信", "WeChat", &excludes));
         assert!(should_exclude_app("WeChat", "微信", &excludes));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_bundle_is_listed_once() {
+        let tmp = TempDir::new("look-apps-dedupe");
+        let real = create_app(tmp.path(), "Feedback Assistant.app");
+        let utilities = tmp.path().join("Utilities");
+        fs::create_dir_all(&utilities).expect("create utilities");
+        let link = utilities.join("Feedback Assistant.app");
+        symlink_dir(&real, &link);
+        let other = create_app(tmp.path(), "Notes.app");
+        let mut bundles = vec![
+            link.to_str().unwrap().to_string(),
+            real.to_str().unwrap().to_string(),
+            other.to_str().unwrap().to_string(),
+        ];
+        dedupe_same_bundle(&mut bundles);
+        assert_eq!(
+            bundles,
+            vec![
+                link.to_str().unwrap().to_string(),
+                other.to_str().unwrap().to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn web_apps_name_their_browser() {
+        assert_eq!(
+            web_app_browser("/Users/k/Applications/Chrome Apps.localized/Claude.app"),
+            Some("Chrome")
+        );
+        assert_eq!(
+            web_app_browser("/Users/k/Applications/Brave Browser Apps.localized/Slack.app"),
+            Some("Brave Browser")
+        );
+        assert_eq!(web_app_browser("/Applications/Claude.app"), None);
+        assert_eq!(
+            web_app_browser("/Applications/Utilities/Terminal.app"),
+            None
+        );
     }
 }
