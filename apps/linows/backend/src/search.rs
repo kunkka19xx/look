@@ -93,10 +93,7 @@ pub fn record_usage(state: &AppState, candidate_id: &str, action: &str) -> Usage
     let found = state.with_engine_mut(|engine| engine.record_usage_in_memory(candidate_id, now));
 
     if found {
-        let db_path = crate::state::default_db_path();
-        if let Ok(store) = look_storage::SqliteStore::open(&db_path) {
-            let _ = store.record_usage_event(candidate_id, action);
-        }
+        let _ = crate::kept_store::write(|store| store.record_usage_event(candidate_id, action));
     }
 
     UsageResult {

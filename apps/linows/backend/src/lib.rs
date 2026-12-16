@@ -22,6 +22,7 @@ pub mod health;
 pub mod highlight;
 pub mod host;
 pub mod hotkey;
+mod kept_store;
 pub mod launch;
 pub mod launch_query;
 pub mod lookbook;
