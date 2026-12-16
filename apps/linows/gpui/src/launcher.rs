@@ -287,6 +287,10 @@ pub struct Launcher {
     version: u64,
     /// A search for the current text is out; "No results" waits for it.
     searching: bool,
+    /// The last search came back empty and "No results" is on screen. While
+    /// the next one is out the panel and its hint stay, rather than blanking
+    /// and coming back on every key typed into a query that matches nothing.
+    no_results_shown: bool,
     /// The background picture being decoded, so a frame does not ask twice.
     backdrop_loading: Option<bgimage::Key>,
     /// A picture that would not decode is not tried again every frame.
@@ -425,6 +429,7 @@ impl Launcher {
             todo_hovered: false,
             version: 0,
             searching: false,
+            no_results_shown: false,
             _search: None,
             search_worker: bg::Latest::spawn("look-search", |request: SearchRequest| {
                 // The caller gave up while this waited in the queue: do not
@@ -563,6 +568,7 @@ impl Launcher {
         // the index, so typing filters them rather than searching.
         if self.levels.is_active() {
             self.mode = Mode::Search;
+            self.no_results_shown = false;
             self.close_menu();
             self.set_rows(self.levels.rows(&query));
             self.selected = 0;
@@ -589,6 +595,9 @@ impl Launcher {
         self.refresh_processes = refresh;
         if mode != Mode::Translate {
             self.translation = None;
+        }
+        if home || mode != self.mode {
+            self.no_results_shown = false;
         }
         self.mode = mode;
         self.close_menu();
@@ -641,7 +650,13 @@ impl Launcher {
                     this.refresh_processes = false;
                 }
                 let before = this.selected_row().map(|r| r.id.clone());
-                this.publish(rows, &query, 0);
+                // Empty again: nothing on screen changes, so the list is
+                // left as it is. The answer and suggestions below still run.
+                let empty = rows.is_empty();
+                if !(empty && this.rows.is_empty() && this.no_results_shown) {
+                    this.publish(rows, &query, 0);
+                }
+                this.no_results_shown = empty;
                 if let Some((for_query, id)) = this.pending_restore.take()
                     && for_query == query
                     && let Some(at) = this.rows.iter().position(|r| r.id == id)
@@ -3081,7 +3096,10 @@ impl Launcher {
             HINT_LEVEL.text()
         } else if self.answer_owns_enter() {
             HINT_ANSWER.text()
-        } else if self.rows.is_empty() && !self.searching && self.mode == Mode::Search {
+        } else if self.rows.is_empty()
+            && (!self.searching || self.no_results_shown)
+            && self.mode == Mode::Search
+        {
             HINT_EMPTY.text()
         } else {
             self.mode.hint()
@@ -3128,7 +3146,7 @@ impl Launcher {
             .map(|card| {
                 if two_col {
                     card
-                } else if self.rows.is_empty() && self.searching {
+                } else if self.rows.is_empty() && self.searching && !self.no_results_shown {
                     card.child(div().flex_1())
                 } else if self.rows.is_empty() {
                     card.child(self.empty_state(th)).child(div().flex_1())
