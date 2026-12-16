@@ -656,7 +656,7 @@ impl Launcher {
                 if !(empty && this.rows.is_empty() && this.no_results_shown) {
                     this.publish(rows, &query, 0);
                 }
-                this.no_results_shown = empty;
+                this.no_results_shown = empty && !home;
                 if let Some((for_query, id)) = this.pending_restore.take()
                     && for_query == query
                     && let Some(at) = this.rows.iter().position(|r| r.id == id)
