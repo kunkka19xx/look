@@ -28,12 +28,13 @@ This document tracks what `look` supports today and what is planned next.
 - preview pane: text/image file previews, markdown drawn as headings, lists and fenced code rather than shown as source, plus folder previews listing the immediate children (folders first, capped at 30, click to open)
 - hide the selected app from Look with `Cmd+Shift+H` / `Ctrl+Shift+H` so it stops appearing in results
 - run the selected app as administrator with `Ctrl+Shift+Enter` (Windows only, triggers a UAC prompt)
+- launch a new instance of the selected app with `Ctrl+N` or from the `Ctrl+K` menu (Windows and Linux). `Enter` raises the app's open window; this starts it again, and the app decides whether that opens a new window
 - process search with `ps"` prefix: `Enter` measures the selected process's CPU on demand, `Cmd+D` / `Ctrl+D` kills it, `Cmd+C` / `Ctrl+C` copies its PID. Rows show `Port:` for any listening port, and typing a port number matches the process that holds it. Typing scores a cached snapshot, so the process table is walked only on entering the mode and after a kill
 
 ### Clipboard and translation
 
 - clipboard history mode with `c"` prefix
-- clipboard history (recent text clips, size set by `clipboard_history_limit`, default 10, range 10 to 100); file/folder copies are excluded. History survives a quit: macOS keeps it in the shared `look.db`, Linux and Windows in `look/clipboard.json` under the user data directory
+- clipboard history (recent text clips, size set by `clipboard_history_limit`, default 10, range 10 to 100); file/folder copies are excluded. History survives a quit: macOS keeps it in the shared `look.db`, Linux and Windows in `look/clipboard.json` under the user data directory, readable by that user only. A copy a password manager marks as secret is never recorded, and `clipboard_history_enabled=false` (Linux and Windows) stops the recording and deletes what was kept
 - copied-image history with `ci"` prefix: thumbnail rows named after the app the copy came from, or `Image from screen` on a session that will not say which window was in front (GNOME and KDE Wayland); each image is stored as a PNG in a `clipboard-images` folder in Look's data directory, size set by `clipboard_image_limit` (default 20, range 5 to 50)
 - paste the selected clip straight into the app you came from with `Cmd+I` / `Ctrl+I`, text and images alike; the clip stays on the clipboard
 - remove the selected clipboard history item with `Cmd+D` / `Ctrl+D`

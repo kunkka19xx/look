@@ -25,12 +25,15 @@
 //! into an editor. The same paths go on as CF_UNICODETEXT too. macOS gets this
 //! for free: an `NSURL` on the pasteboard carries its own string form.
 
+use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GHND, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{GHND, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::Shell::DROPFILES;
+use windows::core::PCWSTR;
 
 // CF_HDROP. Defined in winuser.h as `15`; the windows crate exposes it via
 // Win32_System_Ole / Win32_System_SystemServices, but it's just a constant -
@@ -150,5 +153,45 @@ unsafe fn set_clipboard_data(
                 Err(format!("SetClipboardData failed: {e}"))
             }
         }
+    }
+}
+
+/// The id of a format apps agree on by name. Zero when it cannot be had.
+fn registered_format(name: &str) -> u32 {
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `wide` is NUL-terminated and outlives the call.
+    unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) }
+}
+
+/// Whether the clip on the clipboard is offered in the format of this name.
+pub(crate) fn format_offered(name: &str) -> bool {
+    let format = registered_format(name);
+    // SAFETY: plain Win32 call with no pointers.
+    format != 0 && unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+
+/// The DWORD a clip carries in the format of this name, if it has one.
+pub(crate) fn format_dword(name: &str) -> Option<u32> {
+    if !format_offered(name) {
+        return None;
+    }
+    let format = registered_format(name);
+    // SAFETY: the handle belongs to the clipboard and stays valid while it
+    // is open; the read stays inside the size the allocation reports.
+    unsafe {
+        OpenClipboard(Some(HWND::default())).ok()?;
+        let value = GetClipboardData(format).ok().and_then(|handle| {
+            let memory = HGLOBAL(handle.0);
+            let ptr = GlobalLock(memory) as *const u32;
+            if ptr.is_null() {
+                return None;
+            }
+            let value =
+                (GlobalSize(memory) >= std::mem::size_of::<u32>()).then(|| ptr.read_unaligned());
+            let _ = GlobalUnlock(memory);
+            value
+        });
+        let _ = CloseClipboard();
+        value
     }
 }
