@@ -12,8 +12,8 @@ use linows_backend::look_engine::hotkey::{Hotkey, HotkeyCheck, Key, Modifier};
 use crate::shortcuts::{
     ACTIONS, APPS_FOCUS, CLEAR_PICKS, CLIP_PASTE, CLIP_REMOVE, COMMAND_MODE, COPY, DIGIT_ROWS,
     EDIT, HELP, HIDE_APP, OPEN_BY_DIGIT, OPEN_PICKED, PASTE, PICK, PROCESS_COPY_PID, PROCESS_KILL,
-    QUICK_TOGGLE, RELOAD_CONFIG, REVEAL, SETTINGS, SWITCH_LAYOUT, TERMINAL, TODO_REDO, TODO_SAVE,
-    TODO_TOGGLE_PAGE, TODO_UNDO, TRASH, WEB_SEARCH,
+    QUICK_TOGGLE, RELOAD_CONFIG, REVEAL, SETTINGS, SWITCH_LAYOUT, TERMINAL, TODO_REDO, TODO_REPEAT,
+    TODO_SAVE, TODO_TOGGLE_PAGE, TODO_UNDO, TRASH, WEB_SEARCH,
 };
 
 pub const CONFIG_KEY_PREFIX: &str = "shortcut_";
@@ -105,6 +105,7 @@ pub const DEFINITIONS: &[Definition] = &[
     def(TODO_SAVE, &["ctrl+s"], Scope::Todo),
     def(TODO_UNDO, &["ctrl+z"], Scope::Todo),
     def(TODO_REDO, &["ctrl+shift+z"], Scope::Todo),
+    def(TODO_REPEAT, &["ctrl+r"], Scope::Todo),
 ];
 
 pub fn definition(id: &str) -> Option<&'static Definition> {

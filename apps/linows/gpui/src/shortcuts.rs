@@ -94,6 +94,7 @@ pub const TODO_TOGGLE_PAGE: &str = "todo.togglePage";
 pub const TODO_SAVE: &str = "todo.save";
 pub const TODO_UNDO: &str = "todo.undo";
 pub const TODO_REDO: &str = "todo.redo";
+pub const TODO_REPEAT: &str = "todo.repeat";
 pub const SPEED_RERUN: &str = "speed.rerun";
 pub const SPEED_REVEAL: &str = "speed.revealAddress";
 pub const CALC_EVALUATE: &str = "calc.evaluate";
@@ -429,6 +430,11 @@ fn build() -> Vec<Group> {
                     "Ctrl+Shift+Z",
                     "Redo an undone task change inside /todo",
                 ),
+                Entry::new(
+                    TODO_REPEAT,
+                    "Ctrl+R",
+                    "Repeat the task being added inside /todo",
+                ),
                 Entry::new(SPEED_RERUN, "R", "Run the test again inside /speed"),
                 Entry::new(
                     SPEED_REVEAL,
@@ -644,6 +650,7 @@ mod tests {
             TODO_SAVE,
             TODO_UNDO,
             TODO_REDO,
+            TODO_REPEAT,
             SPEED_RERUN,
             SPEED_REVEAL,
             CALC_EVALUATE,
