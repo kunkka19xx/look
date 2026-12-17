@@ -265,14 +265,15 @@ impl Settings {
             return body.child(self.sheet(th, cx));
         }
         let mut present = HashSet::new();
-        let body = match &self.extend.reading {
-            Reading::Pending => body,
-            Reading::Unreadable => body.child(warning(UNREADABLE, th)),
+        let installed = match &self.extend.reading {
+            Reading::Pending => None,
+            Reading::Unreadable => Some(warning(UNREADABLE, th)),
             Reading::Ready(inventory) => {
-                body.child(self.extend_sections(inventory, &mut present, th, cx))
+                Some(self.extend_sections(inventory, &mut present, th, cx))
             }
         };
         body.child(self.browse_section(&present, th, cx))
+            .children(installed)
     }
 
     /// `present` collects the file names in the sources directory, which

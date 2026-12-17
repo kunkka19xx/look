@@ -24,6 +24,7 @@ use crate::controls;
 use crate::launcher::Launcher;
 use crate::pick;
 use crate::search::{Changed, input_for, search_field};
+use crate::shortcuts;
 use crate::theme::Theme;
 
 const TITLE: &str = "Browse lookbook";
@@ -44,7 +45,8 @@ const KIND_FILE: &str = "file";
 const KIND_CHOICE: &str = "choice";
 const FOLDER_PROMPT: &str = "Use Folder";
 const FILE_PROMPT: &str = "Use File";
-const FILTER_W: f32 = 160.0;
+const FILTER_W: f32 = 230.0;
+const CONTROLS_GAP: f32 = 8.0;
 const SETUP_BOX_W: f32 = 300.0;
 const SHEET_GAP: f32 = 10.0;
 const FILE_GAP: f32 = 12.0;
@@ -58,6 +60,35 @@ const FIELDS_PADDING_Y: f32 = 4.0;
 const CONTENTS_PADDING: f32 = 8.0;
 const CONTENTS_LINE_HEIGHT: f32 = 1.35;
 const LINK_UNDERLINE: f32 = 1.0;
+
+/// Which entries the list shows, by whether they are already here.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Status {
+    #[default]
+    All,
+    Installed,
+    NotInstalled,
+}
+
+impl Status {
+    const ALL: [Self; 3] = [Self::All, Self::Installed, Self::NotInstalled];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Installed => "Installed",
+            Self::NotInstalled => "Not installed",
+        }
+    }
+
+    fn admits(self, here: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Installed => here,
+            Self::NotInstalled => !here,
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 enum Reading {
@@ -82,6 +113,7 @@ pub(super) struct Browse {
     opens: u64,
     /// Mirrored out of the box, so the filter outlives it.
     filter: String,
+    status: Status,
     /// Installed during this visit, so a card says so before the list
     /// behind it has reloaded.
     installed: HashSet<String>,
@@ -485,7 +517,7 @@ impl Settings {
 
     // --- Render ------------------------------------------------------------------
 
-    /// The section under the installed lists. `present` is the file names
+    /// The section above the installed lists. `present` is the file names
     /// in the sources directory, which says what is already here.
     pub(super) fn browse_section(
         &self,
@@ -494,7 +526,7 @@ impl Settings {
         cx: &mut Context<Launcher>,
     ) -> Div {
         let ready = matches!(self.browse.reading, Reading::Ready(_));
-        let header = div()
+        let title = div()
             .flex()
             .items_center()
             .gap(px(HEADER_GAP))
@@ -505,9 +537,22 @@ impl Settings {
                     .text_color(th.text)
                     .child(TITLE),
             )
-            .child(muted(SUBTITLE, th.font_size - 3.0, th))
-            .child(div().flex_1())
-            .when(ready, |el| el.child(self.filter_box(th, cx)));
+            .child(muted(SUBTITLE, th.font_size - 3.0, th));
+        let header = div()
+            .flex()
+            .flex_col()
+            .gap(px(ROW_GAP))
+            .when(ready, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(CONTROLS_GAP))
+                        .child(self.status_capsules(th, cx))
+                        .child(self.filter_box(th, cx)),
+                )
+            })
+            .child(title);
         let body: AnyElement = match &self.browse.reading {
             Reading::Pending => muted(READING_CATALOG, th.font_size - 2.0, th).into_any_element(),
             Reading::Failed(message) => div()
@@ -521,13 +566,18 @@ impl Settings {
                 )
                 .into_any_element(),
             Reading::Ready(catalog) => {
-                let shown = matching(&catalog.entries, &self.browse.filter);
+                let mut shown = matching(&catalog.entries, &self.browse.filter);
+                shown.retain(|entry| self.browse.status.admits(self.is_here(entry, present)));
                 if shown.is_empty() {
                     muted(
-                        format!(
-                            "Nothing matches \u{201C}{}\u{201D}.",
-                            self.browse.filter.trim()
-                        ),
+                        if self.browse.filter.trim().is_empty() {
+                            format!("No {} entries.", self.browse.status.label().to_lowercase())
+                        } else {
+                            format!(
+                                "Nothing matches \u{201C}{}\u{201D}.",
+                                self.browse.filter.trim()
+                            )
+                        },
                         th.font_size - 2.0,
                         th,
                     )
@@ -553,6 +603,29 @@ impl Settings {
             .gap(px(ROW_GAP))
             .child(header)
             .child(body)
+    }
+
+    fn status_capsules(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
+        div().flex().flex_shrink_0().gap(px(HEADER_GAP)).children(
+            Status::ALL.into_iter().enumerate().map(|(i, status)| {
+                shortcuts::filter_capsule(status.label(), status == self.browse.status, th)
+                    .id(("lookbook-status", i))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.settings.browse.status = status;
+                        cx.notify();
+                    }))
+            }),
+        )
+    }
+
+    /// Whether the entry is already in the sources directory.
+    fn is_here(&self, entry: &Entry, present: &HashSet<&str>) -> bool {
+        self.browse.installed.contains(&entry.id)
+            || (!entry.files.is_empty()
+                && entry
+                    .files
+                    .iter()
+                    .all(|file| present.contains(file.as_str())))
     }
 
     fn filter_box(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
@@ -604,12 +677,7 @@ impl Settings {
             .filter(|program| self.browse.missing.contains(*program))
             .map(String::as_str)
             .collect();
-        let here = self.browse.installed.contains(&entry.id)
-            || (!entry.files.is_empty()
-                && entry
-                    .files
-                    .iter()
-                    .all(|file| present.contains(file.as_str())));
+        let here = self.is_here(entry, present);
         let header = div()
             .flex()
             .items_center()
