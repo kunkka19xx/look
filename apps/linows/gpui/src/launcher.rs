@@ -650,13 +650,8 @@ impl Launcher {
                     this.refresh_processes = false;
                 }
                 let before = this.selected_row().map(|r| r.id.clone());
-                // Empty again: nothing on screen changes, so the list is
-                // left as it is. The answer and suggestions below still run.
-                let empty = rows.is_empty();
-                if !(empty && this.rows.is_empty() && this.no_results_shown) {
-                    this.publish(rows, &query, 0);
-                }
-                this.no_results_shown = empty && !home;
+                this.publish(rows, &query, 0);
+                this.no_results_shown = this.rows.is_empty() && !home;
                 if let Some((for_query, id)) = this.pending_restore.take()
                     && for_query == query
                     && let Some(at) = this.rows.iter().position(|r| r.id == id)
@@ -3092,14 +3087,12 @@ impl Launcher {
             .child(self.selection_pill(th, cx))
             .child(list);
 
+        let waiting_for_results = self.searching && !self.no_results_shown;
         let hint = if self.levels.is_active() {
             HINT_LEVEL.text()
         } else if self.answer_owns_enter() {
             HINT_ANSWER.text()
-        } else if self.rows.is_empty()
-            && (!self.searching || self.no_results_shown)
-            && self.mode == Mode::Search
-        {
+        } else if self.rows.is_empty() && !waiting_for_results && self.mode == Mode::Search {
             HINT_EMPTY.text()
         } else {
             self.mode.hint()
@@ -3146,7 +3139,7 @@ impl Launcher {
             .map(|card| {
                 if two_col {
                     card
-                } else if self.rows.is_empty() && self.searching && !self.no_results_shown {
+                } else if self.rows.is_empty() && waiting_for_results {
                     card.child(div().flex_1())
                 } else if self.rows.is_empty() {
                     card.child(self.empty_state(th)).child(div().flex_1())
