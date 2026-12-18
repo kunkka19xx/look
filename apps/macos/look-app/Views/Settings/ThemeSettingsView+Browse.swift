@@ -127,6 +127,18 @@ struct LookbookBrowseSection: View {
             }
         }
         .task { catalog.load() }
+        // The list behind this section reloads after an install, which is
+        // what brings `present` up to date. A marker from this visit then
+        // has files to check: one removed since says so, and would
+        // otherwise read as installed for as long as the screen is open.
+        // Entries with no files have nothing to check and keep their mark.
+        .onChange(of: present) { _, new in
+            guard case .ready(let entries) = catalog.reading else { return }
+            installed = installed.filter { id in
+                guard let entry = entries.first(where: { $0.id == id }) else { return true }
+                return entry.files.isEmpty || entry.files.allSatisfy(new.contains)
+            }
+        }
         .sheet(item: $opening) { entry in
             LookbookInstallSheet(entry: entry) { installed.insert(entry.id) }
                 .environmentObject(themeStore)

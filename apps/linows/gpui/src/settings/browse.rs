@@ -5,7 +5,7 @@
 //! Nothing is fetched until the Extend tab shows: the catalog is a
 //! deliberate network call, not something Look does on launch.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::prelude::*;
 use gpui::{
@@ -115,8 +115,9 @@ pub(super) struct Browse {
     filter: String,
     status: Status,
     /// Installed during this visit, so a card says so before the list
-    /// behind it has reloaded.
-    installed: HashSet<String>,
+    /// behind it has reloaded. Each id carries the inventory read in flight
+    /// when it landed: only a later read can say the files are gone.
+    installed: HashMap<String, u64>,
     sheet: Option<Sheet>,
 }
 
@@ -180,6 +181,26 @@ impl Browse {
         self.installed.clear();
         self.sheet = None;
         self.reads += 1;
+    }
+
+    /// Drops the markers of entries an inventory read, started after they
+    /// were installed, no longer finds: removing one must not leave it
+    /// reading as installed. Markers from a read still in flight stay, as
+    /// do entries with no files to look for.
+    pub(super) fn reconcile(&mut self, read: u64, present: &HashSet<String>) {
+        let Reading::Ready(catalog) = &self.reading else {
+            return;
+        };
+        self.installed.retain(|id, at| {
+            *at >= read
+                || catalog
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == *id)
+                    .is_none_or(|entry| {
+                        entry.files.is_empty() || entry.files.iter().all(|f| present.contains(f))
+                    })
+        });
     }
 
     /// Fetches the catalog when none is in hand, and probes the
@@ -374,6 +395,7 @@ impl Browse {
             cx,
             move || lookbook::install(&request, crate::state()),
             move |this, outcome, cx| {
+                let read = this.settings.extend.reads();
                 let browse = &mut this.settings.browse;
                 let written = outcome
                     .as_ref()
@@ -386,7 +408,7 @@ impl Browse {
                     Ok(_) => None,
                 };
                 if failure.is_none() {
-                    browse.installed.insert(id);
+                    browse.installed.insert(id, read);
                 }
                 // Closed meanwhile, by Escape or another tab: the files are
                 // on disk all the same, so the sheet is the optional part.
@@ -620,7 +642,7 @@ impl Settings {
 
     /// Whether the entry is already in the sources directory.
     fn is_here(&self, entry: &Entry, present: &HashSet<&str>) -> bool {
-        self.browse.installed.contains(&entry.id)
+        self.browse.installed.contains_key(&entry.id)
             || (!entry.files.is_empty()
                 && entry
                     .files
