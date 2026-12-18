@@ -190,6 +190,19 @@ fn reload_answers_null() {
 }
 
 #[test]
+fn reload_picks_up_a_changed_config() {
+    let scratch = Scratch::seeded("serve-config");
+    let mut session = Session::start(&scratch);
+    session.read();
+    assert!(titles(&session.search("zzqx")).is_empty());
+
+    std::fs::write(scratch.0.join("config"), "alias_zzqx=Safari\n").expect("write the config");
+    session.ask(json!({ "id": 2, "method": "reload" }));
+
+    assert_eq!(titles(&session.search("zzqx")).first(), Some(&"Safari"));
+}
+
+#[test]
 fn a_change_to_the_index_is_found_without_a_reload() {
     let scratch = Scratch::seeded("serve-changed");
     let mut session = Session::start(&scratch);

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use look_engine::QueryEngine;
+use look_engine::config::RuntimeConfig;
 use serde_json::{Value, json};
 
 use crate::engine;
@@ -73,6 +74,7 @@ impl Index {
     /// The stamps are read before the load, so a write that lands during it
     /// shows up as a change on the next request.
     fn reload(&mut self) -> Result<(), CliError> {
+        RuntimeConfig::invalidate_cache();
         let seen = Self::stamps(&self.path);
         self.engine = engine::open_at(&self.path)?;
         self.seen = seen;
