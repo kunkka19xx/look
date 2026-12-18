@@ -99,6 +99,16 @@ struct ExtendSettingsTab: View {
     @ViewBuilder
     private func sections(of inventory: Inventory) -> some View {
         let declarations = declarations(of: inventory)
+        // The browser sits first so its filter is reachable without scrolling.
+        // It still reads the installed list below, so it can tell which
+        // entries are already here rather than only remembering this visit.
+        LookbookBrowseSection(
+            // Only what the user installed. A connector manifest an app put
+            // in ~/.look/connectors can share a name with a catalog entry,
+            // and installing would not touch it.
+            present: Set(inventory.blocks.filter { !$0.fromApp }.map { fileName($0.file) })
+        )
+
         section(
             "Installed by apps",
             "~/.look/connectors",
@@ -110,15 +120,6 @@ struct ExtendSettingsTab: View {
             "~/.look/sources",
             declarations.filter { !$0.fromApp },
             empty: "Nothing declared yet."
-        )
-
-        // The installed list is right above, so the browser can tell which
-        // entries are already here rather than only remembering this visit.
-        LookbookBrowseSection(
-            // Only what the user installed. A connector manifest an app put
-            // in ~/.look/connectors can share a name with a catalog entry,
-            // and installing would not touch it.
-            present: Set(inventory.blocks.filter { !$0.fromApp }.map { fileName($0.file) })
         )
 
         if inventory.problems.isEmpty, inventory.blocks.allSatisfy(\.needs.isEmpty) {
