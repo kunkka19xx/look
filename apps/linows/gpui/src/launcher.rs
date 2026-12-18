@@ -139,6 +139,10 @@ const STACKED_CONTENT_GAP: f32 = 12.0;
 /// The results footer's Todo tally, the webview's `.hint-todo`: it takes
 /// the hint's last slot, and hovering it lists what is left today.
 const TODO_HINT_GAP: f32 = 4.0;
+/// macOS `HintBar` separates hints with `"  •  "` (two spaces each side);
+/// the shared `HINT_SEP` has one. Pad the right by one space's width at the
+/// default 13px hint size so the Todo icon keeps macOS's clearance.
+const TODO_HINT_SEP_PAD_RIGHT: f32 = 4.0;
 const TODO_HINT_ICON: f32 = 12.0;
 const TODO_BUBBLE_W: f32 = 240.0;
 const TODO_BUBBLE_GAP: f32 = 10.0;
@@ -2788,6 +2792,7 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(TODO_HINT_GAP))
+            .text_size(px(th.font_size - 1.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(th.accent)
             .cursor_pointer()
@@ -2806,7 +2811,13 @@ impl Launcher {
             .children(bubble);
         base.flex()
             .items_center()
-            .child(muted_text(format!("{lead}{HINT_SEP}"), th))
+            // The separator's trailing space otherwise wraps to a phantom
+            // second line, making the hint taller and centring Todo lower.
+            .child(
+                muted_text(format!("{lead}{HINT_SEP}"), th)
+                    .whitespace_nowrap()
+                    .pr(px(TODO_HINT_SEP_PAD_RIGHT)),
+            )
             .child(widget)
     }
 
