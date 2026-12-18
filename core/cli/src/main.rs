@@ -7,6 +7,7 @@
 mod engine;
 mod error;
 mod search;
+mod serve;
 mod version;
 
 use std::process::ExitCode;
@@ -18,12 +19,14 @@ const USAGE: &str = "\
 usage: looki <command>
 
   search <query> [--limit N] [--json]   ranked results for a query
+  serve                                 answer searches read from stdin, one JSON per line
   version [--json]                      version, license and protocol
   help                                  this text";
 
 #[derive(Debug, PartialEq)]
 enum Command {
     Search(SearchArgs),
+    Serve,
     Version { json: bool },
     Help,
 }
@@ -33,6 +36,7 @@ impl Command {
     fn json(&self) -> bool {
         match self {
             Self::Search(args) => args.json,
+            Self::Serve => true,
             Self::Version { json } => *json,
             Self::Help => false,
         }
@@ -45,6 +49,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, CliError> {
     };
     match command.as_str() {
         "search" => search::parse(args).map(Command::Search),
+        "serve" => serve::parse(args).map(|()| Command::Serve),
         "version" | "--version" | "-V" => {
             version::parse(args).map(|json| Command::Version { json })
         }
@@ -56,6 +61,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, CliError> {
 fn run(command: &Command) -> Result<(), CliError> {
     match command {
         Command::Search(args) => search::run(args),
+        Command::Serve => serve::run(),
         Command::Version { json } => {
             version::run(*json);
             Ok(())
@@ -130,6 +136,12 @@ mod tests {
                 json: false,
             }))
         );
+    }
+
+    #[test]
+    fn serve_takes_no_options() {
+        assert_eq!(parsed("serve"), Ok(Command::Serve));
+        assert!(matches!(parsed("serve --json"), Err(CliError::Usage(_))));
     }
 
     #[test]
