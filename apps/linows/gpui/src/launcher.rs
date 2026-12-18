@@ -2792,6 +2792,7 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(TODO_HINT_GAP))
+            .text_size(px(th.font_size - 1.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(th.accent)
             .cursor_pointer()
