@@ -35,6 +35,12 @@ struct SearchInputBar: View {
         breadcrumb == nil && !isCommandMode && !isAIMode && themeStore.showsChristmasDecorations()
     }
 
+    /// The plain-search glass is optional (`search_icon`); the mode icons are
+    /// not, since they are the only sign of the mode.
+    private var showsModeIcon: Bool {
+        breadcrumb != nil || isCommandMode || isAIMode || themeStore.searchIconEnabled
+    }
+
     /// Command mode wins the bar's identity (see the icon below), so the badge
     /// steps aside rather than sitting next to the `/command` capsule.
     private var showsBetaBadge: Bool { isAIMode && !isCommandMode }
@@ -84,7 +90,7 @@ struct SearchInputBar: View {
         HStack(spacing: 8) {
             if showsSnowman {
                 snowman
-            } else {
+            } else if showsModeIcon {
                 Image(
                     systemName: breadcrumb != nil
                         ? "chevron.right"

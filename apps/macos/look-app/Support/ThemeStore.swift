@@ -48,6 +48,10 @@ final class ThemeStore: ObservableObject {
     /// `hints_enabled`: the hint line and the author link. Config only, so
     /// it lives beside `settings` rather than in its saved blob.
     @Published private(set) var hintsEnabled = true
+    /// `search_icon`: the magnifying glass at the start of the search bar.
+    /// The command, assistant and drill-down icons stay, since they say
+    /// which mode the bar is in. Config only, like `hints_enabled`.
+    @Published private(set) var searchIconEnabled = true
     /// `search_placeholder`: what the empty search field says, exactly. The
     /// default text lives in the config file, so empty means none.
     @Published private(set) var searchPlaceholder = ""
@@ -528,6 +532,7 @@ final class ThemeStore: ObservableObject {
         extraFileScanRoots = []
         settings.shortcutBindings = [:]
         hintsEnabled = true
+        searchIconEnabled = true
         searchPlaceholder = ""
         settings.webSearchEngine = ThemeSettings.default.webSearchEngine
 
@@ -713,6 +718,10 @@ final class ThemeStore: ObservableObject {
             case "hints_enabled":
                 if let parsed = parseBool(value) {
                     hintsEnabled = parsed
+                }
+            case "search_icon":
+                if let parsed = parseBool(value) {
+                    searchIconEnabled = parsed
                 }
             case "search_placeholder":
                 searchPlaceholder = value
@@ -1097,6 +1106,10 @@ final class ThemeStore: ObservableObject {
 
         # The hint line along the bottom and the author link. false hides both.
         hints_enabled=true
+
+        # The magnifying glass at the start of the search bar. false hides it; the
+        # command, assistant and drill-down icons still show.
+        search_icon=true
 
         # Search bar placeholder. Empty shows none.
         search_placeholder=Type whatever you want

@@ -2656,6 +2656,8 @@ impl Launcher {
             .map(|el| {
                 if th.decorations && crate::snow::emoji_available(cx) {
                     el.child(crate::snow::snowman_icon())
+                } else if !th.search_icon {
+                    el
                 } else {
                     el.child(
                         svg()
