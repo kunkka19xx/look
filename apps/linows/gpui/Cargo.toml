@@ -58,7 +58,7 @@ embed-resource = "3.0"
 
 [target.'cfg(windows)'.dependencies]
 # Same version gpui_ce_windows pins, so features unify into one build.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "System",
     "UI_Composition",
     "UI_Composition_Desktop",
@@ -73,9 +73,9 @@ windows = { version = "0.62", features = [
 ] }
 # The build `windows` already links; it does not re-export the vector types
 # the composition calls take.
-windows-numerics = "0.3"
+windows-numerics = "0.101"
 # The launcher toggle on Windows; Wayland goes through the compositor.
-global-hotkey = "0.10"
+global-hotkey = "0.11"
 # The control socket; zbus already builds this version.
 uds_windows = "1.2"
 
