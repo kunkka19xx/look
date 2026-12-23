@@ -7,7 +7,10 @@ use crate::scoring::{
     query_kind_penalty_with_settings_flag,
 };
 use look_indexing::{Candidate, CandidateIdKind, CandidateKind};
-use look_matching::{fuzzy_quality_bonus_prepared, fuzzy_score_prepared, prepare_query};
+use look_matching::{
+    fuzzy_quality_bonus_prepared, fuzzy_score_prepared, pinyin_title_score, prepare_pinyin_query,
+    prepare_query,
+};
 use look_ranking::rank_score;
 use regex::RegexBuilder;
 use std::collections::{BinaryHeap, HashSet};
@@ -345,6 +348,9 @@ impl QueryEngine {
     ) -> Vec<(u32, i64)> {
         // Stage 1: fast retrieval over all candidates into a bounded top-K pool.
         let prepared_query = prepare_query(normalized_query);
+        // Pinyin matching is only for pure ASCII-letter queries; anything with
+        // Han, digits, regex or path characters stays out of this path.
+        let pinyin_query = prepare_pinyin_query(normalized_query);
         let mut top = BinaryHeap::new();
         let has_path_hint = normalized_query.contains('/');
         // Query-level flag reused across all candidates in this search pass.
@@ -380,6 +386,15 @@ impl QueryEngine {
                 .as_deref()
                 .and_then(|keywords| fuzzy_score_prepared(&prepared_query, keywords))
                 .map(|value| value / 2);
+            // Pinyin fallback for Han titles: `weixin` and `wx` reach `微信`.
+            // The haystacks were converted once at load time, so this costs
+            // nothing for titles without Han characters.
+            let pinyin_score = pinyin_query.as_deref().and_then(|query| {
+                candidate
+                    .title_pinyin
+                    .as_ref()
+                    .and_then(|title| pinyin_title_score(query, title))
+            });
             let path_score = if has_path_hint {
                 path_match_score(normalized_query, &candidate.path_search)
             } else {
@@ -409,6 +424,7 @@ impl QueryEngine {
                 path_score,
                 alias_score,
                 keywords_score,
+                pinyin_score,
             ]
             .into_iter()
             .flatten()
@@ -803,5 +819,75 @@ mod tests {
     fn term_boundary_match_accepts_full_token() {
         assert!(QueryEngine::has_term_boundary_match("arc browser", "arc"));
         assert!(QueryEngine::has_term_boundary_match("arc-browser", "arc"));
+    }
+
+    #[test]
+    fn pinyin_queries_find_han_titles() {
+        let engine = QueryEngine::new(vec![
+            Candidate::new("app:weixin", CandidateKind::App, "微信", "/apps/weixin"),
+            Candidate::new(
+                "app:tengxun",
+                CandidateKind::App,
+                "腾讯会议",
+                "/apps/tengxun",
+            ),
+        ]);
+
+        for query in ["weixin", "wx", "wei xin", "wei'xin"] {
+            let ids: Vec<String> = engine
+                .search_scored(query, 10)
+                .into_iter()
+                .map(|(candidate, _)| candidate.id.to_string())
+                .collect();
+            assert_eq!(
+                ids.first().map(String::as_str),
+                Some("app:weixin"),
+                "query {query}: {ids:?}"
+            );
+        }
+
+        // Initials reach the title `腾讯会议` as `txhy`.
+        let ids: Vec<String> = engine
+            .search_scored("txhy", 10)
+            .into_iter()
+            .map(|(candidate, _)| candidate.id.to_string())
+            .collect();
+        assert!(ids.contains(&"app:tengxun".to_string()), "{ids:?}");
+    }
+
+    #[test]
+    fn pinyin_matches_stay_below_real_title_matches() {
+        let engine = QueryEngine::new(vec![
+            Candidate::new("app:weixin", CandidateKind::App, "微信", "/apps/weixin"),
+            Candidate::new(
+                "app:weixin-latin",
+                CandidateKind::App,
+                "Weixin",
+                "/apps/weixin-latin",
+            ),
+        ]);
+
+        let ids: Vec<String> = engine
+            .search_scored("weixin", 10)
+            .into_iter()
+            .map(|(candidate, _)| candidate.id.to_string())
+            .collect();
+        assert_eq!(ids, ["app:weixin-latin", "app:weixin"]);
+    }
+
+    #[test]
+    fn pinyin_does_not_leak_into_non_letter_queries() {
+        let engine = QueryEngine::new(vec![Candidate::new(
+            "app:weixin",
+            CandidateKind::App,
+            "微信",
+            "/apps/weixin",
+        )]);
+
+        // The Han query still works through the direct title match, and
+        // digit or non-letter queries never take the pinyin path.
+        assert_eq!(engine.search_scored("微信", 10).len(), 1);
+        assert!(engine.search_scored("wx1", 10).is_empty());
+        assert!(engine.search_scored("qq", 10).is_empty());
     }
 }
