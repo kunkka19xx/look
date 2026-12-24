@@ -23,6 +23,7 @@ const MAX_EXTENDS_DEPTH: usize = 8;
 const BUILTIN: &[(&str, &str)] = &[
     ("catppuccin", include_str!("../builtin/catppuccin.toml")),
     ("tokyo-night", include_str!("../builtin/tokyo-night.toml")),
+    ("rose-pine", include_str!("../builtin/rose-pine.toml")),
 ];
 
 /// Where installed themes live: `~/.look/themes`.
@@ -31,7 +32,7 @@ pub fn themes_dir(home: &Path) -> PathBuf {
 }
 
 /// Spellings the macOS config has written, compared lowercased.
-const ALIASES: &[(&str, &str)] = &[("tokyonight", "tokyo-night")];
+const ALIASES: &[(&str, &str)] = &[("tokyonight", "tokyo-night"), ("rosepine", "rose-pine")];
 
 /// The id `raw` names: trimmed, lowercased, an old spelling mapped.
 pub fn canonical_id(raw: &str) -> String {
