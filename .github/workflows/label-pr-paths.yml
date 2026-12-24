@@ -1,0 +1,21 @@
+name: Label PR paths
+
+# pull_request_target so the token can write on Dependabot and fork PRs too.
+# Safe here: the job never checks out or runs PR code.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: label-pr-paths-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/labeler@v7
