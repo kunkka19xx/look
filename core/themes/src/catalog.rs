@@ -20,7 +20,7 @@ const CUSTOM_NAME: &str = "Custom";
 /// How many themes an `extends` chain may load, counting the theme itself.
 const MAX_EXTENDS_DEPTH: usize = 8;
 
-const BUILTIN: &[(&str, &str)] = &[];
+const BUILTIN: &[(&str, &str)] = &[("catppuccin", include_str!("../builtin/catppuccin.toml"))];
 
 /// Where installed themes live: `~/.look/themes`.
 pub fn themes_dir(home: &Path) -> PathBuf {

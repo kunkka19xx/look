@@ -325,6 +325,17 @@ mod tests {
     }
 
     #[test]
+    fn a_named_tone_follows_the_users_text_opacity() {
+        let resolved = resolve(
+            &entries(&[(THEME_KEY, "catppuccin"), ("ui_font_opacity", "0.5")]),
+            Platform::MacOs,
+            &nowhere(),
+        );
+        assert_eq!(resolved.colors.text_secondary.a, 0.5);
+        assert!((resolved.colors.text_muted.a - 0.5 * MUTED_ALPHA_SCALE).abs() < f32::EPSILON);
+    }
+
+    #[test]
     fn an_unknown_name_falls_back_with_a_warning() {
         let unknown = resolve(
             &entries(&[(THEME_KEY, "nope")]),
