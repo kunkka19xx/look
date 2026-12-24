@@ -25,6 +25,9 @@ concurrency:
   group: ci-nix-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full ci' && '-ignored' || '' }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   # The Linux job in ci.yml already compiles and tests the code, so a PR only
   # needs Nix when packaging or dependencies change, or when asked by label.
