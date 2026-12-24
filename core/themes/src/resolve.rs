@@ -336,6 +336,17 @@ mod tests {
     }
 
     #[test]
+    fn an_old_spelling_still_finds_its_theme() {
+        let old = resolve(
+            &entries(&[(THEME_KEY, "tokyoNight")]),
+            Platform::MacOs,
+            &nowhere(),
+        );
+        assert_eq!(old.id, "tokyo-night");
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+    }
+
+    #[test]
     fn an_unknown_name_falls_back_with_a_warning() {
         let unknown = resolve(
             &entries(&[(THEME_KEY, "nope")]),
