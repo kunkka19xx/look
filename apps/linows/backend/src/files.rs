@@ -81,6 +81,60 @@ pub fn copy_files_to_clipboard(paths: &[String]) -> Result<(), String> {
         Err("file clipboard not supported on this platform".to_string())
     }
 }
+/// Look's folder under the user's data directory.
+const DATA_DIR_NAME: &str = "look";
+
+/// The user alone: the clipboard history, the databases and the control
+/// socket live in the data dir.
+#[cfg(unix)]
+const PRIVATE_DIR_MODE: u32 = 0o700;
+#[cfg(unix)]
+const PRIVATE_FILE_MODE: u32 = 0o600;
+
+/// Where Look keeps what it writes for itself: `~/.local/share/look`,
+/// `%APPDATA%\look`.
+pub fn data_dir() -> Option<std::path::PathBuf> {
+    dirs::data_dir().map(|dir| dir.join(DATA_DIR_NAME))
+}
+
+/// Where Look keeps what stays on this machine: `~/.local/share/look`,
+/// `%LOCALAPPDATA%\look`.
+pub fn local_data_dir() -> Option<std::path::PathBuf> {
+    dirs::data_local_dir().map(|dir| dir.join(DATA_DIR_NAME))
+}
+
+/// Closes the data dir to other users, one from an older Look included.
+/// Windows keeps both of its folders inside the profile, which already is.
+pub fn make_data_dir_private() {
+    #[cfg(unix)]
+    for dir in [data_dir(), local_data_dir()].into_iter().flatten() {
+        make_private(&dir);
+    }
+}
+
+#[cfg(unix)]
+fn make_private(dir: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(PRIVATE_DIR_MODE));
+}
+
+/// Writes a file only the user can read. The mode is for a file made here;
+/// an older one keeps its own, behind the private dir.
+pub fn write_private(path: &std::path::Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(PRIVATE_FILE_MODE);
+    }
+    options.open(path)?.write_all(contents.as_ref())
+}
+
 pub fn get_home_dir() -> Option<String> {
     // Windows has USERPROFILE, not HOME - prefer it there so JS-side quick
     // folders (Desktop/Documents/…) resolve. Fall back to HOME for Linux/macOS.
@@ -294,3 +348,54 @@ pub fn list_folder(path: &str) -> Option<FolderListing> {
 
 /// The preview's "Modified", in the user's own time zone.
 const MODIFIED_FORMAT: &str = "%Y-%m-%d %H:%M";
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    const MODE_BITS: u32 = 0o777;
+    const OPEN_DIR_MODE: u32 = 0o755;
+
+    fn mode(path: &std::path::Path) -> u32 {
+        std::fs::metadata(path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & MODE_BITS
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("look-files-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_data_dir_from_an_older_look_is_closed() {
+        let dir = scratch("dir");
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(OPEN_DIR_MODE))
+            .expect("chmod");
+
+        make_private(&dir);
+
+        assert_eq!(mode(&dir), PRIVATE_DIR_MODE);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_private_file_is_readable_by_its_owner_alone() {
+        let dir = scratch("file");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("clipboard.json");
+
+        write_private(&path, "[]").expect("write");
+        assert_eq!(mode(&path), PRIVATE_FILE_MODE);
+        // A second write replaces the contents, it does not append.
+        write_private(&path, "{}").expect("rewrite");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "{}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
