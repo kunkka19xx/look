@@ -878,6 +878,12 @@ mod tests {
                 "Weixin",
                 "/apps/weixin-latin",
             ),
+            Candidate::new(
+                "app:weixin-diacritic",
+                CandidateKind::App,
+                "Wéixìn",
+                "/apps/weixin-diacritic",
+            ),
         ]);
 
         let ids: Vec<String> = engine
@@ -885,7 +891,10 @@ mod tests {
             .into_iter()
             .map(|(candidate, _)| candidate.id.to_string())
             .collect();
-        assert_eq!(ids, ["app:weixin-latin", "app:weixin"]);
+        assert_eq!(
+            ids,
+            ["app:weixin-latin", "app:weixin-diacritic", "app:weixin"]
+        );
     }
 
     #[test]

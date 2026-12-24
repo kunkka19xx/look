@@ -5,7 +5,7 @@ const USAGE_LOG_SCALE: f64 = 5.0;
 pub fn rank_score(base_score: i64, query: &str, candidate: &Candidate, title_lower: &str) -> i64 {
     let mut score = base_score;
 
-    if candidate.title.eq_ignore_ascii_case(query) {
+    if candidate.title.eq_ignore_ascii_case(query) || title_lower.eq_ignore_ascii_case(query) {
         score += 500;
     }
 

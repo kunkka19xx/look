@@ -33,9 +33,11 @@ const FULL_EXACT_SCORE: i64 = 1_880;
 const SINGLE_HAN_EXACT_SCORE: i64 = 1_100;
 /// Full pinyin prefix match for 3+ letter queries (`wei` -> `微信`): stays
 /// below literal title substring matches (`1_200`) so filenames containing a
-/// short Latin token are not outranked by incidental pinyin prefixes.
+/// short Latin token are not outranked by incidental pinyin prefixes, and its
+/// floor stays at `MID_FULL_BASE` (`700`) so even a very long prefix match
+/// always outranks any mid-title match (`<= 698`).
 const FULL_PREFIX_BASE: i64 = 1_050;
-const FULL_PREFIX_FLOOR: i64 = 300;
+const FULL_PREFIX_FLOOR: i64 = MID_FULL_BASE;
 /// Mid-title syllable-boundary full pinyin match for 3+ letter queries
 /// (`weixin` -> `企业微信`, `yinyue` -> `网易云音乐`): below prefix matches
 /// (`1_050`) so `微信` and `微信读书` always outrank `企业微信`.
@@ -64,16 +66,13 @@ pub const MIN_QUERY_CHARS: usize = 2;
 pub struct PinyinTitle {
     full: String,
     initials: String,
-    /// Byte offsets in `full` where Han syllables (or polyphone phrases) begin.
-    /// Non-empty because `from_text` returns `None` without Han text; index 0
-    /// is the first Han character (`0` for Han-leading titles, `> 0` for titles
-    /// like `2026年报.pdf` or `QQ音乐`).
+    /// Byte offsets in `full` where each Han syllable begins (including inside
+    /// polyphone phrase overrides). Non-empty because `from_text` returns
+    /// `None` without Han text; index 0 is the first Han character (`0` for
+    /// Han-leading titles, `> 0` for titles like `2026年报.pdf` or `QQ音乐`).
     han_full_starts: Vec<usize>,
     /// Byte offset in `initials` where the first Han syllable begins.
     han_initials_start: usize,
-    /// Number of Han characters converted (a 2-char polyphone override like
-    /// `音乐` counts as 2 even though it records one boundary offset).
-    han_char_count: usize,
 }
 
 impl PinyinTitle {
@@ -97,7 +96,6 @@ impl PinyinTitle {
         let mut initials = String::with_capacity(text.len());
         let mut han_full_starts = Vec::new();
         let mut han_initials_start: Option<usize> = None;
-        let mut han_char_count = 0usize;
         let mut i = 0;
 
         while i < text.len() {
@@ -122,15 +120,16 @@ impl PinyinTitle {
 
             let rest = &text[i..];
 
-            if let Some((phrase, phrase_full, phrase_initials)) = POLYPHONE_OVERRIDES
+            if let Some((phrase, syllables)) = POLYPHONE_OVERRIDES
                 .iter()
-                .find(|(phrase, _, _)| rest.starts_with(phrase))
+                .find(|(phrase, _)| rest.starts_with(phrase))
             {
-                han_full_starts.push(full.len());
                 han_initials_start.get_or_insert(initials.len());
-                han_char_count += phrase.chars().count();
-                full.push_str(phrase_full);
-                initials.push_str(phrase_initials);
+                for &syllable in *syllables {
+                    han_full_starts.push(full.len());
+                    full.push_str(syllable);
+                    initials.push(syllable.as_bytes()[0] as char);
+                }
                 i += phrase.len();
                 continue;
             }
@@ -141,7 +140,6 @@ impl PinyinTitle {
             if let Some(pinyin) = ch.to_pinyin() {
                 han_full_starts.push(full.len());
                 han_initials_start.get_or_insert(initials.len());
-                han_char_count += 1;
                 push_normalized_pinyin(&mut full, pinyin.plain());
                 push_normalized_pinyin(&mut initials, pinyin.first_letter());
             }
@@ -153,7 +151,6 @@ impl PinyinTitle {
             initials,
             han_full_starts,
             han_initials_start,
-            han_char_count,
         })
     }
 
@@ -174,7 +171,7 @@ impl PinyinTitle {
     /// same-name Latin folder (`WeiXin`). Single-Han titles stay excluded so a
     /// 1-char folder (`茶`, `爱`) cannot displace English app prefixes.
     pub fn is_multi_han_exact_full(&self, prepared_query: &str) -> bool {
-        self.han_char_count >= 2
+        self.han_full_starts.len() >= 2
             && self.han_full_starts[0] == 0
             && self.full.len() == prepared_query.len()
             && matches_pinyin_prefix(&self.full, prepared_query)
@@ -242,7 +239,7 @@ pub fn pinyin_title_score(prepared_query: &str, title: &PinyinTitle) -> Option<i
     }
 
     let first_han = title.han_full_starts[0];
-    let multi_han = title.han_char_count >= 2;
+    let multi_han = title.han_full_starts.len() >= 2;
     let full = score_full_prefix(prepared_query, &title.full, 0, multi_han)
         .max(if first_han > 0 {
             score_full_prefix(prepared_query, &title.full, first_han, multi_han)
@@ -320,7 +317,7 @@ fn matches_pinyin_prefix(haystack: &str, query: &str) -> bool {
     if haystack.starts_with(query) {
         return true;
     }
-    if query.len() > haystack.len() || !haystack.contains('v') {
+    if query.len() > haystack.len() {
         return false;
     }
 
@@ -339,76 +336,76 @@ fn matches_pinyin_prefix(haystack: &str, query: &str) -> bool {
 }
 
 /// Phrases whose default single-character reading in the `pinyin` crate is
-/// wrong, mapped to the ASCII full pinyin and initials they should produce.
-/// Checked longest-listed first at the current position before falling back to
-/// the single character.
-const POLYPHONE_OVERRIDES: &[(&str, &str, &str)] = &[
-    ("重新开始", "chongxinkaishi", "cxks"),
-    ("重新開始", "chongxinkaishi", "cxks"),
-    ("长截图", "changjietu", "cjt"),
-    ("重庆", "chongqing", "cq"),
-    ("重慶", "chongqing", "cq"),
-    ("重新", "chongxin", "cx"),
-    ("重复", "chongfu", "cf"),
-    ("重启", "chongqi", "cq"),
-    ("重装", "chongzhuang", "cz"),
-    ("重置", "chongzhi", "cz"),
-    ("长沙", "changsha", "cs"),
-    ("長沙", "changsha", "cs"),
-    ("长春", "changchun", "cc"),
-    ("長春", "changchun", "cc"),
-    ("长城", "changcheng", "cc"),
-    ("長城", "changcheng", "cc"),
-    ("长度", "changdu", "cd"),
-    ("长安", "changan", "ca"),
-    ("银行", "yinhang", "yh"),
-    ("銀行", "yinhang", "yh"),
-    ("行业", "hangye", "hy"),
-    ("行情", "hangqing", "hq"),
-    ("行列", "hanglie", "hl"),
-    ("厦门", "xiamen", "xm"),
-    ("音乐", "yinyue", "yy"),
-    ("音樂", "yinyue", "yy"),
-    ("乐器", "yueqi", "yq"),
-    ("樂器", "yueqi", "yq"),
-    ("睡觉", "shuijiao", "sj"),
-    ("角色", "juese", "js"),
-    ("空调", "kongtiao", "kt"),
-    ("调整", "tiaozheng", "tz"),
-    ("調整", "tiaozheng", "tz"),
-    ("调试", "tiaoshi", "ts"),
-    ("調試", "tiaoshi", "ts"),
-    ("调色", "tiaose", "ts"),
-    ("成都", "chengdu", "cd"),
-    ("都市", "dushi", "ds"),
-    ("首都", "shoudu", "sd"),
-    ("西藏", "xizang", "xz"),
-    ("藏族", "zangzu", "zz"),
-    ("会计", "kuaiji", "kj"),
-    ("會計", "kuaiji", "kj"),
-    ("便宜", "pianyi", "py"),
-    ("归还", "guihuan", "gh"),
-    ("人参", "renshen", "rs"),
-    ("参差", "cenci", "cc"),
-    ("传记", "zhuanji", "zj"),
-    ("校对", "jiaodui", "jd"),
-    ("校正", "jiaozheng", "jz"),
-    ("模样", "muyang", "my"),
-    ("埋怨", "manyuan", "my"),
-    ("秘鲁", "bilu", "bl"),
-    ("给予", "jiyu", "jy"),
-    ("出差", "chuchai", "cc"),
-    ("游说", "youshui", "ys"),
-    ("类似", "leisi", "ls"),
-    ("相似", "xiangsi", "xs"),
-    ("星宿", "xingxiu", "xx"),
-    ("提防", "difang", "df"),
-    ("恐吓", "konghe", "kh"),
-    ("堵塞", "duse", "ds"),
-    ("弹窗", "tanchuang", "tc"),
-    ("弹出", "tanchu", "tc"),
-    ("着火", "zhaohuo", "zh"),
-    ("着急", "zhaoji", "zj"),
+/// wrong, mapped to per-character ASCII syllables so both initials and internal
+/// syllable boundaries are preserved. Checked longest-listed first at the
+/// current position before falling back to the single character.
+const POLYPHONE_OVERRIDES: &[(&str, &[&str])] = &[
+    ("重新开始", &["chong", "xin", "kai", "shi"]),
+    ("重新開始", &["chong", "xin", "kai", "shi"]),
+    ("长截图", &["chang", "jie", "tu"]),
+    ("重庆", &["chong", "qing"]),
+    ("重慶", &["chong", "qing"]),
+    ("重新", &["chong", "xin"]),
+    ("重复", &["chong", "fu"]),
+    ("重启", &["chong", "qi"]),
+    ("重装", &["chong", "zhuang"]),
+    ("重置", &["chong", "zhi"]),
+    ("长沙", &["chang", "sha"]),
+    ("長沙", &["chang", "sha"]),
+    ("长春", &["chang", "chun"]),
+    ("長春", &["chang", "chun"]),
+    ("长城", &["chang", "cheng"]),
+    ("長城", &["chang", "cheng"]),
+    ("长度", &["chang", "du"]),
+    ("长安", &["chang", "an"]),
+    ("银行", &["yin", "hang"]),
+    ("銀行", &["yin", "hang"]),
+    ("行业", &["hang", "ye"]),
+    ("行情", &["hang", "qing"]),
+    ("行列", &["hang", "lie"]),
+    ("厦门", &["xia", "men"]),
+    ("音乐", &["yin", "yue"]),
+    ("音樂", &["yin", "yue"]),
+    ("乐器", &["yue", "qi"]),
+    ("樂器", &["yue", "qi"]),
+    ("睡觉", &["shui", "jiao"]),
+    ("角色", &["jue", "se"]),
+    ("空调", &["kong", "tiao"]),
+    ("调整", &["tiao", "zheng"]),
+    ("調整", &["tiao", "zheng"]),
+    ("调试", &["tiao", "shi"]),
+    ("調試", &["tiao", "shi"]),
+    ("调色", &["tiao", "se"]),
+    ("成都", &["cheng", "du"]),
+    ("都市", &["du", "shi"]),
+    ("首都", &["shou", "du"]),
+    ("西藏", &["xi", "zang"]),
+    ("藏族", &["zang", "zu"]),
+    ("会计", &["kuai", "ji"]),
+    ("會計", &["kuai", "ji"]),
+    ("便宜", &["pian", "yi"]),
+    ("归还", &["gui", "huan"]),
+    ("人参", &["ren", "shen"]),
+    ("参差", &["cen", "ci"]),
+    ("传记", &["zhuan", "ji"]),
+    ("校对", &["jiao", "dui"]),
+    ("校正", &["jiao", "zheng"]),
+    ("模样", &["mu", "yang"]),
+    ("埋怨", &["man", "yuan"]),
+    ("秘鲁", &["bi", "lu"]),
+    ("给予", &["ji", "yu"]),
+    ("出差", &["chu", "chai"]),
+    ("游说", &["you", "shui"]),
+    ("类似", &["lei", "si"]),
+    ("相似", &["xiang", "si"]),
+    ("星宿", &["xing", "xiu"]),
+    ("提防", &["di", "fang"]),
+    ("恐吓", &["kong", "he"]),
+    ("堵塞", &["du", "se"]),
+    ("弹窗", &["tan", "chuang"]),
+    ("弹出", &["tan", "chu"]),
+    ("着火", &["zhao", "huo"]),
+    ("着急", &["zhao", "ji"]),
 ];
 
 #[cfg(test)]
@@ -558,18 +555,32 @@ mod tests {
             PinyinTitle::from_text("重新开始").unwrap().initials(),
             "cxks"
         );
+        // Internal syllable boundaries inside phrase overrides stay searchable.
+        let restart = PinyinTitle::from_text("重新开始").unwrap();
+        assert!(pinyin_title_score("kaishi", &restart).is_some());
+        assert!(pinyin_title_score("xin", &restart).is_some());
         assert_eq!(PinyinTitle::from_text("弹窗").unwrap().full(), "tanchuang");
         assert_eq!(PinyinTitle::from_text("类似").unwrap().full(), "leisi");
     }
 
     #[test]
     fn polyphone_overrides_are_all_ascii_non_redundant_and_prefix_safe() {
-        for (idx, &(phrase, full, initials)) in POLYPHONE_OVERRIDES.iter().enumerate() {
-            assert!(full.is_ascii(), "{phrase}: non-ASCII full {full}");
-            assert!(
-                initials.is_ascii(),
-                "{phrase}: non-ASCII initials {initials}"
+        for (idx, &(phrase, syllables)) in POLYPHONE_OVERRIDES.iter().enumerate() {
+            assert_eq!(
+                syllables.len(),
+                phrase.chars().count(),
+                "{phrase}: syllable count must match char count"
             );
+            let mut full = String::new();
+            let mut initials = String::new();
+            for &syllable in syllables {
+                assert!(
+                    !syllable.is_empty() && syllable.bytes().all(|b| b.is_ascii_lowercase()),
+                    "{phrase}: invalid syllable {syllable:?}"
+                );
+                full.push_str(syllable);
+                initials.push(syllable.as_bytes()[0] as char);
+            }
 
             // Every override must actually differ from the single-character default.
             let mut default_full = String::new();
@@ -585,7 +596,7 @@ mod tests {
             );
 
             // No earlier entry may shadow a longer later entry with the same prefix.
-            for &(earlier, _, _) in &POLYPHONE_OVERRIDES[..idx] {
+            for &(earlier, _) in &POLYPHONE_OVERRIDES[..idx] {
                 assert!(
                     !phrase.starts_with(earlier),
                     "{phrase} is shadowed by earlier override {earlier}"
@@ -595,11 +606,19 @@ mod tests {
     }
 
     #[test]
-    fn long_han_titles_never_produce_negative_scores() {
-        let long_title = "微信".repeat(200);
-        let pinyin = PinyinTitle::from_text(&long_title).unwrap();
-        assert!(pinyin_title_score("wei", &pinyin).unwrap() > 0);
-        assert!(pinyin_title_score("wx", &pinyin).unwrap() > 0);
+    fn long_han_titles_never_produce_negative_scores_and_prefixes_beat_mid_title() {
+        let long_title = "微信".repeat(130);
+        let long_pinyin = PinyinTitle::from_text(&long_title).unwrap();
+        let wecom = PinyinTitle::from_text("企业微信").unwrap();
+
+        let long_prefix = pinyin_title_score("weixin", &long_pinyin).unwrap();
+        let mid_title = pinyin_title_score("weixin", &wecom).unwrap();
+        assert!(
+            long_prefix > mid_title,
+            "prefix {long_prefix} > mid {mid_title}"
+        );
+        assert!(pinyin_title_score("wei", &long_pinyin).unwrap() > 0);
+        assert!(pinyin_title_score("wx", &long_pinyin).unwrap() > 0);
     }
 
     #[test]
