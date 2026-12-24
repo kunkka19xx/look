@@ -890,4 +890,93 @@ mod tests {
         assert!(engine.search_scored("wx1", 10).is_empty());
         assert!(engine.search_scored("qq", 10).is_empty());
     }
+
+    #[test]
+    fn pinyin_handles_u_umlaut_and_prefixed_han_titles() {
+        let engine = QueryEngine::new(vec![
+            Candidate::new(
+                "folder:lvyou",
+                CandidateKind::Folder,
+                "旅游攻略",
+                "/docs/旅游攻略",
+            ),
+            Candidate::new(
+                "file:report",
+                CandidateKind::File,
+                "2026年报.pdf",
+                "/docs/2026年报.pdf",
+            ),
+        ]);
+
+        for query in ["lvyou", "luyou", "lüyou"] {
+            let ids: Vec<String> = engine
+                .search_scored(query, 10)
+                .into_iter()
+                .map(|(candidate, _)| candidate.id.to_string())
+                .collect();
+            assert_eq!(ids, ["folder:lvyou"], "query {query}");
+        }
+
+        for query in ["nianbao", "nb"] {
+            let ids: Vec<String> = engine
+                .search_scored(query, 10)
+                .into_iter()
+                .map(|(candidate, _)| candidate.id.to_string())
+                .collect();
+            assert_eq!(ids, ["file:report"], "query {query}");
+        }
+    }
+
+    #[test]
+    fn pinyin_initials_and_short_prefixes_do_not_bury_latin_apps_or_files() {
+        let engine = QueryEngine::new(vec![
+            Candidate::new("app:wt", CandidateKind::App, "Windows Terminal", "/apps/wt"),
+            Candidate::new(
+                "app:gc",
+                CandidateKind::App,
+                "Google Chrome",
+                "/apps/chrome",
+            ),
+            Candidate::new(
+                "file:readme",
+                CandidateKind::File,
+                "README.md",
+                "/docs/README.md",
+            ),
+            Candidate::new(
+                "file:deploy",
+                CandidateKind::File,
+                "deploy.sh",
+                "/scripts/deploy.sh",
+            ),
+            Candidate::new("folder:wt", CandidateKind::Folder, "文档", "/docs/文档"),
+            Candidate::new("file:wt", CandidateKind::File, "问题.txt", "/docs/问题.txt"),
+            Candidate::new("folder:gc", CandidateKind::Folder, "工程", "/docs/工程"),
+            Candidate::new("folder:md", CandidateKind::Folder, "名单", "/docs/名单"),
+            Candidate::new(
+                "file:sh",
+                CandidateKind::File,
+                "时间表.xlsx",
+                "/docs/时间表.xlsx",
+            ),
+        ]);
+
+        for (query, expected_first) in [
+            ("wt", "app:wt"),
+            ("gc", "app:gc"),
+            ("md", "file:readme"),
+            ("sh", "file:deploy"),
+        ] {
+            let ids: Vec<String> = engine
+                .search_scored(query, 10)
+                .into_iter()
+                .map(|(candidate, _)| candidate.id.to_string())
+                .collect();
+            assert_eq!(
+                ids.first().map(String::as_str),
+                Some(expected_first),
+                "query {query}: {ids:?}"
+            );
+        }
+    }
 }
