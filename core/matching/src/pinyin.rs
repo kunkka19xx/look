@@ -67,12 +67,29 @@ impl PinyinTitle {
     /// dropped so they can never split a syllable. Non-ASCII pinyin vowels are
     /// folded to ASCII (`ü` → `v`, `ê` → `e`) so every haystack is pure ASCII.
     pub fn from_text(text: &str) -> Option<Self> {
+        // Pure ASCII titles can never contain Han characters; bail out before
+        // allocating haystacks or scanning the polyphone table.
+        if text.is_ascii() {
+            return None;
+        }
+
         let mut full = String::with_capacity(text.len() * 2);
         let mut initials = String::with_capacity(text.len());
         let mut han_starts: Option<(usize, usize)> = None;
         let mut i = 0;
 
         while i < text.len() {
+            let b = text.as_bytes()[i];
+            if b < 0x80 {
+                i += 1;
+                if b.is_ascii_alphanumeric() {
+                    let lower = b.to_ascii_lowercase() as char;
+                    full.push(lower);
+                    initials.push(lower);
+                }
+                continue;
+            }
+
             let rest = &text[i..];
 
             if let Some((phrase, phrase_full, phrase_initials)) = POLYPHONE_OVERRIDES
@@ -93,10 +110,6 @@ impl PinyinTitle {
                 han_starts.get_or_insert((full.len(), initials.len()));
                 push_normalized_pinyin(&mut full, pinyin.plain());
                 push_normalized_pinyin(&mut initials, pinyin.first_letter());
-            } else if ch.is_ascii_alphanumeric() {
-                let lower = ch.to_ascii_lowercase();
-                full.push(lower);
-                initials.push(lower);
             }
         }
 
@@ -147,19 +160,25 @@ fn push_normalized_pinyin(out: &mut String, syllable: &str) {
 /// shorter than [`MIN_QUERY_CHARS`]: Chinese, digits, regex or path characters
 /// must never reach the pinyin path.
 pub fn prepare_pinyin_query(query: &str) -> Option<String> {
-    let mut out = String::with_capacity(query.len());
+    let trimmed = query.trim();
+    let mut out = String::with_capacity(trimmed.len());
+    let mut last_was_sep = false;
 
-    for ch in query.chars() {
+    for ch in trimmed.chars() {
         if ch.is_ascii_alphabetic() {
             out.push(ch.to_ascii_lowercase());
+            last_was_sep = false;
         } else if ch.is_whitespace() || matches!(ch, '\'' | '’' | '-') {
-            continue;
+            if out.is_empty() {
+                return None;
+            }
+            last_was_sep = true;
         } else {
             return None;
         }
     }
 
-    (out.len() >= MIN_QUERY_CHARS).then_some(out)
+    (!last_was_sep && out.len() >= MIN_QUERY_CHARS).then_some(out)
 }
 
 /// Best score for a prepared pinyin query against a title's pinyin haystacks.
@@ -170,6 +189,9 @@ pub fn prepare_pinyin_query(query: &str) -> Option<String> {
 /// DP pass over mid-string subsequences is unnecessary and would add cost per
 /// Han candidate on every keystroke.
 pub fn pinyin_title_score(prepared_query: &str, title: &PinyinTitle) -> Option<i64> {
+    if prepared_query.is_empty() {
+        return None;
+    }
     let full = score_full(prepared_query, &title.full, 0).max(if title.han_full_start > 0 {
         score_full(prepared_query, &title.full, title.han_full_start)
     } else {
@@ -248,30 +270,40 @@ fn matches_pinyin_prefix(haystack: &str, query: &str) -> bool {
 /// the single character.
 const POLYPHONE_OVERRIDES: &[(&str, &str, &str)] = &[
     ("重新开始", "chongxinkaishi", "cxks"),
+    ("重新開始", "chongxinkaishi", "cxks"),
     ("长截图", "changjietu", "cjt"),
     ("重庆", "chongqing", "cq"),
+    ("重慶", "chongqing", "cq"),
     ("重新", "chongxin", "cx"),
     ("重复", "chongfu", "cf"),
     ("重启", "chongqi", "cq"),
     ("重装", "chongzhuang", "cz"),
     ("重置", "chongzhi", "cz"),
     ("长沙", "changsha", "cs"),
+    ("長沙", "changsha", "cs"),
     ("长春", "changchun", "cc"),
+    ("長春", "changchun", "cc"),
     ("长城", "changcheng", "cc"),
+    ("長城", "changcheng", "cc"),
     ("长度", "changdu", "cd"),
     ("长安", "changan", "ca"),
     ("银行", "yinhang", "yh"),
+    ("銀行", "yinhang", "yh"),
     ("行业", "hangye", "hy"),
     ("行情", "hangqing", "hq"),
     ("行列", "hanglie", "hl"),
     ("厦门", "xiamen", "xm"),
     ("音乐", "yinyue", "yy"),
+    ("音樂", "yinyue", "yy"),
     ("乐器", "yueqi", "yq"),
+    ("樂器", "yueqi", "yq"),
     ("睡觉", "shuijiao", "sj"),
     ("角色", "juese", "js"),
     ("空调", "kongtiao", "kt"),
     ("调整", "tiaozheng", "tz"),
+    ("調整", "tiaozheng", "tz"),
     ("调试", "tiaoshi", "ts"),
+    ("調試", "tiaoshi", "ts"),
     ("调色", "tiaose", "ts"),
     ("成都", "chengdu", "cd"),
     ("都市", "dushi", "ds"),
@@ -279,6 +311,7 @@ const POLYPHONE_OVERRIDES: &[(&str, &str, &str)] = &[
     ("西藏", "xizang", "xz"),
     ("藏族", "zangzu", "zz"),
     ("会计", "kuaiji", "kj"),
+    ("會計", "kuaiji", "kj"),
     ("便宜", "pianyi", "py"),
     ("归还", "guihuan", "gh"),
     ("人参", "renshen", "rs"),
@@ -465,11 +498,16 @@ mod tests {
         assert_eq!(prepare_pinyin_query("微信"), None);
         assert_eq!(prepare_pinyin_query("weixin/"), None);
         assert_eq!(prepare_pinyin_query(""), None);
+        assert_eq!(prepare_pinyin_query("--help"), None);
+        assert_eq!(prepare_pinyin_query("-wx"), None);
+        assert_eq!(prepare_pinyin_query("wx-"), None);
+        assert_eq!(prepare_pinyin_query("'wx'"), None);
     }
 
     #[test]
     fn full_pinyin_and_initials_match() {
         let pinyin = PinyinTitle::from_text("微信").unwrap();
+        assert_eq!(pinyin_title_score("", &pinyin), None);
         assert!(pinyin_title_score("weixin", &pinyin).is_some());
         assert!(pinyin_title_score("wei", &pinyin).is_some());
         assert!(pinyin_title_score("wx", &pinyin).is_some());
