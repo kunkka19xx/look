@@ -4,7 +4,7 @@ name: PR status labels
 on:
   workflow_run:
     workflows: [CI, CI Nix Build, Review signal]
-    types: [requested, completed]
+    types: [in_progress, completed]
   # Resolving a review thread fires no event, so catch up hourly.
   schedule:
     - cron: "17 * * * *"
@@ -24,10 +24,10 @@ concurrency:
 
 jobs:
   sync:
-    # CI starting means new commits, which make an approval stale.
+    # A CI start can make an approval or a green result stale.
     if: |
       github.event_name != 'workflow_run' ||
-      github.event.workflow_run.name == 'CI' ||
+      (github.event.action == 'in_progress' && github.event.workflow_run.name != 'Review signal') ||
       (github.event.action == 'completed' && github.event.workflow_run.conclusion != 'skipped')
     runs-on: ubuntu-latest
     steps:

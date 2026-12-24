@@ -17,6 +17,7 @@ for ((attempt = 1; attempt <= MERGE_STATE_ATTEMPTS; attempt++)); do
 done
 changes="$(jq -r -f "$FILTER" <<<"$prs")"
 
+failed=0
 while IFS=$'\t' read -r action number label; do
   [[ -n "$action" ]] || continue
   echo "$action '$label' on #$number"
@@ -24,8 +25,9 @@ while IFS=$'\t' read -r action number label; do
 
   labels_path="repos/{owner}/{repo}/issues/$number/labels"
   if [[ "$action" == add ]]; then
-    gh api --silent --method POST "$labels_path" -f "labels[]=$label"
+    gh api --silent --method POST "$labels_path" -f "labels[]=$label" || failed=1
   else
-    gh api --silent --method DELETE "$labels_path/${label// /%20}"
+    gh api --silent --method DELETE "$labels_path/${label// /%20}" || failed=1
   fi
 done <<<"$changes"
+exit "$failed"
