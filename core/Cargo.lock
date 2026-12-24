@@ -425,6 +425,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "look-themes"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "look-todo"
 version = "0.1.0"
 dependencies = [
