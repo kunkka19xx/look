@@ -28,6 +28,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("dracula", include_str!("../builtin/dracula.toml")),
     ("kanagawa", include_str!("../builtin/kanagawa.toml")),
     ("kindle", include_str!("../builtin/kindle.toml")),
+    ("liquid", include_str!("../builtin/liquid.toml")),
 ];
 
 /// Where installed themes live: `~/.look/themes`.

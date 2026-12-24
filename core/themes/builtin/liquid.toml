@@ -1,0 +1,32 @@
+name = "Liquid"
+appearance = "dark"
+
+[colors]
+tint = "#1a2133c7"
+text = "#fafaffff"
+text_secondary = "#dbe3f2"
+text_muted = "#b8c4deff"
+border = "#ffffff1a"
+panel = "#9eb8eb1a"
+control = "#a8c2f01f"
+selection = "#6699ff94"
+accent = "#70b8ff"
+on_accent = "#0a1221"
+success = "#66dba8"
+warning = "#ffc76b"
+danger = "#ff7585"
+
+[syntax]
+keyword = "#d17dc9"
+string = "#e8a86b"
+comment = "#737873"
+number = "#8cc7d6"
+
+[macos.surface]
+style = "glass"
+blur_opacity = 1.0
+
+[macos.colors]
+tint = "#1a213359"
+text_muted = "#b8c4de"
+divider = "#ffffff2e"
