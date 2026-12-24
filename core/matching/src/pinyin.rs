@@ -21,10 +21,16 @@
 
 use pinyin::ToPinyin;
 
-/// Full pinyin exact match (`weixin` == `微信`): stays below Latin exact
-/// (`2_000` + rank bonuses) and Latin prefix (`~1_500` + prefix bonus), while
-/// ranking above a mid-title substring match (`1_200`).
-const FULL_EXACT_SCORE: i64 = 1_450;
+/// Multi-Han full pinyin exact match (`weixin` == `微信`): stays below Latin
+/// exact (`2_000`) in `look-matching`, while the engine grants the matching
+/// `rank_score` exact+prefix bonus (`+700`) so a Chinese app (`2_800`) beats a
+/// same-name Latin folder (`WeiXin`, `2_698`) while still trailing a same-kind
+/// Latin app (`Weixin`, `2_920`).
+const FULL_EXACT_SCORE: i64 = 1_880;
+/// Single-Han full pinyin exact match (`cha` == `茶`, `ai` == `爱`): kept below
+/// title substring matches (`1_200`) so a single-character Chinese folder never
+/// outranks an English app prefix (`ChatGPT`) or substring (`OpenAI`).
+const SINGLE_HAN_EXACT_SCORE: i64 = 1_100;
 /// Full pinyin prefix match for 3+ letter queries (`wei` -> `微信`): stays
 /// below literal title substring matches (`1_200`) so filenames containing a
 /// short Latin token are not outranked by incidental pinyin prefixes.
@@ -65,6 +71,9 @@ pub struct PinyinTitle {
     han_full_starts: Vec<usize>,
     /// Byte offset in `initials` where the first Han syllable begins.
     han_initials_start: usize,
+    /// Number of Han characters converted (a 2-char polyphone override like
+    /// `音乐` counts as 2 even though it records one boundary offset).
+    han_char_count: usize,
 }
 
 impl PinyinTitle {
@@ -88,6 +97,7 @@ impl PinyinTitle {
         let mut initials = String::with_capacity(text.len());
         let mut han_full_starts = Vec::new();
         let mut han_initials_start: Option<usize> = None;
+        let mut han_char_count = 0usize;
         let mut i = 0;
 
         while i < text.len() {
@@ -118,6 +128,7 @@ impl PinyinTitle {
             {
                 han_full_starts.push(full.len());
                 han_initials_start.get_or_insert(initials.len());
+                han_char_count += phrase.chars().count();
                 full.push_str(phrase_full);
                 initials.push_str(phrase_initials);
                 i += phrase.len();
@@ -130,6 +141,7 @@ impl PinyinTitle {
             if let Some(pinyin) = ch.to_pinyin() {
                 han_full_starts.push(full.len());
                 han_initials_start.get_or_insert(initials.len());
+                han_char_count += 1;
                 push_normalized_pinyin(&mut full, pinyin.plain());
                 push_normalized_pinyin(&mut initials, pinyin.first_letter());
             }
@@ -141,6 +153,7 @@ impl PinyinTitle {
             initials,
             han_full_starts,
             han_initials_start,
+            han_char_count,
         })
     }
 
@@ -152,6 +165,19 @@ impl PinyinTitle {
     /// First letter of each syllable, e.g. `wxds`.
     pub fn initials(&self) -> &str {
         &self.initials
+    }
+
+    /// Whether `prepared_query` is a full exact pinyin match of a Han-leading
+    /// title with at least two Han characters (`weixin` == `微信`, `yinyue` ==
+    /// `音乐`). Used by the engine to grant the same exact+prefix rank bonus
+    /// that Latin titles receive from `rank_score`, so a Chinese app outranks a
+    /// same-name Latin folder (`WeiXin`). Single-Han titles stay excluded so a
+    /// 1-char folder (`茶`, `爱`) cannot displace English app prefixes.
+    pub fn is_multi_han_exact_full(&self, prepared_query: &str) -> bool {
+        self.han_char_count >= 2
+            && self.han_full_starts[0] == 0
+            && self.full.len() == prepared_query.len()
+            && matches_pinyin_prefix(&self.full, prepared_query)
     }
 }
 
@@ -216,9 +242,10 @@ pub fn pinyin_title_score(prepared_query: &str, title: &PinyinTitle) -> Option<i
     }
 
     let first_han = title.han_full_starts[0];
-    let full = score_full_prefix(prepared_query, &title.full, 0)
+    let multi_han = title.han_char_count >= 2;
+    let full = score_full_prefix(prepared_query, &title.full, 0, multi_han)
         .max(if first_han > 0 {
-            score_full_prefix(prepared_query, &title.full, first_han)
+            score_full_prefix(prepared_query, &title.full, first_han, multi_han)
         } else {
             None
         })
@@ -246,14 +273,23 @@ pub fn pinyin_title_score(prepared_query: &str, title: &PinyinTitle) -> Option<i
     full.into_iter().chain(initials).max()
 }
 
-fn score_full_prefix(query: &str, haystack: &str, start_offset: usize) -> Option<i64> {
+fn score_full_prefix(
+    query: &str,
+    haystack: &str,
+    start_offset: usize,
+    multi_han: bool,
+) -> Option<i64> {
     let slice = &haystack[start_offset..];
     if !matches_pinyin_prefix(slice, query) {
         return None;
     }
 
     if start_offset == 0 && slice.len() == query.len() {
-        return Some(FULL_EXACT_SCORE);
+        return Some(if multi_han {
+            FULL_EXACT_SCORE
+        } else {
+            SINGLE_HAN_EXACT_SCORE
+        });
     }
 
     let extra = (haystack.len() as i64 - query.len() as i64).max(0);
@@ -602,6 +638,26 @@ mod tests {
         let pinyin = PinyinTitle::from_text("微信读书").unwrap();
         assert!(pinyin_title_score("wxd", &pinyin).is_some());
         assert!(pinyin_title_score("wxds", &pinyin).is_some());
+    }
+
+    #[test]
+    fn single_han_exact_stays_below_multi_han_exact() {
+        let tea = PinyinTitle::from_text("茶").unwrap();
+        let weixin = PinyinTitle::from_text("微信").unwrap();
+        let music = PinyinTitle::from_text("音乐").unwrap();
+
+        assert_eq!(
+            pinyin_title_score("cha", &tea),
+            Some(SINGLE_HAN_EXACT_SCORE)
+        );
+        assert!(!tea.is_multi_han_exact_full("cha"));
+        assert!(weixin.is_multi_han_exact_full("weixin"));
+        // Polyphone 2-char override still counts as 2 Han chars.
+        assert!(music.is_multi_han_exact_full("yinyue"));
+        assert!(
+            pinyin_title_score("weixin", &weixin).unwrap()
+                > pinyin_title_score("cha", &tea).unwrap()
+        );
     }
 
     #[test]

@@ -22,6 +22,11 @@ const RERANK_MIN_QUERY_CHARS: usize = 3;
 const REGEX_SIZE_LIMIT_BYTES: usize = 1024 * 1024;
 const SCORE_ALIAS_TITLE_MATCH: i64 = 1_520;
 const SCORE_ALIAS_SUBTITLE_MATCH: i64 = 1_260;
+/// Exact+prefix bonus matching `look_ranking::rank_score` (`500 + 200`),
+/// applied to exact full-pinyin matches on multi-Han titles (`微信` for
+/// `weixin`) so a Chinese app outranks a same-name Latin folder (`WeiXin`)
+/// while still trailing a same-kind Latin title (`Weixin`).
+const PINYIN_EXACT_RANK_BONUS: i64 = 700;
 /// How much wider than `limit` to search when source rows may shadow walker
 /// rows. Only source blocks pointed inside a scan root can shadow anything, so
 /// every row being a duplicate is not a real shape; 2x absorbs it and costs one
@@ -389,12 +394,19 @@ impl QueryEngine {
             // Pinyin fallback for Han titles: `weixin` and `wx` reach `微信`.
             // The haystacks were converted once at load time, so this costs
             // nothing for titles without Han characters.
-            let pinyin_score = pinyin_query.as_deref().and_then(|query| {
-                candidate
-                    .title_pinyin
-                    .as_ref()
-                    .and_then(|title| pinyin_title_score(query, title))
-            });
+            let (pinyin_score, pinyin_exact_bonus) =
+                match (pinyin_query.as_deref(), candidate.title_pinyin.as_ref()) {
+                    (Some(query), Some(title)) => {
+                        let score = pinyin_title_score(query, title);
+                        let bonus = if score.is_some() && title.is_multi_han_exact_full(query) {
+                            PINYIN_EXACT_RANK_BONUS
+                        } else {
+                            0
+                        };
+                        (score, bonus)
+                    }
+                    _ => (None, 0),
+                };
             let path_score = if has_path_hint {
                 path_match_score(normalized_query, &candidate.path_search)
             } else {
@@ -439,7 +451,8 @@ impl QueryEngine {
                 normalized_query,
                 &candidate.candidate,
                 &candidate.title_search,
-            ) + kind_bias(&candidate.candidate)
+            ) + pinyin_exact_bonus
+                + kind_bias(&candidate.candidate)
                 + self.source_bias(&candidate.candidate)
                 // Reuse precomputed query kind to keep this hot loop allocation-free.
                 + query_kind_penalty_with_settings_flag(settings_query, &candidate.candidate)
@@ -873,6 +886,55 @@ mod tests {
             .map(|(candidate, _)| candidate.id.to_string())
             .collect();
         assert_eq!(ids, ["app:weixin-latin", "app:weixin"]);
+    }
+
+    #[test]
+    fn exact_pinyin_chinese_app_outranks_same_name_latin_folder() {
+        let engine = QueryEngine::new(vec![
+            Candidate::new(
+                "folder:weixin",
+                CandidateKind::Folder,
+                "WeiXin",
+                "/downloads/sync/pictures/WeiXin",
+            ),
+            Candidate::new("app:weixin", CandidateKind::App, "微信", "/apps/weixin"),
+            Candidate::new(
+                "folder:yinyue",
+                CandidateKind::Folder,
+                "YinYue",
+                "/docs/YinYue",
+            ),
+            Candidate::new("app:yinyue", CandidateKind::App, "音乐", "/apps/yinyue"),
+            Candidate::new(
+                "app:chatgpt",
+                CandidateKind::App,
+                "ChatGPT",
+                "/apps/chatgpt",
+            ),
+            Candidate::new("folder:cha", CandidateKind::Folder, "茶", "/docs/茶"),
+        ]);
+
+        let weixin_ids: Vec<String> = engine
+            .search_scored("weixin", 10)
+            .into_iter()
+            .map(|(candidate, _)| candidate.id.to_string())
+            .collect();
+        assert_eq!(weixin_ids, ["app:weixin", "folder:weixin"]);
+
+        let music_ids: Vec<String> = engine
+            .search_scored("yinyue", 10)
+            .into_iter()
+            .map(|(candidate, _)| candidate.id.to_string())
+            .collect();
+        assert_eq!(music_ids, ["app:yinyue", "folder:yinyue"]);
+
+        // Single-Han folders must not displace English app prefixes.
+        let cha_ids: Vec<String> = engine
+            .search_scored("cha", 10)
+            .into_iter()
+            .map(|(candidate, _)| candidate.id.to_string())
+            .collect();
+        assert_eq!(cha_ids.first().map(String::as_str), Some("app:chatgpt"));
     }
 
     #[test]
