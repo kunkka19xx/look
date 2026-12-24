@@ -1,0 +1,16 @@
+name: Review signal
+
+# Reviews on fork PRs get a read-only token, so this job only finishes.
+# pr-status-labels.yml reacts to that with a token that can write.
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: github.event.action == 'dismissed' || github.event.review.state != 'commented'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Review state changed"
