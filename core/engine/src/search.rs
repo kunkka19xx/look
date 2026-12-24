@@ -925,6 +925,36 @@ mod tests {
                 .collect();
             assert_eq!(ids, ["file:report"], "query {query}");
         }
+        assert!(engine.search_scored("nianbaop", 10).is_empty());
+    }
+
+    #[test]
+    fn pinyin_reaches_mid_title_words_below_prefix_matches() {
+        let engine = QueryEngine::new(vec![
+            Candidate::new("app:weixin", CandidateKind::App, "微信", "/apps/weixin"),
+            Candidate::new("app:weread", CandidateKind::App, "微信读书", "/apps/weread"),
+            Candidate::new("app:wecom", CandidateKind::App, "企业微信", "/apps/wecom"),
+            Candidate::new(
+                "app:netease",
+                CandidateKind::App,
+                "网易云音乐",
+                "/apps/netease",
+            ),
+        ]);
+
+        let ids: Vec<String> = engine
+            .search_scored("weixin", 10)
+            .into_iter()
+            .map(|(candidate, _)| candidate.id.to_string())
+            .collect();
+        assert_eq!(ids, ["app:weixin", "app:weread", "app:wecom"]);
+
+        let music_ids: Vec<String> = engine
+            .search_scored("yinyue", 10)
+            .into_iter()
+            .map(|(candidate, _)| candidate.id.to_string())
+            .collect();
+        assert_eq!(music_ids, ["app:netease"]);
     }
 
     #[test]

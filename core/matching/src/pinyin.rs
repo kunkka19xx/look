@@ -8,9 +8,11 @@
 //! typed as one word — the way pinyin input methods turn it into characters —
 //! lines up with it. Initials keep one letter per syllable (`微信读书` → `wxds`).
 //! Non-Han Latin letters and digits in the title keep their place in both
-//! haystacks, so `微信 WeChat` still matches `wxwechat`, while the byte offset
-//! of the first Han character lets titles with a numeric or Latin prefix
-//! (`2026年报.pdf`, `QQ音乐`) still match their Han portion.
+//! haystacks, so `微信 WeChat` still matches `wxwechat`, while a `.` before an
+//! ASCII extension (`微信.pdf`) is preserved as a boundary so queries cannot
+//! bleed into `.pdf`/`.md`. Syllable offsets let prefixed titles (`2026年报.pdf`,
+//! `QQ音乐`) match their Han portion and 3+ letter full-pinyin queries reach
+//! non-leading words (`weixin` → `企业微信`, `yinyue` → `网易云音乐`).
 //!
 //! The `pinyin` crate converts one character at a time from a single default
 //! reading, which is wrong for a handful of very common words (`重庆` would be
@@ -28,6 +30,11 @@ const FULL_EXACT_SCORE: i64 = 1_450;
 /// short Latin token are not outranked by incidental pinyin prefixes.
 const FULL_PREFIX_BASE: i64 = 1_050;
 const FULL_PREFIX_FLOOR: i64 = 300;
+/// Mid-title syllable-boundary full pinyin match for 3+ letter queries
+/// (`weixin` -> `企业微信`, `yinyue` -> `网易云音乐`): below prefix matches
+/// (`1_050`) so `微信` and `微信读书` always outrank `企业微信`.
+const MID_FULL_BASE: i64 = 700;
+const MID_FULL_FLOOR: i64 = 200;
 /// Two-letter non-exact full prefixes (`sh` -> `视频`, `go` -> `工作`) match a
 /// large share of Chinese titles, so keep them at the initials tier until a
 /// third letter confirms full-pinyin intent.
@@ -51,9 +58,11 @@ pub const MIN_QUERY_CHARS: usize = 2;
 pub struct PinyinTitle {
     full: String,
     initials: String,
-    /// Byte offset in `full` where the first Han syllable begins (`0` for
-    /// Han-leading titles, `> 0` for titles like `2026年报` or `QQ音乐`).
-    han_full_start: usize,
+    /// Byte offsets in `full` where Han syllables (or polyphone phrases) begin.
+    /// Non-empty because `from_text` returns `None` without Han text; index 0
+    /// is the first Han character (`0` for Han-leading titles, `> 0` for titles
+    /// like `2026年报.pdf` or `QQ音乐`).
+    han_full_starts: Vec<usize>,
     /// Byte offset in `initials` where the first Han syllable begins.
     han_initials_start: usize,
 }
@@ -63,9 +72,11 @@ impl PinyinTitle {
     /// character with a pinyin reading.
     ///
     /// `text` is expected to be search-normalized (lowercase). ASCII letters
-    /// and digits are carried through verbatim; punctuation and whitespace are
-    /// dropped so they can never split a syllable. Non-ASCII pinyin vowels are
-    /// folded to ASCII (`ü` → `v`, `ê` → `e`) so every haystack is pure ASCII.
+    /// and digits are carried through verbatim; a `.` before an ASCII extension
+    /// (`微信.pdf`) is kept as a boundary so queries cannot bleed into the
+    /// extension, while other punctuation and whitespace are dropped. Non-ASCII
+    /// pinyin vowels are folded to ASCII (`ü` → `v`, `ê` → `e`) so every
+    /// haystack is pure ASCII.
     pub fn from_text(text: &str) -> Option<Self> {
         // Pure ASCII titles can never contain Han characters; bail out before
         // allocating haystacks or scanning the polyphone table.
@@ -75,7 +86,8 @@ impl PinyinTitle {
 
         let mut full = String::with_capacity(text.len() * 2);
         let mut initials = String::with_capacity(text.len());
-        let mut han_starts: Option<(usize, usize)> = None;
+        let mut han_full_starts = Vec::new();
+        let mut han_initials_start: Option<usize> = None;
         let mut i = 0;
 
         while i < text.len() {
@@ -86,6 +98,14 @@ impl PinyinTitle {
                     let lower = b.to_ascii_lowercase() as char;
                     full.push(lower);
                     initials.push(lower);
+                } else if b == b'.'
+                    && text
+                        .as_bytes()
+                        .get(i)
+                        .is_some_and(u8::is_ascii_alphanumeric)
+                {
+                    full.push('.');
+                    initials.push('.');
                 }
                 continue;
             }
@@ -96,7 +116,8 @@ impl PinyinTitle {
                 .iter()
                 .find(|(phrase, _, _)| rest.starts_with(phrase))
             {
-                han_starts.get_or_insert((full.len(), initials.len()));
+                han_full_starts.push(full.len());
+                han_initials_start.get_or_insert(initials.len());
                 full.push_str(phrase_full);
                 initials.push_str(phrase_initials);
                 i += phrase.len();
@@ -107,17 +128,18 @@ impl PinyinTitle {
             i += ch.len_utf8();
 
             if let Some(pinyin) = ch.to_pinyin() {
-                han_starts.get_or_insert((full.len(), initials.len()));
+                han_full_starts.push(full.len());
+                han_initials_start.get_or_insert(initials.len());
                 push_normalized_pinyin(&mut full, pinyin.plain());
                 push_normalized_pinyin(&mut initials, pinyin.first_letter());
             }
         }
 
-        let (han_full_start, han_initials_start) = han_starts?;
+        let han_initials_start = han_initials_start?;
         Some(Self {
             full,
             initials,
-            han_full_start,
+            han_full_starts,
             han_initials_start,
         })
     }
@@ -183,20 +205,36 @@ pub fn prepare_pinyin_query(query: &str) -> Option<String> {
 
 /// Best score for a prepared pinyin query against a title's pinyin haystacks.
 ///
-/// Only a prefix match counts (either from the start of the title or from its
-/// first Han character for titles like `2026年报.pdf` or `QQ音乐`): pinyin is
-/// typed from the start of a word (`wei`, `weixin`, `wx`, `wxd`), so a bounded
-/// DP pass over mid-string subsequences is unnecessary and would add cost per
-/// Han candidate on every keystroke.
+/// Matches prefixes from the title start or its first Han character (for titles
+/// like `2026年报.pdf` or `QQ音乐`), and for 3+ letter full-pinyin queries also
+/// checks non-leading Han syllable boundaries (`weixin` → `企业微信`, `yinyue`
+/// → `网易云音乐`). Initials stay prefix-only so 2-letter queries do not flood
+/// results with mid-title hits.
 pub fn pinyin_title_score(prepared_query: &str, title: &PinyinTitle) -> Option<i64> {
     if prepared_query.is_empty() {
         return None;
     }
-    let full = score_full(prepared_query, &title.full, 0).max(if title.han_full_start > 0 {
-        score_full(prepared_query, &title.full, title.han_full_start)
-    } else {
-        None
-    });
+
+    let first_han = title.han_full_starts[0];
+    let full = score_full_prefix(prepared_query, &title.full, 0)
+        .max(if first_han > 0 {
+            score_full_prefix(prepared_query, &title.full, first_han)
+        } else {
+            None
+        })
+        .or_else(|| {
+            if prepared_query.len() < 3 {
+                return None;
+            }
+            title.han_full_starts[1..]
+                .iter()
+                .copied()
+                .find(|&offset| matches_pinyin_prefix(&title.full[offset..], prepared_query))
+                .map(|_| {
+                    let extra = (title.full.len() as i64 - prepared_query.len() as i64).max(0);
+                    (MID_FULL_BASE - extra).max(MID_FULL_FLOOR)
+                })
+        });
 
     let initials =
         score_initials(prepared_query, &title.initials, 0).max(if title.han_initials_start > 0 {
@@ -208,7 +246,7 @@ pub fn pinyin_title_score(prepared_query: &str, title: &PinyinTitle) -> Option<i
     full.into_iter().chain(initials).max()
 }
 
-fn score_full(query: &str, haystack: &str, start_offset: usize) -> Option<i64> {
+fn score_full_prefix(query: &str, haystack: &str, start_offset: usize) -> Option<i64> {
     let slice = &haystack[start_offset..];
     if !matches_pinyin_prefix(slice, query) {
         return None;
@@ -382,6 +420,51 @@ mod tests {
             pinyin_title_score("yinyue", &music).unwrap()
                 > pinyin_title_score("yinyue", &qq_music).unwrap()
         );
+    }
+
+    #[test]
+    fn file_extensions_do_not_bleed_into_pinyin_matches() {
+        let pdf = PinyinTitle::from_text("微信.pdf").unwrap();
+        assert_eq!(pdf.full(), "weixin.pdf");
+        assert_eq!(pdf.initials(), "wx.pdf");
+        assert!(pinyin_title_score("weixin", &pdf).is_some());
+        assert!(pinyin_title_score("wx", &pdf).is_some());
+        assert_eq!(pinyin_title_score("weixinp", &pdf), None);
+        assert_eq!(pinyin_title_score("wxp", &pdf), None);
+
+        let md = PinyinTitle::from_text("报告.md").unwrap();
+        assert_eq!(pinyin_title_score("baogaom", &md), None);
+
+        // Dots between Han characters still merge normally.
+        let dotted = PinyinTitle::from_text("微信.读书").unwrap();
+        assert_eq!(dotted.full(), "weixindushu");
+        assert_eq!(dotted.initials(), "wxds");
+    }
+
+    #[test]
+    fn mid_title_syllable_boundaries_match_three_plus_letter_full_pinyin() {
+        let wecom = PinyinTitle::from_text("企业微信").unwrap();
+        let netease = PinyinTitle::from_text("网易云音乐").unwrap();
+        let pan = PinyinTitle::from_text("百度网盘").unwrap();
+        let travel = PinyinTitle::from_text("国际旅游").unwrap();
+
+        assert!(pinyin_title_score("weixin", &wecom).is_some());
+        assert!(pinyin_title_score("yinyue", &netease).is_some());
+        assert!(pinyin_title_score("wangpan", &pan).is_some());
+        assert!(pinyin_title_score("lvyou", &travel).is_some());
+        assert!(pinyin_title_score("luyou", &travel).is_some());
+
+        // Two-letter queries do not match mid-title syllables or initials.
+        assert_eq!(pinyin_title_score("wx", &wecom), None);
+        assert_eq!(pinyin_title_score("yy", &netease), None);
+
+        // Exact and prefix matches still outrank mid-title matches.
+        let weixin = PinyinTitle::from_text("微信").unwrap();
+        let weread = PinyinTitle::from_text("微信读书").unwrap();
+        let s_exact = pinyin_title_score("weixin", &weixin).unwrap();
+        let s_prefix = pinyin_title_score("weixin", &weread).unwrap();
+        let s_mid = pinyin_title_score("weixin", &wecom).unwrap();
+        assert!(s_exact > s_prefix && s_prefix > s_mid);
     }
 
     #[test]
