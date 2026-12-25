@@ -4,7 +4,7 @@ appearance = "dark"
 [colors]
 tint = "#1a2133c7"
 text = "#fafaffff"
-text_secondary = "#dbe3f2"
+text_secondary = "#dbe3f2ff"
 text_muted = "#b8c4deff"
 border = "#ffffff1a"
 panel = "#9eb8eb1a"
@@ -28,5 +28,6 @@ blur_opacity = 1.0
 
 [macos.colors]
 tint = "#1a213359"
+text_secondary = "#dbe3f2"
 text_muted = "#b8c4de"
 divider = "#ffffff2e"
