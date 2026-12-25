@@ -127,8 +127,7 @@ extension LauncherView {
             NSPasteboard.general.setString(content, forType: .string)
             showBanner(
                 AppConstants.Launcher.Clipboard.copiedBanner,
-                style: .success,
-                duration: AppConstants.Launcher.Clipboard.copiedBannerDuration
+                style: .success
             )
         case .process:
             // Enter measures CPU on demand and keeps the launcher open.
@@ -191,7 +190,7 @@ extension LauncherView {
         // (x-apple.systempreferences:, https:, …) to LaunchServices. The
         // configuration-based async variant misroutes non-file URLs to Finder.
         guard let url = URL(string: target) else {
-            showBanner("Invalid target URL", style: .error, duration: 1.2)
+            showBanner("Invalid target URL", style: .error)
             return
         }
         if !NSWorkspace.shared.open(url) {
@@ -228,7 +227,7 @@ extension LauncherView {
             }.value
             await MainActor.run {
                 guard let file = block?.file, FileManager.default.fileExists(atPath: file) else {
-                    showBanner("Couldn't find the file that declares this", style: .info, duration: 1.6)
+                    showBanner("Couldn't find the file that declares this", style: .error)
                     return
                 }
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
@@ -247,7 +246,7 @@ extension LauncherView {
         // otherwise rank the row up, close the window, and do nothing, with no
         // way for the user to tell that it failed.
         guard let blockID = SourceBlockCatalog.blockID(fromCandidateID: selected.id) else {
-            showBanner("Couldn't tell which block this row belongs to", style: .error, duration: 2.0)
+            showBanner("Couldn't tell which block this row belongs to", style: .error)
             return
         }
         // A listing block's own row is a place, not a deed: Enter goes in and
@@ -310,7 +309,7 @@ extension LauncherView {
                 guard let failure = outcome.errors.first else { return }
                 // Steps are detached, so this only fires when one could not be
                 // started at all. A step's own exit code is its business.
-                showBanner("\(name): \(failure)", style: .error, duration: 4.0)
+                showBanner("\(name): \(failure)", style: .error)
             }
         }
     }
@@ -321,7 +320,7 @@ extension LauncherView {
 
     private func recordOpen(candidateID: String, action: String) {
         if let error = bridge.recordUsage(candidateID: candidateID, action: action) {
-            showBanner(error.userFacingMessage, style: .info, duration: 1.4)
+            showBanner(error.userFacingMessage, style: .warning)
         }
     }
 
@@ -346,8 +345,7 @@ extension LauncherView {
 
         showBanner(
             "This \(kind.rawValue) no longer exists - refreshing index",
-            style: .error,
-            duration: 1.6
+            style: .error
         )
         _ = bridge.requestIndexRefresh()
         return false
@@ -376,11 +374,10 @@ extension LauncherView {
         case .clipboard:
             showBanner(
                 AppConstants.Launcher.Clipboard.nonFileBanner,
-                style: .info,
-                duration: AppConstants.Launcher.Clipboard.infoBannerDuration
+                style: .info
             )
         case .process:
-            showBanner("Processes can't be revealed in Finder", style: .info, duration: 1.2)
+            showBanner("Processes can't be revealed in Finder", style: .info)
         case .action:
             // A block's row may name a path of its own (`format = "json"`), and
             // then it is an ordinary filesystem object that reveals like one.
@@ -415,15 +412,14 @@ extension LauncherView {
     private func showCannotReveal() {
         showBanner(
             AppConstants.Launcher.Finder.cannotRevealBanner,
-            style: .info,
-            duration: AppConstants.Launcher.Clipboard.infoBannerDuration
+            style: .info
         )
     }
 
     func togglePickForSelectedResult() {
         guard let selected = actionableSelectedResult() else { return }
         guard selected.kind.isFileOrFolder else {
-            showBanner("Only files or folders can be picked", style: .info, duration: 1.0)
+            showBanner("Only files or folders can be picked", style: .info)
             return
         }
         let key = Self.pickedKey(for: selected)
@@ -500,7 +496,7 @@ extension LauncherView {
         pickedKeys.removeAll()
         pickedResultsByKey.removeAll()
         NSPasteboard.general.clearContents()
-        showBanner("Cleared picked items", style: .info, duration: 1.0)
+        showBanner("Cleared picked items", style: .info)
     }
 
     func writePickedToPasteboard() {
@@ -510,9 +506,9 @@ extension LauncherView {
         }
         let paths = pickedResults().filter { $0.kind.isFileOrFolder }.map(\.path)
         if writeFilesToPasteboard(paths) {
-            showBanner("Picked \(pickedKeys.count) item(s)", style: .success, duration: 1.0)
+            showBanner("Picked \(pickedKeys.count) item(s)", style: .success)
         } else {
-            showBanner("Pick failed", style: .error, duration: 1.0)
+            showBanner("Pick failed", style: .error)
         }
     }
 
@@ -530,9 +526,9 @@ extension LauncherView {
 
         let didWrite = writeFilesToPasteboard([selected.path])
         if didWrite {
-            showBanner("Copied \(selected.kind.rawValue) to pasteboard", style: .success, duration: 1.0)
+            showBanner("Copied \(selected.kind.rawValue) to pasteboard", style: .success)
         } else {
-            showBanner("Copy failed", style: .error, duration: 1.0)
+            showBanner("Copy failed", style: .error)
         }
 
         return didWrite
@@ -543,8 +539,7 @@ extension LauncherView {
         guard !isCommandMode else {
             showBanner(
                 AppConstants.Launcher.Help.commandModeInfoBanner,
-                style: .info,
-                duration: AppConstants.Launcher.Clipboard.infoBannerDuration
+                style: .info
             )
             return
         }
@@ -587,8 +582,7 @@ extension LauncherView {
 
         showBanner(
             banner,
-            style: .info,
-            duration: AppConstants.Launcher.Clipboard.infoBannerDuration
+            style: .info
         )
     }
 
@@ -603,8 +597,7 @@ extension LauncherView {
         }
         showBanner(
             AppConstants.Launcher.ClipboardImage.copiedBanner,
-            style: .success,
-            duration: AppConstants.Launcher.Clipboard.copiedBannerDuration
+            style: .success
         )
     }
 
@@ -632,8 +625,7 @@ extension LauncherView {
             }
             showBanner(
                 blocker.banner,
-                style: .warning,
-                duration: AppConstants.Launcher.Clipboard.blockedBannerDuration
+                style: .warning
             )
             return true
         }
@@ -722,13 +714,12 @@ extension LauncherView {
             guard let count = EmptyTrashCommand.itemCount() else {
                 showBanner(
                     "Allow Look to control Finder in System Settings ▸ Privacy ▸ Automation to empty the Trash",
-                    style: .error,
-                    duration: 2.8
+                    style: .error
                 )
                 return
             }
             guard count > 0 else {
-                showBanner("Trash is already empty", style: .info, duration: 1.2)
+                showBanner("Trash is already empty", style: .info)
                 return
             }
             pendingEmptyTrashCount = count
@@ -737,7 +728,7 @@ extension LauncherView {
 
         let targets = eligibleDeleteTargets()
         guard !targets.isEmpty else {
-            showBanner("Select a file or folder to delete", style: .info, duration: 1.2)
+            showBanner("Select a file or folder to delete", style: .info)
             return
         }
         // Recoverable - trash straight away, no confirmation.
@@ -765,9 +756,9 @@ extension LauncherView {
             MainActor.assumeIsolated {
                 isDeleteInFlight = false
                 if let error {
-                    showBanner(error, style: .error, duration: 2.6)
+                    showBanner(error, style: .error)
                 } else {
-                    showBanner("Emptied Trash", style: .success, duration: 1.6)
+                    showBanner("Emptied Trash", style: .success)
                     trashIconRefreshTick &+= 1
                 }
             }
@@ -815,7 +806,7 @@ extension LauncherView {
                 failureCount: outcome.failures.count,
                 firstFailure: outcome.firstFailure
             )
-            showBanner(message.text, style: message.isError ? .error : .success, duration: message.isError ? 2.0 : 1.4)
+            showBanner(message.text, style: message.isError ? .error : .success)
 
             _ = bridge.requestIndexRefresh()
         }

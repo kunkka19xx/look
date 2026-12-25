@@ -104,7 +104,7 @@ extension LauncherView {
         // Wording lives with the enum (`TextExtraction.Failure.message`); only
         // how loudly to say it is a view decision.
         let style: BannerStyle = failure == .unreadable ? .error : .info
-        showBanner(failure.message(for: name), style: style, duration: 1.6)
+        showBanner(failure.message(for: name), style: style)
     }
 
     func dismissMentionPopup() {

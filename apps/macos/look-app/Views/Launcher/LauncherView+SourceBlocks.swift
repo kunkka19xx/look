@@ -64,7 +64,7 @@ extension LauncherView {
             await MainActor.run {
                 guard epoch == levelStack.epoch else { return }
                 if let failure = outcome.errors.first {
-                    showBanner("\(title): \(failure)", style: .error, duration: 4.0)
+                    showBanner("\(title): \(failure)", style: .error)
                     return
                 }
                 if outcome.producesRows {

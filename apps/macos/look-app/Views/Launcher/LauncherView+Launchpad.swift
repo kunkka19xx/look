@@ -19,11 +19,11 @@ extension LauncherView {
             // Once per process, not per open: this branch is the first load, so
             // a broken drawing says so when the launcher first appears without
             // nagging on every summon after that.
-            showLaunchpadWarnings(EngineBridge.shared.launchpadWarnings())
+            showProblems(EngineBridge.shared.launchpadWarnings(), style: .warning)
         }
         // The controller cannot reach the view's banner directly; forward it.
-        launchpadController.onBanner = { message in
-            showBanner(message, style: .info, duration: 1.4)
+        launchpadController.onBanner = { message, style in
+            showBanner(message, style: style)
         }
     }
 
@@ -55,21 +55,6 @@ extension LauncherView {
         // drawing looks like: it falls back to the default, so the tiles are
         // unchanged and the warning is the only sign anything happened.
         return EngineBridge.shared.launchpadWarnings()
-    }
-
-    /// Raises a launchpad config problem in the window. Nothing when the file
-    /// is fine, which is almost always.
-    func showLaunchpadWarnings(_ warnings: [String]) {
-        guard let first = warnings.first else { return }
-        // The count and the first message: the rest are on stderr and behind
-        // the banner's copy button, and a banner is not a log.
-        let message = warnings.count == 1 ? first : "\(first) (+\(warnings.count - 1) more)"
-        showBanner(
-            message,
-            style: .warning,
-            copyText: warnings.joined(separator: "\n"),
-            duration: 5.0
-        )
     }
 
     /// True while the empty-state launchpad is the visible content (empty query,

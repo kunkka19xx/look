@@ -71,7 +71,7 @@ final class LaunchpadController {
     private var tiles: [LaunchpadTileModel] = []
 
     /// Called to surface a short banner for action feedback. Set by the view.
-    var onBanner: ((String) -> Void)?
+    var onBanner: ((String, BannerStyle) -> Void)?
 
     func configure(tiles: [LaunchpadTileModel]) {
         self.tiles = tiles
@@ -98,7 +98,7 @@ final class LaunchpadController {
             }.value
         }
         for failure in outcome.errors {
-            onBanner?(failure)
+            onBanner?(failure, .error)
         }
     }
 
@@ -352,9 +352,11 @@ final class LaunchpadController {
     private func report(_ outcome: ActionOutcome) {
         switch outcome {
         case .ok(let banner):
-            if let banner { onBanner?(banner) }
-        case .failed(let message), .needsPermission(let message):
-            onBanner?(message)
+            if let banner { onBanner?(banner, .success) }
+        case .failed(let message):
+            onBanner?(message, .error)
+        case .needsPermission(let message):
+            onBanner?(message, .warning)
         }
     }
 
@@ -367,7 +369,7 @@ final class LaunchpadController {
                 EngineBridge.shared.pressLaunchpadTile(name)
             }.value
             if let failure {
-                onBanner?(failure)
+                onBanner?(failure, .error)
                 return
             }
             // Straight from the cache the press just wrote: a refresh pass would

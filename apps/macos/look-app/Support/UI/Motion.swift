@@ -50,6 +50,13 @@ enum Motion {
         static let shakeStepSeconds: Double = 0.05
     }
 
+    enum Banner {
+        static let seconds: Double = 0.15
+
+        static var appear: Animation { .easeOut(duration: seconds) }
+        static var disappear: Animation { .easeIn(duration: seconds) }
+    }
+
     /// The press-down on an interactive surface (result rows, tiles), so a
     /// click reads as physical rather than instant.
     enum Press {

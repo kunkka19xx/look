@@ -14,17 +14,19 @@ enum TodoPage {
 struct TodoView: View {
     let themeStore: ThemeStore
     @Bindable var state: TodoState
+    let showMessage: (LauncherMessage) -> Void
 
     @State private var page: TodoPage
     @State private var search = ""
-    @State private var savedToast = false
-    @State private var saveFailed = false
-    @State private var savedToastToken = UUID()
     @FocusState private var searchFocused: Bool
 
-    init(themeStore: ThemeStore, state: TodoState? = nil, initialPage: TodoPage = .tasks) {
+    init(
+        themeStore: ThemeStore, state: TodoState? = nil, initialPage: TodoPage = .tasks,
+        showMessage: @escaping (LauncherMessage) -> Void
+    ) {
         self.themeStore = themeStore
         self.state = state ?? TodoSharedState.shared
+        self.showMessage = showMessage
         _page = State(initialValue: initialPage)
     }
 
@@ -47,32 +49,6 @@ struct TodoView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        // The launcher's global hint bar already covers /todo's shortcuts,
-        // so the panel shows Save feedback here instead of a second hint
-        // row. Failures stay visible with Retry until a save succeeds.
-        .overlay(alignment: .bottom) {
-            if savedToast || saveFailed {
-                HStack(spacing: 6) {
-                    Image(systemName: saveFailed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    Text(saveFailed ? "Save failed. Changes are not saved." : "Saved")
-                    if saveFailed {
-                        Button(action: save) {
-                            Text("Retry").underline()
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .font(themeStore.uiFont(size: 12, weight: .semibold))
-                .foregroundStyle(themeStore.onAccentColor())
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(themeStore.accentColor(), in: Capsule())
-                .padding(.bottom, 8)
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: savedToast)
-        .animation(.easeInOut(duration: 0.2), value: saveFailed)
         .background(
             TodoKeyRecognizer(
                 onTogglePage: { page = (page == .tasks) ? .analytics : .tasks },
@@ -105,18 +81,13 @@ struct TodoView: View {
 
     private func save() {
         guard state.save() else {
-            savedToast = false
-            savedToastToken = UUID()
-            saveFailed = true
+            showMessage(
+                LauncherMessage(
+                    "Save failed. Changes are not saved.", style: .error,
+                    action: .init(title: "Retry", run: save), stays: true))
             return
         }
-        saveFailed = false
-        savedToast = true
-        let token = UUID()
-        savedToastToken = token
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-            if savedToastToken == token { savedToast = false }
-        }
+        showMessage(LauncherMessage("Saved", style: .success))
     }
 
     private var topInputBar: some View {

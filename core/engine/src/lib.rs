@@ -9,6 +9,7 @@ pub mod index;
 pub mod launchpad;
 pub mod launchpad_values;
 pub mod lookbook;
+pub mod message;
 pub mod modes;
 mod normalize;
 mod platform;

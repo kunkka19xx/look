@@ -30,6 +30,7 @@ mod usage_api;
 mod web_search_api;
 
 use look_engine::QueryEngine;
+use look_engine::message::Tone;
 use search_api::FfiSearchResult;
 use std::os::raw::c_char;
 
@@ -242,6 +243,17 @@ pub extern "C" fn look_bar_script_line_json(command: *const c_char) -> *mut c_ch
         bar_slot_api::look_bar_script_line_json_impl(command)
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// How long a message of `tone` (a `look_engine::message::Tone` code) stays up.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_message_seconds(tone: i32, has_action: bool) -> f64 {
+    Tone::from_code(tone).seconds(has_action)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn look_message_offers_copy(tone: i32) -> bool {
+    Tone::from_code(tone).offers_copy()
 }
 
 /// The most flakes `look_snow_frame` writes, for sizing its buffer.
