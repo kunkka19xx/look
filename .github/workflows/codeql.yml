@@ -20,6 +20,11 @@ jobs:
   # their code changes. main and the weekly run always scan everything.
   changes:
     name: Pick languages
+    # In a stack, only scan the next PR to merge and the top one.
+    if: |
+      !github.event.pull_request.stack ||
+      github.event.pull_request.base.ref == github.event.pull_request.stack.base.ref ||
+      github.event.pull_request.stack.position == github.event.pull_request.stack.size
     runs-on: ubuntu-latest
     outputs:
       languages: ${{ steps.pick.outputs.languages }}

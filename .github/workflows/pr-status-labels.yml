@@ -3,9 +3,9 @@ name: PR status labels
 # Runs from main and never touches PR code, so the write token is safe.
 on:
   workflow_run:
-    workflows: [CI, CI Nix Build, Review signal]
+    workflows: [CI, Review signal]
     types: [in_progress, completed]
-  # Resolving a review thread fires no event, so catch up hourly.
+  # Resolved threads fire no event and Nix runs are left out, so catch up hourly.
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
