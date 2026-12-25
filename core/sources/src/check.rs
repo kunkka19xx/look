@@ -284,7 +284,7 @@ fn without_redirects(words: &[String]) -> Vec<&String> {
 /// `>`, `>>`, `<`, and the same with a file descriptor in front.
 fn is_redirect(word: &str) -> bool {
     let rest = match word.as_bytes().first() {
-        Some(b'0' | b'1' | b'2') => &word[1..],
+        Some(b'0'..=b'2') => &word[1..],
         _ => word,
     };
     rest.starts_with('>') || rest.starts_with('<')
