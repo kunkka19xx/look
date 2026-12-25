@@ -20,16 +20,26 @@ const CUSTOM_NAME: &str = "Custom";
 /// How many themes an `extends` chain may load, counting the theme itself.
 const MAX_EXTENDS_DEPTH: usize = 8;
 
-const BUILTIN: &[(&str, &str)] = &[("catppuccin", include_str!("../builtin/catppuccin.toml"))];
+const BUILTIN: &[(&str, &str)] = &[
+    ("catppuccin", include_str!("../builtin/catppuccin.toml")),
+    ("tokyo-night", include_str!("../builtin/tokyo-night.toml")),
+];
 
 /// Where installed themes live: `~/.look/themes`.
 pub fn themes_dir(home: &Path) -> PathBuf {
     home.join(THEMES_DIR_NAME)
 }
 
-/// The id `raw` names: trimmed and lowercased.
+/// Spellings the macOS config has written, compared lowercased.
+const ALIASES: &[(&str, &str)] = &[("tokyonight", "tokyo-night")];
+
+/// The id `raw` names: trimmed, lowercased, an old spelling mapped.
 pub fn canonical_id(raw: &str) -> String {
-    raw.trim().to_ascii_lowercase()
+    let id = raw.trim().to_ascii_lowercase();
+    ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == id)
+        .map_or(id, |(_, canonical)| canonical.to_string())
 }
 
 fn is_builtin(id: &str) -> bool {
