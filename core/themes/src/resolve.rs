@@ -219,7 +219,10 @@ impl<'a> Config<'a> {
 
     fn number(&mut self, key: &str, accept: impl Fn(f32) -> bool, expected: &str) -> Option<f32> {
         let raw = self.value(key)?;
-        let parsed = raw.parse::<f32>().ok().filter(|n| accept(*n));
+        let parsed = raw
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite() && accept(*n));
         if parsed.is_none() {
             self.warnings
                 .push(format!("{key}={raw} invalid (must be {expected})"));
@@ -235,8 +238,12 @@ impl<'a> Config<'a> {
         self.number(key, |n| n > 0.0, "> 0")
     }
 
+    fn non_negative(&mut self, key: &str) -> Option<f32> {
+        self.number(key, |n| n >= 0.0, ">= 0")
+    }
+
     fn clamped(&mut self, key: &str, max: f32) -> Option<f32> {
-        self.number(key, f32::is_finite, "a number")
+        self.number(key, |_| true, "a number")
             .map(|n| n.clamp(0.0, max))
     }
 
@@ -276,7 +283,7 @@ impl<'a> Config<'a> {
                 .filter(|name| !name.eq_ignore_ascii_case(SYSTEM_FONT))
                 .map(str::to_string),
             font_size: self.positive(FONT_SIZE_KEY),
-            border_width: self.positive(BORDER_WIDTH_KEY),
+            border_width: self.non_negative(BORDER_WIDTH_KEY),
             radius: self.clamped(RADIUS_KEY, RADIUS_MAX),
             gap: self.clamped(GAP_KEY, GAP_MAX),
             ..Layer::default()
@@ -342,5 +349,17 @@ mod tests {
             &nowhere(),
         );
         assert_eq!(linux.surface, Surface::Balanced);
+    }
+
+    #[test]
+    fn a_zero_border_stays_and_an_infinite_size_is_ignored() {
+        let resolved = resolve(
+            &entries(&[(BORDER_WIDTH_KEY, "0"), (FONT_SIZE_KEY, "1e300")]),
+            Platform::Linux,
+            &nowhere(),
+        );
+        assert_eq!(resolved.shape.border_width, 0.0);
+        assert_eq!(resolved.font.size, FONT_SIZE);
+        assert_eq!(resolved.warnings.len(), 1, "{:?}", resolved.warnings);
     }
 }

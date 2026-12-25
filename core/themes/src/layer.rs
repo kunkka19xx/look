@@ -252,7 +252,7 @@ fn read_layer(table: &Table, prefix: &str, warnings: &mut Vec<String>) -> Layer 
                         true
                     }
                     "border_width" => {
-                        layer.border_width = positive(path, value, warnings);
+                        layer.border_width = non_negative(path, value, warnings);
                         true
                     }
                     "gap" => {
@@ -328,11 +328,12 @@ fn text(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<String>
 }
 
 fn number(value: &Value) -> Option<f32> {
-    match value {
-        Value::Float(float) => Some(*float as f32),
-        Value::Integer(integer) => Some(*integer as f32),
-        _ => None,
-    }
+    let number = match value {
+        Value::Float(float) => *float as f32,
+        Value::Integer(integer) => *integer as f32,
+        _ => return None,
+    };
+    number.is_finite().then_some(number)
 }
 
 fn ranged(
@@ -353,6 +354,14 @@ fn positive(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<f32
     let found = number(value).filter(|n| *n > 0.0);
     if found.is_none() {
         warnings.push(format!("{path}: expected a number above 0"));
+    }
+    found
+}
+
+fn non_negative(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<f32> {
+    let found = number(value).filter(|n| *n >= 0.0);
+    if found.is_none() {
+        warnings.push(format!("{path}: expected a number from 0"));
     }
     found
 }

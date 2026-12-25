@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -16,7 +17,7 @@ const HIDDEN_THEMES_SEPARATOR: char = ',';
 const THEMES_DIR_NAME: &str = ".look/themes";
 const THEME_FILE_NAME: &str = "theme.toml";
 const CUSTOM_NAME: &str = "Custom";
-/// How many `extends` a theme may chain through before it is cut off.
+/// How many themes an `extends` chain may load, counting the theme itself.
 const MAX_EXTENDS_DEPTH: usize = 8;
 
 const BUILTIN: &[(&str, &str)] = &[];
@@ -35,13 +36,13 @@ fn is_builtin(id: &str) -> bool {
     id == CUSTOM || BUILTIN.iter().any(|(builtin, _)| *builtin == id)
 }
 
-/// A folder name that can be an id: what `install.rs` in look-sources
-/// accepts as a file name, with no dots.
+/// A folder name that can be an id: lowercase letters, digits, - and _.
+/// Lowercase only, so an id names one folder on every filesystem.
 fn plain_id(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '-' | '_'))
 }
 
 /// Installed theme ids, sorted, with warnings for folders that cannot be one.
@@ -53,16 +54,15 @@ fn installed(dir: &Path, warnings: &mut Vec<String>) -> Vec<String> {
         .flatten()
         .filter(|entry| entry.path().join(THEME_FILE_NAME).is_file())
         .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let id = name.to_ascii_lowercase();
+            let id = entry.file_name().to_string_lossy().into_owned();
             if !plain_id(&id) {
                 warnings.push(format!(
-                    "themes/{name}: a theme folder name is letters, digits, - and _"
+                    "themes/{id}: a theme folder name is lowercase letters, digits, - and _"
                 ));
                 None
             } else if is_builtin(&canonical_id(&id)) {
                 warnings.push(format!(
-                    "themes/{name}: {id} is a built-in theme; extend it under another name"
+                    "themes/{id}: {id} is a built-in theme; extend it under another name"
                 ));
                 None
             } else {
@@ -79,12 +79,20 @@ fn exists(id: &str, dir: &Path) -> bool {
 }
 
 /// The file behind `id`, read. None for Custom, which has no file, and for a
-/// theme that is not there or not TOML (with a warning).
+/// theme that is not there, or unreadable or not TOML (with a warning).
 fn load(id: &str, dir: &Path, warnings: &mut Vec<String>) -> Option<ThemeFile> {
     let contents = match BUILTIN.iter().find(|(builtin, _)| *builtin == id) {
         Some((_, contents)) => contents.to_string(),
         None if id == CUSTOM || !plain_id(id) => return None,
-        None => fs::read_to_string(dir.join(id).join(THEME_FILE_NAME)).ok()?,
+        None => match fs::read_to_string(dir.join(id).join(THEME_FILE_NAME)) {
+            Ok(contents) => contents,
+            Err(err) => {
+                if err.kind() != ErrorKind::NotFound {
+                    warnings.push(format!("{id}: {err}"));
+                }
+                return None;
+            }
+        },
     };
     let mut found = Vec::new();
     let parsed = layer::parse(&contents, &mut found);
@@ -145,7 +153,7 @@ pub(crate) fn merged(
             break;
         }
         let Some(file) = load(&current, dir, warnings) else {
-            if !seen.is_empty() && current != CUSTOM {
+            if !seen.is_empty() && !exists(&current, dir) {
                 warnings.push(format!("{id}: extends {current}, which is not there"));
             }
             break;
@@ -239,7 +247,7 @@ mod tests {
             Self(path)
         }
 
-        fn theme(&self, id: &str, contents: &str) {
+        fn theme(&self, id: &str, contents: impl AsRef<[u8]>) {
             fs::create_dir_all(self.0.join(id)).expect("theme dir");
             fs::write(self.0.join(id).join(THEME_FILE_NAME), contents).expect("theme file");
         }
@@ -263,6 +271,8 @@ mod tests {
         let dir = TempDir::new("list");
         dir.theme("mine", "name = \"Mine\"\nappearance = \"light\"\n");
         dir.theme(CUSTOM, "name = \"Not Custom\"\n");
+        dir.theme("Loud", "name = \"Loud\"\n");
+        dir.theme("broken", [0xff]);
 
         let listing = list(
             &entries(&[(THEME_KEY, "Mine"), (HIDDEN_THEMES_KEY, "mine, CUSTOM")]),
@@ -275,7 +285,13 @@ mod tests {
         assert_eq!(ids.last(), Some(&"mine"));
         assert_eq!(ids.iter().filter(|id| **id == CUSTOM).count(), 1);
         assert!(
-            listing.warnings.iter().any(|w| w.contains("built-in")),
+            [
+                "built-in",
+                "themes/Loud: a theme folder name is lowercase",
+                "broken: "
+            ]
+            .iter()
+            .all(|expected| listing.warnings.iter().any(|w| w.contains(expected))),
             "{:?}",
             listing.warnings
         );

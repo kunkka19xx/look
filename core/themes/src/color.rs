@@ -44,7 +44,9 @@ const CHANNEL_MAX: f32 = 255.0;
 impl Paint {
     pub fn parse(text: &str) -> Option<Self> {
         let digits = text.trim().strip_prefix(HEX_PREFIX)?;
-        if !digits.is_ascii() || !matches!(digits.len(), RGB_DIGITS | RGBA_DIGITS) {
+        if !digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !matches!(digits.len(), RGB_DIGITS | RGBA_DIGITS)
+        {
             return None;
         }
         let channels = (0..digits.len())
@@ -122,7 +124,14 @@ mod tests {
             Paint::parse("#ff800080").and_then(|p| p.alpha),
             Some(128.0 / CHANNEL_MAX)
         );
-        for bad in ["ff8000", "#ff80", "#gg8000", "#ff8000801", "#ÿÿÿ"] {
+        for bad in [
+            "ff8000",
+            "#ff80",
+            "#gg8000",
+            "#ff8000801",
+            "#ÿÿÿ",
+            "#+f+f+f",
+        ] {
             assert_eq!(Paint::parse(bad), None, "{bad}");
         }
     }
