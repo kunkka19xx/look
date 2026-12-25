@@ -20,16 +20,16 @@ jobs:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      # The event lists no PRs for forks, so look the PR up by commit.
+      # The event lists no PRs for forks, so look the PR up by branch and commit.
       - name: Find the PR
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          PR_LIMIT: 200
         run: |
-          number="$(gh pr list --state open --limit "$PR_LIMIT" --json number,headRefOid \
+          number="$(gh pr list --state open --head "$HEAD_BRANCH" --json number,headRefOid \
             --jq 'map(select(.headRefOid == env.HEAD_SHA)) | .[0].number // empty')"
           echo "number=$number" >> "$GITHUB_OUTPUT"
 
