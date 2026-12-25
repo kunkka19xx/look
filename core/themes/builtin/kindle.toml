@@ -1,0 +1,35 @@
+name = "Kindle"
+appearance = "light"
+
+[font]
+family = "serif"
+
+[colors]
+tint = "#f7f2e6ed"
+text = "#211f1aff"
+text_secondary = "#3d3830ff"
+text_muted = "#4d473dff"
+border = "#6b615242"
+panel = "#fffcf58c"
+control = "#d9d1c28c"
+selection = "#3d383029"
+accent = "#2e2b26"
+on_accent = "#f7f2e6"
+success = "#296b38"
+warning = "#855908"
+danger = "#9e2621"
+
+[syntax]
+keyword = "#70336c"
+string = "#855908"
+comment = "#7a7469"
+number = "#1e5868"
+
+[macos.surface]
+style = "balanced"
+blur_opacity = 0.98
+
+[macos.colors]
+text_secondary = "#3d3830"
+text_muted = "#4c473d"
+divider = "#665e524c"
