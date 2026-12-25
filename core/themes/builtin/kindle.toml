@@ -7,7 +7,7 @@ family = "serif"
 [colors]
 tint = "#f7f2e6ed"
 text = "#211f1aff"
-text_secondary = "#3d3830"
+text_secondary = "#3d3830ff"
 text_muted = "#4d473dff"
 border = "#6b615242"
 panel = "#fffcf58c"
@@ -30,5 +30,6 @@ style = "balanced"
 blur_opacity = 0.98
 
 [macos.colors]
+text_secondary = "#3d3830"
 text_muted = "#4c473d"
 divider = "#665e524c"
