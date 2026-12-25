@@ -29,6 +29,9 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
+      # GitHub runs every PR in a stack as if it targeted main. Slow jobs only
+      # run on the next one to merge and on the top one, which has all the code.
+      slow_jobs: ${{ !github.event.pull_request.stack || github.event.pull_request.base.ref == github.event.pull_request.stack.base.ref || github.event.pull_request.stack.position == github.event.pull_request.stack.size }}
       swift: ${{ steps.filter.outputs.swift }}
       rust: ${{ steps.filter.outputs.rust }}
       release_macos: ${{ steps.filter.outputs.release_macos }}
@@ -209,7 +212,7 @@ jobs:
     name: rust-platform-check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -254,7 +257,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: |
-      needs.changes.outputs.rust == 'true' && (
+      needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.rust == 'true' && (
         (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
         (github.event_name == 'pull_request' && github.base_ref == 'main')
       )
@@ -372,7 +375,7 @@ jobs:
     name: Build linows (Linux)
     runs-on: ubuntu-22.04
     needs: changes
-    if: needs.changes.outputs.linows_linux == 'true'
+    if: needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.linows_linux == 'true'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -425,7 +428,7 @@ jobs:
     name: Build linows (Windows)
     runs-on: windows-latest
     needs: changes
-    if: needs.changes.outputs.linows_windows == 'true'
+    if: needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.linows_windows == 'true'
     env:
       # Nothing here reads a PDB, and MSVC spends minutes writing them.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
