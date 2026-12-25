@@ -24,6 +24,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("catppuccin", include_str!("../builtin/catppuccin.toml")),
     ("tokyo-night", include_str!("../builtin/tokyo-night.toml")),
     ("rose-pine", include_str!("../builtin/rose-pine.toml")),
+    ("gruvbox", include_str!("../builtin/gruvbox.toml")),
 ];
 
 /// Where installed themes live: `~/.look/themes`.
