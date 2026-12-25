@@ -19,6 +19,8 @@
 //! a future cross-machine merge can order edits and tell "deleted here"
 //! from "created elsewhere".
 
+pub mod repeat;
+
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
