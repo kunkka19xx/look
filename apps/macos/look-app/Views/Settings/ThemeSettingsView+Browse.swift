@@ -16,6 +16,7 @@ struct LookbookBrowseSection: View {
     let present: Set<String>
 
     @State private var filter = ""
+    @State private var status: Status = .all
     /// The entry whose declaration is being read before installing it.
     @State private var opening: LookbookCatalog.Entry?
     /// Ids installed during this visit, so a card can say so without the whole
@@ -24,8 +25,68 @@ struct LookbookBrowseSection: View {
     /// not flip back to "Install" before the list behind it has reloaded.
     @State private var installed: Set<String> = []
 
+    /// Which cards the list shows, by whether they are already here.
+    enum Status: CaseIterable, Identifiable {
+        case all, installed, notInstalled
+
+        var id: Self { self }
+
+        var label: String {
+            switch self {
+            case .all: return "All"
+            case .installed: return "Installed"
+            case .notInstalled: return "Not installed"
+            }
+        }
+
+        func admits(_ here: Bool) -> Bool {
+            switch self {
+            case .all: return true
+            case .installed: return here
+            case .notInstalled: return !here
+            }
+        }
+    }
+
+    private enum Metrics {
+        static let controlSpacing: CGFloat = 8
+        static let filterWidth: CGFloat = 230
+    }
+
+    private var statusCapsules: some View {
+        HStack(spacing: ShortcutFilterCapsule.Metrics.spacing) {
+            ForEach(Status.allCases) { candidate in
+                ShortcutFilterCapsule(
+                    label: candidate.label,
+                    isSelected: status == candidate,
+                    themeStore: themeStore
+                ) {
+                    status = candidate
+                }
+            }
+        }
+    }
+
+    private var filterField: some View {
+        TextField("Filter", text: $filter)
+            .textFieldStyle(.roundedBorder)
+            .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .regular))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isReady: Bool = {
+            if case .ready = catalog.reading { return true }
+            return false
+        }()
+        return VStack(alignment: .leading, spacing: 8) {
+            if isReady {
+                HStack(spacing: Metrics.controlSpacing) {
+                    statusCapsules
+                    filterField.frame(maxWidth: Metrics.filterWidth)
+                    Spacer(minLength: 0)
+                }
+            }
+
             HStack(spacing: 6) {
                 Text("Browse lookbook")
                     .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
@@ -34,12 +95,6 @@ struct LookbookBrowseSection: View {
                     .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 3), weight: .regular))
                     .foregroundStyle(themeStore.mutedTextColor())
                 Spacer(minLength: 8)
-                if case .ready = catalog.reading {
-                    TextField("Filter", text: $filter)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(maxWidth: 160)
-                        .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
-                }
             }
 
             switch catalog.reading {
@@ -57,9 +112,13 @@ struct LookbookBrowseSection: View {
                 }
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
             case .ready(let entries):
-                let shown = matching(entries)
+                let shown = matching(entries).filter { status.admits(isHere($0)) }
                 if shown.isEmpty {
-                    Text("Nothing matches \u{201C}\(filter)\u{201D}.")
+                    Text(
+                        filter.trimmingCharacters(in: .whitespaces).isEmpty
+                            ? "No \(status.label.lowercased()) entries."
+                            : "Nothing matches \u{201C}\(filter)\u{201D}."
+                    )
                         .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
                         .foregroundStyle(themeStore.mutedTextColor())
                 } else {
@@ -68,10 +127,27 @@ struct LookbookBrowseSection: View {
             }
         }
         .task { catalog.load() }
+        // The list behind this section reloads after an install, which is
+        // what brings `present` up to date. A marker from this visit then
+        // has files to check: one removed since says so, and would
+        // otherwise read as installed for as long as the screen is open.
+        // Entries with no files have nothing to check and keep their mark.
+        .onChange(of: present) { _, new in
+            guard case .ready(let entries) = catalog.reading else { return }
+            installed = installed.filter { id in
+                guard let entry = entries.first(where: { $0.id == id }) else { return true }
+                return entry.files.isEmpty || entry.files.allSatisfy(new.contains)
+            }
+        }
         .sheet(item: $opening) { entry in
             LookbookInstallSheet(entry: entry) { installed.insert(entry.id) }
                 .environmentObject(themeStore)
         }
+    }
+
+    private func isHere(_ entry: LookbookCatalog.Entry) -> Bool {
+        installed.contains(entry.id)
+            || (!entry.files.isEmpty && entry.files.allSatisfy(present.contains))
     }
 
     /// Filtered in memory. The catalog is already here, and going back to the
@@ -117,9 +193,7 @@ struct LookbookBrowseSection: View {
     private func card(_ entry: LookbookCatalog.Entry) -> some View {
         let elsewhere = !entry.platforms.contains(LookbookCatalog.thisPlatform)
         let absent = entry.requires.filter { catalog.missing.contains($0) }
-        let here =
-            installed.contains(entry.id)
-            || (!entry.files.isEmpty && entry.files.allSatisfy(present.contains))
+        let here = isHere(entry)
 
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {

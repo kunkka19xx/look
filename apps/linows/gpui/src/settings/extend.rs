@@ -102,13 +102,22 @@ impl Extend {
         self.reads += 1;
     }
 
+    pub(super) fn reads(&self) -> u64 {
+        self.reads
+    }
+
     pub(super) fn read(&mut self, cx: &mut Context<Launcher>) {
         self.reads += 1;
         let read = self.reads;
         bg::fetch(cx, sources::inventory, move |this, found, _| {
             let extend = &mut this.settings.extend;
-            if extend.reads == read {
-                extend.reading = found.map_or(Reading::Unreadable, Reading::Ready);
+            if extend.reads != read {
+                return;
+            }
+            let present = found.as_ref().map(yours_files);
+            extend.reading = found.map_or(Reading::Unreadable, Reading::Ready);
+            if let Some(present) = present {
+                this.settings.browse.reconcile(read, &present);
             }
         });
     }
@@ -229,6 +238,17 @@ fn slot<'a, 'd>(out: &'d mut Vec<Declaration<'a>>, file: &'a str) -> &'d mut Dec
     &mut out[at]
 }
 
+/// The file names the user installed, which is what the lookbook reads
+/// "already here" from.
+fn yours_files(inventory: &Inventory) -> HashSet<String> {
+    let connectors = config_path::home().map(|home| look_sources::connectors_dir(Path::new(&home)));
+    declarations(inventory)
+        .iter()
+        .filter(|d| !d.installed_by_app(connectors.as_deref()))
+        .map(|d| file_name(d.file).to_string())
+        .collect()
+}
+
 fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
@@ -265,14 +285,15 @@ impl Settings {
             return body.child(self.sheet(th, cx));
         }
         let mut present = HashSet::new();
-        let body = match &self.extend.reading {
-            Reading::Pending => body,
-            Reading::Unreadable => body.child(warning(UNREADABLE, th)),
+        let installed = match &self.extend.reading {
+            Reading::Pending => None,
+            Reading::Unreadable => Some(warning(UNREADABLE, th)),
             Reading::Ready(inventory) => {
-                body.child(self.extend_sections(inventory, &mut present, th, cx))
+                Some(self.extend_sections(inventory, &mut present, th, cx))
             }
         };
         body.child(self.browse_section(&present, th, cx))
+            .children(installed)
     }
 
     /// `present` collects the file names in the sources directory, which
