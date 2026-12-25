@@ -15,6 +15,7 @@ This document tracks what `look` supports today and what is planned next.
 ### Core search and launch
 
 - app/file/folder search from one input
+- Chinese titles match by pinyin: typing `weixin` or `wx` matches `微信` (full pinyin and initials, including mid-title words like `weixin` for `企业微信`; pinyin results rank below the same match on the title itself)
 - scoped query prefixes: `a"`, `f"`, `d"`, `r"`, and `rc"` (recent files/folders, newest first - blends opened-through-Look with recently added/changed on disk)
 - path-fragment friendly matching (slash-biased queries)
 - URL-like queries (no prefix): typing a URL offers an **Open in browser** row. Structural URLs rank first; a bare `host.tld` stays after local results even with a query or fragment. Opened URLs return as frecency-ranked **Recently opened** rows

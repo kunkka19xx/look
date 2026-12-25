@@ -26,6 +26,7 @@ use config::RuntimeConfig;
 /// indexing crate for one enum.
 pub use look_indexing::UsageAction;
 use look_indexing::{Candidate, CandidateIdKind, CandidateKind};
+use look_matching::PinyinTitle;
 use look_storage::{SearchSettings, SqliteStore, StorageError};
 use normalize::normalize_for_search;
 /// Re-exported so a shell classifies a path the way the engine does: Unix,
@@ -76,6 +77,10 @@ struct IndexedCandidate {
     // Search-normalized fields are precomputed once at load time so the query loop
     // does not allocate per candidate/per keystroke.
     title_search: String,
+    /// Pinyin spellings of a Han title (`微信` → `weixin` / `wx`), precomputed
+    /// once at load time like the other search fields. `None` when the title has
+    /// no Han characters.
+    title_pinyin: Option<PinyinTitle>,
     subtitle_search: Option<String>,
     path_search: String,
     /// Matched but never shown. A source row is found by the block that made it,
@@ -467,6 +472,7 @@ impl IndexedCandidate {
     fn new(candidate: Candidate, block_names: &HashMap<&str, &str>) -> Self {
         // Normalize once; reuse for fuzzy/contains/path scoring.
         let title_search = normalize_for_search(&candidate.title);
+        let title_pinyin = PinyinTitle::from_text(&title_search);
         let subtitle_search = candidate
             .subtitle
             .as_ref()
@@ -483,6 +489,7 @@ impl IndexedCandidate {
         Self {
             candidate,
             title_search,
+            title_pinyin,
             subtitle_search,
             path_search,
             keywords_search,
