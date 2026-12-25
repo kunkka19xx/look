@@ -1,23 +1,40 @@
 name: Label PR paths
 
-# pull_request_target so the token can write on Dependabot and fork PRs too.
-# Safe here: the job never checks out or runs PR code.
+# GitHub blocks pull_request_target on public repos by default. workflow_run
+# also gets a token that can write on fork PRs, and never touches PR code.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize]
+  workflow_run:
+    workflows: [CI]
+    types: [requested]
 
 permissions:
   contents: read
   pull-requests: write
 
 concurrency:
-  group: label-pr-paths-${{ github.event.pull_request.number }}
+  group: label-pr-paths-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 jobs:
   label:
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
+      # The event lists no PRs for forks, so look the PR up by branch and commit.
+      - name: Find the PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          number="$(gh pr list --state open --head "$HEAD_BRANCH" --json number,headRefOid \
+            --jq 'map(select(.headRefOid == env.HEAD_SHA)) | .[0].number // empty')"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
       - uses: actions/labeler@v7
+        if: steps.pr.outputs.number != ''
         with:
+          pr-number: ${{ steps.pr.outputs.number }}
           sync-labels: true
