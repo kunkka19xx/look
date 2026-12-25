@@ -656,6 +656,10 @@ translate_languages=vi,en,ja\n\
 # The hint line along the bottom and the author link. false hides both.\n\
 hints_enabled=true\n\
 \n\
+# Quick folders (Desktop, Documents, Downloads, Trash, ...) pinned above the\n\
+# results when the query matches their name. false drops them.\n\
+quick_folders_enabled=true\n\
+\n\
 # Search bar placeholder. Empty shows none.\n\
 search_placeholder=Type whatever you want\n\
 \n\
@@ -1938,5 +1942,10 @@ mod tests {
     #[test]
     fn fresh_config_hides_super_actions() {
         assert!(default_config_contents().contains("\nsuper_actions_enabled=false\n"));
+    }
+
+    #[test]
+    fn fresh_config_keeps_quick_folders_on() {
+        assert!(default_config_contents().contains("\nquick_folders_enabled=true\n"));
     }
 }

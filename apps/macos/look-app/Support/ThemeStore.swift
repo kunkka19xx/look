@@ -48,6 +48,10 @@ final class ThemeStore: ObservableObject {
     /// `hints_enabled`: the hint line and the author link. Config only, so
     /// it lives beside `settings` rather than in its saved blob.
     @Published private(set) var hintsEnabled = true
+    /// `quick_folders_enabled`: whether a query that matches Desktop,
+    /// Documents, Trash and the other quick folders pins them above the
+    /// results. Config only, like `hints_enabled`.
+    @Published private(set) var quickFoldersEnabled = true
     /// `search_placeholder`: what the empty search field says, exactly. The
     /// default text lives in the config file, so empty means none.
     @Published private(set) var searchPlaceholder = ""
@@ -528,6 +532,7 @@ final class ThemeStore: ObservableObject {
         extraFileScanRoots = []
         settings.shortcutBindings = [:]
         hintsEnabled = true
+        quickFoldersEnabled = true
         searchPlaceholder = ""
         settings.webSearchEngine = ThemeSettings.default.webSearchEngine
 
@@ -713,6 +718,10 @@ final class ThemeStore: ObservableObject {
             case "hints_enabled":
                 if let parsed = parseBool(value) {
                     hintsEnabled = parsed
+                }
+            case "quick_folders_enabled":
+                if let parsed = parseBool(value) {
+                    quickFoldersEnabled = parsed
                 }
             case "search_placeholder":
                 searchPlaceholder = value
@@ -1097,6 +1106,10 @@ final class ThemeStore: ObservableObject {
 
         # The hint line along the bottom and the author link. false hides both.
         hints_enabled=true
+
+        # Quick folders (Desktop, Documents, Downloads, Trash, ...) pinned above the
+        # results when the query matches their name. false drops them.
+        quick_folders_enabled=true
 
         # Search bar placeholder. Empty shows none.
         search_placeholder=Type whatever you want

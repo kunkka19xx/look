@@ -131,6 +131,9 @@ const DECORATIONS_KEY: &str = "christmas_decorations";
 pub const SNOW_AMOUNT_KEY: &str = "christmas_snow";
 /// The hint lines and the author link, on unless the user turned them off.
 const HINTS_KEY: &str = "hints_enabled";
+/// Desktop, Documents and the other quick folders pinned above a matching
+/// query, on unless the user turned them off.
+const QUICK_FOLDERS_KEY: &str = "quick_folders_enabled";
 /// No fallback: the default text is written in the config file, so
 /// `search_placeholder=` or no line at all shows none.
 const PLACEHOLDER_KEY: &str = "search_placeholder";
@@ -537,6 +540,8 @@ pub struct Theme {
     pub animations: bool,
     /// `hints_enabled`: the hint lines and the author link.
     pub hints: bool,
+    /// `quick_folders_enabled`: the folders pinned above a matching query.
+    pub quick_folders: bool,
     /// `search_placeholder`: what the empty search field says.
     pub placeholder: SharedString,
     /// `christmas_decorations`: snow, bokeh, Santa and the snowman.
@@ -711,6 +716,7 @@ impl Theme {
             compositor_blur,
             animations: get(ANIMATIONS_KEY) != Some("false"),
             hints: get(HINTS_KEY) != Some("false"),
+            quick_folders: get(QUICK_FOLDERS_KEY) != Some("false"),
             placeholder: get(PLACEHOLDER_KEY).unwrap_or_default().to_string().into(),
             decorations: get(DECORATIONS_KEY) == Some("true"),
             snow_amount: num(SNOW_AMOUNT_KEY, SNOW_AMOUNTS[0] as f32),
@@ -1005,6 +1011,13 @@ mod tests {
         assert!(theme(&[]).hints);
         assert!(theme(&[(HINTS_KEY, "true")]).hints);
         assert!(!theme(&[(HINTS_KEY, "false")]).hints);
+    }
+
+    #[test]
+    fn quick_folders_stay_on_unless_turned_off() {
+        assert!(theme(&[]).quick_folders);
+        assert!(theme(&[(QUICK_FOLDERS_KEY, "true")]).quick_folders);
+        assert!(!theme(&[(QUICK_FOLDERS_KEY, "false")]).quick_folders);
     }
 
     #[test]
