@@ -10,34 +10,6 @@ struct LauncherView: View {
         case lookup(String)
     }
 
-    enum BannerStyle {
-        case success
-        case error
-        case info
-        case warning
-
-        /// Theme colours, not fixed ones: a translucent `.blue` under the
-        /// theme's own text colour left "Bluetooth off" cream on pale blue.
-        func background(_ theme: ThemeStore) -> Color {
-            switch self {
-            case .success: return theme.successColor()
-            case .error: return theme.dangerColor()
-            case .info: return theme.accentColor()
-            case .warning: return theme.warningColor()
-            }
-        }
-
-        /// Paired with the fill, so the text reads on it in every theme.
-        func foreground(_ theme: ThemeStore) -> Color {
-            switch self {
-            case .success: return theme.onSuccessColor()
-            case .error: return theme.onDangerColor()
-            case .info: return theme.onAccentColor()
-            case .warning: return theme.onWarningColor()
-            }
-        }
-    }
-
     @EnvironmentObject var appUIState: AppUIState
     @EnvironmentObject var themeStore: ThemeStore
     @Environment(\.openWindow) var openWindow
@@ -165,9 +137,7 @@ struct LauncherView: View {
     @State var speedTest = SpeedTestController()
     @State var searchTask: Task<Void, Never>?
     @State var latestSearchID: UInt64 = 0
-    @State var bannerMessage: String?
-    @State var bannerStyle: BannerStyle = .info
-    @State var bannerCopyText: String?
+    @State var bannerMessage: LauncherMessage?
     @State var bannerTask: Task<Void, Never>?
     @State var lookupPreviewTask: Task<Void, Never>?
     @State var selectedKillSuggestionIndex: Int?
@@ -218,6 +188,8 @@ struct LauncherView: View {
     /// Shorter than the stored title: a banner shares its line with the undo
     /// hint, and the pill is meant to read at a glance.
     static let bannerTitleLimit = 32
+    static let bannerTopGap: CGFloat = 8
+    static let configReloaded = "Config reloaded"
     static let attachedPanelScrimOpacity = 0.16
 
     /// The hint band's own insets, shared by the bottom bar and the card footers
@@ -1118,8 +1090,8 @@ struct LauncherView: View {
                     processModel.refreshSnapshot()
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .lookReloadConfigRequested)) { _ in
-                reloadConfig()
+            .onReceive(NotificationCenter.default.publisher(for: .lookReloadConfigRequested)) { request in
+                reloadConfig(successMessage: request.object as? String ?? Self.configReloaded)
             }
             // `lookapp reload-config` from a script: applied in place, no window.
             .onReceive(
@@ -1335,6 +1307,7 @@ struct LauncherView: View {
             .padding(.horizontal, contentPadding)
             .padding(.bottom, showsFloatingCards ? Self.tileShadowReach : contentPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(alignment: .top) { banner }
             .font(themeStore.uiFont())
             .foregroundStyle(themeStore.fontColor())
             .background(
@@ -1397,11 +1370,8 @@ struct LauncherView: View {
     @ViewBuilder
     private var panelContent: some View {
         if appUIState.showsThemeSettings {
-            // The reload chord is app-wide, so its banner has to render here
-            // too. The launcher's copy below is out of the hierarchy while
-            // Settings owns the panel, which made a reload look like a no-op.
-            banner
-            ThemeSettingsView(settings: $themeStore.settings, barSlotService: barSlotService)
+            ThemeSettingsView(
+                settings: $themeStore.settings, barSlotService: barSlotService, showMessage: showMessage)
         } else {
             if showsTopRowBar {
                 // The search field and running-apps icons always share one
@@ -1433,8 +1403,6 @@ struct LauncherView: View {
                     .frame(minHeight: AppConstants.Launcher.topRowMinHeight)
                 }
             }
-
-            banner
 
             if isCommandMode {
                 commandModeView
@@ -1542,43 +1510,24 @@ struct LauncherView: View {
         }
     }
 
+    /// Under the bar on every screen, over whatever is there, so no row moves.
     @ViewBuilder
     private var banner: some View {
         if let bannerMessage {
-            bannerView(message: bannerMessage)
+            LauncherBannerView(
+                message: bannerMessage,
+                themeStore: themeStore,
+                onAction: { action in
+                    hideBanner()
+                    action.run()
+                },
+                onDismiss: dismissBanner
+            )
+            .id(bannerMessage.id)
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .padding(.top, AppConstants.Launcher.topRowMinHeight + Self.bannerTopGap)
+            .padding(.horizontal, contentPadding)
         }
-    }
-
-    @ViewBuilder
-    private func bannerView(message: String) -> some View {
-        HStack(spacing: 8) {
-            Text(message)
-                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
-                .foregroundStyle(bannerStyle.foreground(themeStore))
-                // A banner is one line inside a capsule. Anything longer is
-                // truncated by its caller; without this a stray newline in an
-                // interpolated title stacks the pill into a tall narrow block.
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if let copyText = bannerCopyText {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(copyText, forType: .string)
-                    showBanner("Copied", style: .info, duration: 1.0)
-                }
-                .buttonStyle(.plain)
-                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(themeStore.surfaceFill(), in: Capsule())
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(bannerStyle.background(themeStore), in: Capsule())
-        .transition(.move(edge: .top).combined(with: .opacity))
-        // Sits between the bar and the results, so it takes a seam on both sides.
-        .padding(.vertical, stackedContentGap)
     }
 
     @ViewBuilder
@@ -1681,9 +1630,11 @@ struct LauncherView: View {
         }
         deletedConversation = convo
         showBanner(
-            "Deleted \u{201C}\(convo.displayTitle(limit: Self.bannerTitleLimit))\u{201D}  ·  ⌘Z undo",
-            duration: 6.0)
+            "Deleted \u{201C}\(convo.displayTitle(limit: Self.bannerTitleLimit))\u{201D}",
+            action: .init(title: undoTitle) { undoConversationDelete() })
     }
+
+    var undoTitle: String { "Undo \(ShortcutBindings.shared.display(.aiUndo))" }
 
     /// Put back the just-deleted conversation (⌘Z while the banner is up).
     @discardableResult

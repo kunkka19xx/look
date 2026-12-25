@@ -8,17 +8,6 @@ import Foundation
 /// Interaction: a `.toggle` control is flipped with Cmd+O; a list item (e.g. a
 /// paired device) is connected/disconnected by clicking its row.
 extension LauncherView {
-    /// Banner durations (seconds) for action outcomes.
-    private enum Banner {
-        static let success: TimeInterval = 1.2
-        static let error: TimeInterval = 1.6
-        static let needsPermission: TimeInterval = 2.2
-        static let unavailable: TimeInterval = 1.4
-        /// "Connecting to…" stays until the outcome replaces it; long enough to
-        /// outlast a device connect that times out (deviceActionTimeout + buffer).
-        static let inProgress: TimeInterval = 8
-    }
-
     /// The selected result, if it is a real candidate (not a synthesized row).
     private var selectedResultForActions: LauncherResult? {
         guard let id = selectedResultID else { return nil }
@@ -163,7 +152,7 @@ extension LauncherView {
             return
         }
         guard let adapter = ActionAdapterRegistry.adapter(for: descriptor.actionId) else {
-            showBanner("\(descriptor.title) is not available", style: .info, duration: Banner.unavailable)
+            showBanner("\(descriptor.title) is not available", style: .info)
             return
         }
         // Ignore a press while anything under this action is still applying, including
@@ -225,7 +214,7 @@ extension LauncherView {
 
         let disconnecting = item.on == true
         let progress = disconnecting ? "Disconnecting from \(item.label)…" : "Connecting to \(item.label)…"
-        showBanner(progress, style: .info, duration: Banner.inProgress)
+        showBanner(progress, stays: true)
 
         pendingQuickActions.insert(itemId)
         Task {
@@ -270,11 +259,11 @@ extension LauncherView {
     private func showOutcomeBanner(_ outcome: ActionOutcome, fallback: String) {
         switch outcome {
         case .ok(let banner):
-            showBanner(banner ?? fallback, style: .success, duration: Banner.success)
+            showBanner(banner ?? fallback, style: .success)
         case .failed(let message):
-            showBanner(message, style: .error, duration: Banner.error)
+            showBanner(message, style: .error)
         case .needsPermission(let message):
-            showBanner(message, style: .info, duration: Banner.needsPermission)
+            showBanner(message, style: .warning)
         }
     }
 }

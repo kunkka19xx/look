@@ -185,8 +185,7 @@ extension LauncherView {
         guard let message, !message.isEmpty else { return }
         showBanner(
             message,
-            style: .info,
-            duration: AppConstants.Launcher.Tools.bannerDuration
+            style: .error
         )
     }
 }

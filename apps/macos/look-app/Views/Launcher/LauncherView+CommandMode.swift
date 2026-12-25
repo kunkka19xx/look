@@ -259,7 +259,7 @@ extension LauncherView {
         switch resolvedCommand.id {
         case AppConstants.Launcher.Command.shell:
             guard !commandArgsPart.isEmpty else {
-                setCommandError("Usage: /shell <command>")
+                setCommandError("Usage: /shell <command>", style: .info)
                 return
             }
             commandFeedback = "Running..."
@@ -269,7 +269,7 @@ extension LauncherView {
             }
         case AppConstants.Launcher.Command.calc:
             guard !commandArgsPart.isEmpty else {
-                setCommandError("Usage: /calc <expression>")
+                setCommandError("Usage: /calc <expression>", style: .info)
                 return
             }
             let result = bridge.calcEval(expr: commandArgsPart)
@@ -310,9 +310,9 @@ extension LauncherView {
         }
     }
 
-    func setCommandError(_ message: String) {
+    func setCommandError(_ message: String, style: BannerStyle = .error) {
         commandFeedback = message
-        showBanner(message)
+        showBanner(message, style: style)
     }
 
     func runKillCommand(candidate: KillCommand.Candidate) {
@@ -449,7 +449,7 @@ extension LauncherView {
                         PomoView(themeStore: themeStore)
                             .padding(2)
                     } else if activeCommandID == AppConstants.Launcher.Command.todo {
-                        TodoView(themeStore: themeStore)
+                        TodoView(themeStore: themeStore, showMessage: showMessage)
                             .padding(2)
                     } else {
                         VStack(alignment: .leading, spacing: 0) {

@@ -407,7 +407,11 @@ extension LauncherView {
                 // A just-deleted conversation is the most recent undoable thing.
                 if undoConversationDelete() { return true }
                 guard actionController.lastReceipt != nil else { return false }
-                actionController.undoLast()
+                if isAIMode {
+                    actionController.undoLast()
+                } else {
+                    undoLastQuickAction()
+                }
                 return true
             },
             onStopGeneration: { [self] in

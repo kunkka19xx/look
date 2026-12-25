@@ -78,9 +78,9 @@ extension LauncherView {
         let name = selected.title
         switch processModel.kill(pid: pid) {
         case .success:
-            showBanner("Killed \(name) (PID \(pid))", style: .success, duration: 1.6)
+            showBanner("Killed \(name) (PID \(pid))", style: .success)
         case .failure(let error):
-            showBanner("Could not kill \(name): \(error.message)", style: .error, duration: 2.6)
+            showBanner("Could not kill \(name): \(error.message)", style: .error)
         }
     }
 
@@ -98,6 +98,6 @@ extension LauncherView {
         guard let pid = selectedProcessPID else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(String(pid), forType: .string)
-        showBanner("Copied PID \(pid)", style: .success, duration: 1.2)
+        showBanner("Copied PID \(pid)", style: .success)
     }
 }

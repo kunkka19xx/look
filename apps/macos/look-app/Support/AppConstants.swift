@@ -384,7 +384,6 @@ enum AppConstants {
             static let launchFailedBanner = "Could not start"
             /// Shown when no `file_manager` is declared, which is the default.
             static let systemFileManagerName = "Finder"
-            static let bannerDuration: TimeInterval = 2.4
             /// Long enough for the terminal to have made its new window, so
             /// activating raises that one and not the window it already had.
             static let activationSettleNanoseconds: UInt64 = 350_000_000
@@ -463,13 +462,10 @@ enum AppConstants {
             static let copiedBanner = "Copied clipboard item"
             static let deletedBanner = "Clipboard item deleted"
             static let nonFileBanner = "Clipboard items are not files"
-            static let copiedBannerDuration = 1.2
-            static let infoBannerDuration = 1.1
             /// Why a Cmd+I paste could not happen.
             static let accessibilityDeniedBanner =
                 "Allow Look under Privacy > Accessibility to paste into other apps"
             static let secureInputBanner = "Secure input is on, so paste is blocked here"
-            static let blockedBannerDuration = 3.0
         }
 
         /// The `ci"` history. Shares rows and storage with Clipboard above;

@@ -55,13 +55,13 @@ extension LauncherView {
             await MainActor.run {
                 guard epoch == levelStack.epoch else { return }
                 guard let level else {
-                    showBanner("\(title): the core did not answer", style: .error, duration: 3.0)
+                    showBanner("\(title): the core did not answer", style: .error)
                     return
                 }
                 if let error = level.error {
                     // An empty level and a broken command look identical once
                     // you are inside one, so neither is entered.
-                    showBanner("\(title): \(error)", style: .error, duration: 4.0)
+                    showBanner("\(title): \(error)", style: .error)
                     return
                 }
 
@@ -82,7 +82,7 @@ extension LauncherView {
                 if level.truncated {
                     showBanner(
                         "\(title): showing the first \(level.rows.count)",
-                        style: .info, duration: 2.0)
+                        style: .info)
                 }
             }
         }

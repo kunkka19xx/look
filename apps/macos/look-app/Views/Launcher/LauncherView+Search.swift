@@ -126,9 +126,7 @@ extension LauncherView {
             }.value
 
             await MainActor.run {
-                for failure in outcome.errors {
-                    showBanner(failure, style: .error, duration: 3.0)
-                }
+                showProblems(outcome.errors, style: .error)
             }
         }
     }
@@ -234,11 +232,19 @@ extension LauncherView {
         Task {
             do {
                 let summary = try await actionController.performQuickAction(planned)
-                showBanner("\(summary)  ·  ⌘Z undo", duration: 3.0)
+                showBanner(
+                    summary, style: .success,
+                    action: .init(title: undoTitle, run: undoLastQuickAction))
             } catch {
-                showBanner("Failed: \(error.localizedDescription)", style: .error, duration: 4.0)
+                showBanner("Failed: \(error.localizedDescription)", style: .error)
             }
         }
+    }
+
+    func undoLastQuickAction() {
+        actionController.undoLast()
+        let failure = actionController.feedback
+        showBanner(failure.isEmpty ? "Undone" : failure, style: failure.isEmpty ? .success : .error)
     }
 
     /// Compact "what the model understood" summary: "pdf · downloads · last week".
@@ -364,15 +370,13 @@ extension LauncherView {
     }
 
     /// Callers reloading as a side effect of some other action pass their own
-    /// `success*` values rather than posting a second banner, which would replace
+    /// `successMessage` rather than posting a second banner, which would replace
     /// any config warnings reported here before the user could read them.
     /// A headless reload passes `announcesSuccess: false` so a script firing it
     /// often stays silent unless something is wrong.
     @discardableResult
     func reloadConfig(
-        successMessage: String = "Config reloaded",
-        successStyle: BannerStyle = .info,
-        successDuration: Double = 2.0,
+        successMessage: String = Self.configReloaded,
         announcesSuccess: Bool = true
     ) -> Bool {
         let result = themeStore.reloadFromConfig()
@@ -400,8 +404,7 @@ extension LauncherView {
         refreshRunBlocksInBackground()
 
         var message = successMessage
-        var style: BannerStyle = successStyle
-        var duration: Double = successDuration
+        var style: BannerStyle = .success
         var copyText: String? = nil
 
         // One banner carries both: the launchpad is reloaded here too, and its
@@ -411,17 +414,15 @@ extension LauncherView {
         if !backendReloaded {
             message = "Backend config reload failed"
             style = .error
-            duration = 4.0
         } else if !warnings.isEmpty {
             message = warnings.joined(separator: ", ")
             style = .warning
-            duration = 5.0
             copyText = warnings.joined(separator: "\n")
         }
 
         let hasProblem = !backendReloaded || !warnings.isEmpty
         if announcesSuccess || hasProblem {
-            showBanner(message, style: style, copyText: copyText, duration: duration)
+            showBanner(message, style: style, copyText: copyText)
             if isCommandMode {
                 commandFeedback = message
             }
@@ -435,31 +436,46 @@ extension LauncherView {
     }
 
     func showBanner(
-        _ message: String,
+        _ text: String,
         style: BannerStyle = .info,
         copyText: String? = nil,
-        duration: Double = 1.8
+        action: LauncherMessage.Action? = nil,
+        stays: Bool = false
     ) {
-        bannerTask?.cancel()
-        bannerStyle = style
-        bannerCopyText = copyText
-        withAnimation(.easeOut(duration: 0.15)) {
-            bannerMessage = message
-        }
+        showMessage(
+            LauncherMessage(text, style: style, copyText: copyText, action: action, stays: stays))
+    }
 
+    /// Several problems as one banner: the first, how many more, and all of
+    /// them behind Copy.
+    func showProblems(_ problems: [String], style: BannerStyle) {
+        guard let first = problems.first else { return }
+        showBanner(
+            problems.count == 1 ? first : "\(first) (+\(problems.count - 1) more)",
+            style: style,
+            copyText: problems.joined(separator: "\n"))
+    }
+
+    func showMessage(_ message: LauncherMessage) {
+        bannerTask?.cancel()
+        withAnimation(Motion.Banner.appear) { bannerMessage = message }
+        guard let seconds = message.seconds else { return }
         bannerTask = Task {
-            let ns = UInt64(max(0.6, duration) * 1_000_000_000)
-            try? await Task.sleep(nanoseconds: ns)
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                withAnimation(.easeIn(duration: 0.15)) {
-                    bannerMessage = nil
-                    bannerCopyText = nil
-                }
-                // The banner was the only offer of undo; once it's gone the
-                // delete is final (and the buffer shouldn't leak the payload).
-                deletedConversation = nil
-            }
+            dismissBanner()
         }
+    }
+
+    func hideBanner() {
+        bannerTask?.cancel()
+        withAnimation(Motion.Banner.disappear) { bannerMessage = nil }
+    }
+
+    func dismissBanner() {
+        hideBanner()
+        // The banner was the only offer of undo; once it's gone the
+        // delete is final (and the buffer shouldn't leak the payload).
+        deletedConversation = nil
     }
 }
