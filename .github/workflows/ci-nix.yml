@@ -2,20 +2,7 @@ name: CI Nix Build
 
 on:
   pull_request:
-    paths:
-      - "core/**"
-      - "apps/linows/gpui/**"
-      - "apps/linows/icons/**"
-      - "packaging/linux/**"
-      - "apps/linows/backend/**"
-      - "apps/linows/Cargo.*"
-      - "packaging/nix/**"
-      - "flake.nix"
-      - "flake.lock"
-      # Last match wins in GitHub's own path filter, so this trailing negation
-      # drops a docs-only edit. Note it is NOT the syntax ci.yml uses: that one
-      # filters with dorny/paths-filter, where rules are OR-ed instead.
-      - "!apps/linows/**.md"
+    types: [opened, reopened, synchronize, labeled]
   push:
     branches: [main]
     paths:
@@ -34,11 +21,44 @@ on:
       - "!apps/linows/**.md"
 
 concurrency:
-  group: ci-nix-${{ github.ref }}
+  # An unrelated label must not cancel a build that is running.
+  group: ci-nix-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full ci' && '-ignored' || '' }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
+  # The Linux job in ci.yml already compiles and tests the code, so a PR only
+  # needs Nix when packaging or dependencies change, or when asked by label.
+  changes:
+    name: Detect Nix changes
+    if: github.event.action != 'labeled' || github.event.label.name == 'full ci'
+    runs-on: ubuntu-latest
+    outputs:
+      nix: ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'full ci') || steps.filter.outputs.packaging == 'true' }}
+    steps:
+      - name: Detect packaging changes
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            packaging:
+              - '**/flake.nix'
+              - '**/flake.lock'
+              - '**/Cargo.toml'
+              - '**/Cargo.lock'
+              - 'packaging/nix/**'
+              - 'packaging/linux/**'
+              - 'apps/linows/icons/**'
+              - '.github/workflows/ci-nix.yml'
+
   build:
+    # Not "build": that is the name of a required check in ci.yml.
+    name: nix-build
+    needs: changes
+    if: needs.changes.outputs.nix == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -48,7 +68,7 @@ jobs:
       # Pushes populate the cache so later runs reuse the dependency closure
       # instead of recompiling it. Fork PRs cannot read secrets, so the token
       # is empty there and the action falls back to read-only automatically.
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: look
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
@@ -74,6 +94,8 @@ jobs:
   # hash after a release and a bundle that no longer passes Gatekeeper once
   # it has been through the store. Both are checked here; nothing is compiled.
   build-darwin:
+    needs: changes
+    if: needs.changes.outputs.nix == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7

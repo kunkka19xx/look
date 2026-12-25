@@ -1,0 +1,41 @@
+name = "Catppuccin"
+appearance = "dark"
+
+[colors]
+tint = "#1f1f2e"
+text = "#cfcce6"
+text_secondary = "#c8cee0ff"
+text_muted = "#b4bbd2d1"
+border = "#9494a6"
+panel = "#31324480"
+control = "#45475a80"
+selection = "#585b7066"
+accent = "#89b4fa"
+on_accent = "#1e1e2e"
+success = "#a6e3a1"
+warning = "#fab387"
+danger = "#f38ba8"
+
+[syntax]
+keyword = "#d17dc9"
+string = "#e8a86b"
+comment = "#737873"
+number = "#8cc7d6"
+
+[macos.surface]
+blur_opacity = 0.94
+
+[macos.colors]
+tint = "#1c1c2e94"
+text = "#f2f0faf7"
+text_secondary = "#ccd6f5"
+text_muted = "#abb2c7"
+border = "#ccbfed33"
+divider = "#80859e52"
+panel = "#1f1c2e57"
+control = "#30334557"
+selection = "#9499b247"
+accent = "#8ab5fa"
+on_accent = "#1c1c2e"
+warning = "#fae3b0"
+danger = "#f28ca8"

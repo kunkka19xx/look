@@ -1,0 +1,35 @@
+name = "Gruvbox"
+appearance = "dark"
+
+[colors]
+tint = "#292929"
+text = "#ede3c9"
+text_secondary = "#decca3ff"
+text_muted = "#b8a37ac7"
+border = "#ebdbb2"
+panel = "#241c1761"
+control = "#362b2157"
+selection = "#bd8a4247"
+accent = "#dbb866"
+on_accent = "#1e1e2e"
+success = "#a6e3a1"
+warning = "#fab387"
+danger = "#f38ba8"
+
+[syntax]
+keyword = "#d17dc9"
+string = "#e8a86b"
+comment = "#737873"
+number = "#8cc7d6"
+
+[macos.colors]
+tint = "#211a1299"
+text = "#ede3c9fa"
+text_secondary = "#decca3"
+text_muted = "#b8a37a"
+border = "#d68a423d"
+divider = "#85664747"
+on_accent = "#241c17"
+success = "#b5e8a3"
+warning = "#fae3ad"
+danger = "#f5858f"

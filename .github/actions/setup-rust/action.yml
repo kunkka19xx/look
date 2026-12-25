@@ -1,0 +1,14 @@
+name: Set up Rust
+description: The one place that pins the stable Rust version for CI and releases
+
+inputs:
+  components:
+    description: Comma-separated rustup components
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@1.101.0
+      with:
+        components: ${{ inputs.components }}

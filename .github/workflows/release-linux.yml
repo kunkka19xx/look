@@ -56,23 +56,12 @@ jobs:
             echo "::warning::Tag is $VERSION but apps/linows/Cargo.toml says $WS_VERSION; Nix builds report the latter until it is bumped."
           fi
 
-      # kernel.org first: an Ubuntu mirror whose DNS does not depend on Canonical's.
       - name: Install system dependencies
         timeout-minutes: 5
-        env:
-          APT_OPTS: -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20
-          PRIMARY_MIRROR: http://mirrors.edge.kernel.org/ubuntu/
-          FALLBACK_MIRROR: http://archive.ubuntu.com/ubuntu/
-        run: |
-          printf '%s\tpriority:%s\n' "$PRIMARY_MIRROR" 1 "$FALLBACK_MIRROR" 2 | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-          sudo apt-get update -qq $APT_OPTS
-          sudo apt-get install -y --no-install-recommends $APT_OPTS \
-            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-xkb-dev \
-            libwayland-dev libasound2-dev libdbus-1-dev libssl-dev \
-            libfontconfig1-dev libfreetype-dev pkg-config file
+        uses: ./.github/actions/setup-linux-deps
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -144,7 +133,7 @@ jobs:
 
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
 
-      - uses: cachix/cachix-action@v17
+      - uses: cachix/cachix-action@v18
         with:
           name: look
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
