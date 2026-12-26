@@ -15,11 +15,17 @@ pub fn open() -> Result<QueryEngine, CliError> {
     open_at(&path())
 }
 
-pub fn open_at(path: &Path) -> Result<QueryEngine, CliError> {
-    // Opening a missing database would create an empty one in its place.
-    if !path.exists() {
-        return Err(CliError::NoIndex(path.to_path_buf()));
+/// Opening a missing database would create an empty one in its place.
+pub fn require(path: &Path) -> Result<(), CliError> {
+    if path.exists() {
+        Ok(())
+    } else {
+        Err(CliError::NoIndex(path.to_path_buf()))
     }
+}
+
+pub fn open_at(path: &Path) -> Result<QueryEngine, CliError> {
+    require(path)?;
     QueryEngine::from_sqlite(path).map_err(|err| CliError::IndexUnreadable {
         path: path.to_path_buf(),
         reason: err.to_string(),
