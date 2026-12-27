@@ -22,7 +22,6 @@ pub mod health;
 pub mod highlight;
 pub mod host;
 pub mod hotkey;
-mod kept_store;
 pub mod launch;
 pub mod launch_query;
 pub mod lookbook;
@@ -68,3 +67,21 @@ pub use look_tools;
 
 /// The release version: the tag in CI, the workspace version otherwise (build.rs).
 pub const APP_VERSION: &str = env!("APP_VERSION");
+
+// Kept SQLite connections for the small reads and writes the shell makes while
+// typing or picking a row (URL history, usage). Separate read/write slots in
+// WAL mode so a lookup never waits behind a write.
+static KEPT_READS: look_storage::KeptStore = look_storage::KeptStore::new();
+static KEPT_WRITES: look_storage::KeptStore = look_storage::KeptStore::new();
+
+pub(crate) fn kept_read<R>(
+    f: impl FnOnce(&look_storage::SqliteStore) -> look_storage::StorageResult<R>,
+) -> Option<R> {
+    KEPT_READS.with(state::default_db_path(), f)
+}
+
+pub(crate) fn kept_write<R>(
+    f: impl FnOnce(&look_storage::SqliteStore) -> look_storage::StorageResult<R>,
+) -> Option<R> {
+    KEPT_WRITES.with(state::default_db_path(), f)
+}

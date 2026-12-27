@@ -93,7 +93,7 @@ pub fn record_usage(state: &AppState, candidate_id: &str, action: &str) -> Usage
     let found = state.with_engine_mut(|engine| engine.record_usage_in_memory(candidate_id, now));
 
     if found {
-        let _ = crate::kept_store::write(|store| store.record_usage_event(candidate_id, action));
+        let _ = crate::kept_write(|store| store.record_usage_event(candidate_id, action));
     }
 
     UsageResult {

@@ -4,7 +4,6 @@
 //! with macOS, so this file is only the glue. The store calls do SQLite I/O on
 //! kept connections, so the shell runs them on its blocking pool.
 
-use crate::kept_store;
 use look_answers::UrlMatch;
 use look_engine::url_history::{ScoredUrlEntry, ranked_url_history};
 use look_storage::resolve_web_search;
@@ -31,13 +30,13 @@ pub fn record_url_hit(url: &str) -> bool {
     if url.trim().is_empty() {
         return false;
     }
-    kept_store::write(|store| store.record_url_hit(url)).is_some()
+    crate::kept_write(|store| store.record_url_hit(url)).is_some()
 }
 
 /// Up to `limit` remembered URLs matching `query`, in frecency order. Empty
 /// vec on any failure - history rows are a convenience, never an error.
 pub fn recent_urls(query: &str, limit: u32) -> Vec<ScoredUrlEntry> {
-    kept_store::read(|store| store.recent_urls(query, limit as usize))
+    crate::kept_read(|store| store.recent_urls(query, limit as usize))
         .map(|entries| ranked_url_history(entries, query))
         .unwrap_or_default()
 }
