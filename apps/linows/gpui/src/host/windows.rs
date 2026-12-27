@@ -1,6 +1,6 @@
 //! Win32 host: a topmost tool popup centred on the primary monitor.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use gpui::{App, Bounds, Pixels, Size, Window, WindowKind, WindowOptions, WindowsWindowBackground};
 use linows_backend::platform::windows::window_focus::bring_to_front;
@@ -56,6 +56,7 @@ pub fn reshow(window: &Window, bounds: Bounds<Pixels>) {
         );
     }
     bring_to_front(hwnd.0 as isize);
+    note_raise();
 }
 
 /// Logical height of the primary monitor, which the popup centres on.
@@ -188,4 +189,49 @@ pub fn decorate(window: &Window, _: Bounds<Pixels>) {
         );
     }
     bring_to_front(hwnd.0 as isize);
+    note_raise();
+}
+
+/// Who currently owns the foreground window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Foreground {
+    /// This process: the launcher, or a dialog it opened (the folder picker).
+    Ours,
+    /// Another process.
+    Other,
+    /// No foreground window right now (mid-switch).
+    Unknown,
+}
+
+/// Whether the last raise left the launcher in the foreground, recorded at
+/// the raise itself: the blur poll runs a tick later, and a switch away in
+/// between would otherwise look like the launcher never had the foreground.
+static RAISED: AtomicBool = AtomicBool::new(false);
+
+fn note_raise() {
+    RAISED.store(foreground() == Foreground::Ours, Ordering::Relaxed);
+}
+
+/// Whether a raise put the launcher in the foreground since the last call.
+pub fn take_raised() -> bool {
+    RAISED.swap(false, Ordering::Relaxed)
+}
+
+/// Who owns the foreground window: this process (the launcher, or a dialog it
+/// opened such as the folder picker), another process, or nobody mid-switch.
+pub fn foreground() -> Foreground {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0u32;
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() {
+            return Foreground::Unknown;
+        }
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+    }
+    if pid == std::process::id() {
+        Foreground::Ours
+    } else {
+        Foreground::Other
+    }
 }
