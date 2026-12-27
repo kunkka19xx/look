@@ -387,11 +387,13 @@ impl Launcher {
                     if this.upgrade().is_none() {
                         break;
                     }
-                    if crate::host::foreground_is_ours() {
-                        seen_foreground = true;
-                    } else if seen_foreground {
-                        on_blur.hide();
-                        break;
+                    match crate::host::foreground() {
+                        crate::host::Foreground::Ours => seen_foreground = true,
+                        crate::host::Foreground::Other if seen_foreground => {
+                            on_blur.hide();
+                            break;
+                        }
+                        crate::host::Foreground::Other | crate::host::Foreground::Unknown => {}
                     }
                     cx.background_executor().timer(BLUR_POLL).await;
                 }

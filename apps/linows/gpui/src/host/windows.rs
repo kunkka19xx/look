@@ -192,13 +192,24 @@ pub fn decorate(window: &Window, _: Bounds<Pixels>) {
     note_raise();
 }
 
+/// Who currently owns the foreground window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Foreground {
+    /// This process: the launcher, or a dialog it opened (the folder picker).
+    Ours,
+    /// Another process.
+    Other,
+    /// No foreground window right now (mid-switch).
+    Unknown,
+}
+
 /// Whether the last raise left the launcher in the foreground, recorded at
 /// the raise itself: the blur poll runs a tick later, and a switch away in
 /// between would otherwise look like the launcher never had the foreground.
 static RAISED: AtomicBool = AtomicBool::new(false);
 
 fn note_raise() {
-    RAISED.store(foreground_is_ours(), Ordering::Relaxed);
+    RAISED.store(foreground() == Foreground::Ours, Ordering::Relaxed);
 }
 
 /// Whether a raise put the launcher in the foreground since the last call.
@@ -206,18 +217,21 @@ pub fn take_raised() -> bool {
     RAISED.swap(false, Ordering::Relaxed)
 }
 
-/// Whether the foreground window belongs to this process: the launcher, or a
-/// dialog it opened (the folder picker), which must not count as leaving.
-pub fn foreground_is_ours() -> bool {
+/// Who owns the foreground window: this process (the launcher, or a dialog it
+/// opened such as the folder picker), another process, or nobody mid-switch.
+pub fn foreground() -> Foreground {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let mut pid = 0u32;
     unsafe {
         let fg = GetForegroundWindow();
         if fg.0.is_null() {
-            // Mid-switch there is briefly no foreground window.
-            return true;
+            return Foreground::Unknown;
         }
         GetWindowThreadProcessId(fg, Some(&mut pid));
     }
-    pid == std::process::id()
+    if pid == std::process::id() {
+        Foreground::Ours
+    } else {
+        Foreground::Other
+    }
 }
