@@ -109,19 +109,6 @@ pub struct SqliteStore {
     conn: Connection,
 }
 
-/// What the candidates table holds, in a few numbers. Two equal values mean
-/// the rows a search reads are the same; the point is to tell a write to
-/// `candidates` from one to `clipboard_entries` or `url_history`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CandidatesSignature {
-    rows: i64,
-    use_count_sum: i64,
-    last_used_at_max: i64,
-    indexed_at_max: i64,
-    fs_modified_at_max: i64,
-    text_length_sum: i64,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SearchEngine {
     DuckDuckGo,
@@ -320,31 +307,6 @@ impl SqliteStore {
         Ok(self
             .conn
             .query_row("PRAGMA data_version", [], |row| row.get(0))?)
-    }
-
-    /// A row that is rewritten in place with text of the same length in the
-    /// same second as the last index run can go unseen.
-    pub fn candidates_signature(&self) -> StorageResult<CandidatesSignature> {
-        Ok(self.conn.query_row(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(use_count), 0),
-                    COALESCE(MAX(last_used_at_unix_s), 0),
-                    COALESCE(MAX(indexed_at_unix_s), 0),
-                    COALESCE(MAX(fs_modified_at_unix_s), 0),
-                    COALESCE(SUM(LENGTH(id) + LENGTH(kind) + LENGTH(title) + LENGTH(COALESCE(subtitle, '')) + LENGTH(path) + LENGTH(COALESCE(icon, ''))), 0)
-             FROM candidates",
-            [],
-            |row| {
-                Ok(CandidatesSignature {
-                    rows: row.get(0)?,
-                    use_count_sum: row.get(1)?,
-                    last_used_at_max: row.get(2)?,
-                    indexed_at_max: row.get(3)?,
-                    fs_modified_at_max: row.get(4)?,
-                    text_length_sum: row.get(5)?,
-                })
-            },
-        )?)
     }
 
     pub fn open_in_memory() -> StorageResult<Self> {
@@ -1222,44 +1184,6 @@ mod tests {
         writer.record_clipboard_entry("theirs", None).unwrap();
         assert_ne!(watcher.data_version().unwrap(), before);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
-    fn candidates_signature_ignores_other_tables_and_sees_candidate_writes() {
-        let mut store = SqliteStore::open_in_memory().unwrap();
-        store
-            .replace_candidates(&[Candidate::new(
-                "app:one",
-                CandidateKind::App,
-                "One",
-                "/Applications/One.app",
-            )])
-            .unwrap();
-        let before = store.candidates_signature().unwrap();
-
-        store.record_clipboard_entry("a clip", None).unwrap();
-        store.record_url_hit("https://example.com").unwrap();
-        assert_eq!(store.candidates_signature().unwrap(), before);
-
-        store.record_usage_event("app:one", "open").unwrap();
-        let used = store.candidates_signature().unwrap();
-        assert_ne!(used, before);
-
-        store
-            .upsert_candidates(&[Candidate::new(
-                "app:two",
-                CandidateKind::App,
-                "Two",
-                "/Applications/Two.app",
-            )])
-            .unwrap();
-        assert_ne!(store.candidates_signature().unwrap(), used);
-
-        // A change to a column a search reads must move the signature too.
-        let mut with_icon = candidate("app:one", "One", "/Applications/One.app");
-        with_icon.icon = Some("/tmp/fav.png".into());
-        store.upsert_candidates(&[with_icon]).unwrap();
-        assert_ne!(store.candidates_signature().unwrap(), before);
     }
 
     /// Clipboard history is persisted BECAUSE it is meant to outlive the app,
