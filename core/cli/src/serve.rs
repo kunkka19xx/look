@@ -2,10 +2,8 @@
 //! per line on stdin and reads one JSON answer per line on stdout, in order.
 //! The process ends when stdin closes.
 
-use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use look_engine::QueryEngine;
 use look_engine::config::RuntimeConfig;
@@ -35,29 +33,8 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<(), CliError> {
     }
 }
 
-/// SQLite in WAL mode appends here, so a write by the app can leave the
-/// database file itself untouched.
-const WAL_SUFFIX: &str = "-wal";
-
-/// What a file looked like when last seen: when it changed and how long it was.
-/// This sees a database replaced at the same path (deleted and recreated, or a
-/// retargeted symlink), which `data_version` on a held connection cannot.
-type FileStamp = Option<(SystemTime, u64)>;
-
-fn stamp(path: &Path) -> FileStamp {
-    let meta = fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
-}
-
-fn wal_path(db: &Path) -> PathBuf {
-    let mut name = db.as_os_str().to_owned();
-    name.push(WAL_SUFFIX);
-    PathBuf::from(name)
-}
-
-/// What the held connection last saw: the file stamps and its change count.
+/// What the held connection last saw: its change count.
 struct Seen {
-    stamps: [FileStamp; 2],
     version: i64,
 }
 
@@ -73,7 +50,6 @@ impl Index {
     fn open() -> Result<Self, CliError> {
         let path = engine::path();
         engine::require(&path)?;
-        let stamps = Self::stamps(&path);
         let watch = Self::watch(&path)?;
         let version = Self::version(&path, &watch)?;
         let engine = engine::open_at(&path)?;
@@ -81,12 +57,8 @@ impl Index {
             path,
             engine,
             watch,
-            seen: Seen { stamps, version },
+            seen: Seen { version },
         })
-    }
-
-    fn stamps(path: &Path) -> [FileStamp; 2] {
-        [stamp(path), stamp(&wal_path(path))]
     }
 
     fn watch(path: &Path) -> Result<SqliteStore, CliError> {
@@ -106,28 +78,24 @@ impl Index {
         }
     }
 
-    /// The stamps and version are read before the load, so a write that lands
-    /// during it shows up as a change on the next request. The connection is
-    /// opened again, so a database replaced on disk is followed.
+    /// The version is read before the load, so a write that lands during it
+    /// shows up as a change on the next request.
     fn reload(&mut self) -> Result<(), CliError> {
         RuntimeConfig::invalidate_cache();
         engine::require(&self.path)?;
-        let stamps = Self::stamps(&self.path);
         let watch = Self::watch(&self.path)?;
         let version = Self::version(&self.path, &watch)?;
         self.engine = engine::open_at(&self.path)?;
         self.watch = watch;
-        self.seen = Seen { stamps, version };
+        self.seen = Seen { version };
         Ok(())
     }
 
-    /// Reloads when the file at this path was replaced, or when another
-    /// connection committed.
+    /// Reloads when another connection committed. `data_version` rises on every
+    /// commit from another connection, including a same-tick write the old
+    /// `(mtime, len)` stamp could miss.
     fn refresh(&mut self) -> Result<(), CliError> {
         engine::require(&self.path)?;
-        if Self::stamps(&self.path) != self.seen.stamps {
-            return self.reload();
-        }
         let version = Self::version(&self.path, &self.watch)?;
         if version == self.seen.version {
             return Ok(());

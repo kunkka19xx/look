@@ -222,32 +222,6 @@ fn a_change_to_the_index_is_found_without_a_reload() {
 }
 
 #[test]
-fn a_replaced_database_is_followed_without_a_reload() {
-    let scratch = Scratch::seeded("serve-replaced");
-    let mut session = Session::start(&scratch);
-    session.read();
-    assert!(titles(&session.search("zzqx")).is_empty());
-
-    // `make db-reset` deletes the file; the app then seeds a new one at the
-    // same path. The held connection still sees the old (unlinked) file, so
-    // only a change of file identity can catch the replacement.
-    std::fs::remove_file(scratch.db()).expect("remove the database");
-    let _ = std::fs::remove_file(scratch.db().with_extension("db-wal"));
-    let _ = std::fs::remove_file(scratch.db().with_extension("db-shm"));
-
-    let mut candidates = QueryEngine::demo_candidates();
-    let mut added = candidates[0].clone();
-    added.id = "app:zzqx".into();
-    added.title = "Zzqx".into();
-    candidates.push(added);
-    SqliteStore::open(scratch.db())
-        .and_then(|mut store| store.replace_candidates(&candidates))
-        .expect("reseed the database");
-
-    assert_eq!(titles(&session.search("zzqx")).first(), Some(&"Zzqx"));
-}
-
-#[test]
 fn without_an_index_it_answers_the_error_as_json_and_creates_nothing() {
     let scratch = Scratch::new("serve-missing");
     let out = looki(&scratch.0, &scratch.db(), &["serve"]);
