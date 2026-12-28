@@ -1,0 +1,39 @@
+name = "Dracula"
+appearance = "dark"
+
+[colors]
+tint = "#292936"
+text = "#f7f7fa"
+text_secondary = "#ebdefaff"
+text_muted = "#c4bdd9c7"
+border = "#f7f7f2"
+panel = "#1c192e61"
+control = "#36334d57"
+selection = "#9e85c947"
+accent = "#a3bffa"
+on_accent = "#1e1e2e"
+success = "#a6e3a1"
+warning = "#fab387"
+danger = "#f38ba8"
+
+[syntax]
+keyword = "#d17dc9"
+string = "#e8a86b"
+comment = "#737873"
+number = "#8cc7d6"
+
+[macos.surface]
+style = "balanced"
+blur_opacity = 0.94
+
+[macos.colors]
+tint = "#17142694"
+text = "#f7f7fafa"
+text_secondary = "#ebdefa"
+text_muted = "#c4bdd9"
+border = "#bd8ce33d"
+divider = "#856ba847"
+on_accent = "#1c1a2e"
+success = "#ade8a6"
+warning = "#fce8b5"
+danger = "#fa8c9c"

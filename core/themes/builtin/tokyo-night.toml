@@ -1,0 +1,35 @@
+name = "Tokyo Night"
+appearance = "dark"
+
+[colors]
+tint = "#1a1c26"
+text = "#d6def5"
+text_secondary = "#bdcce6ff"
+text_muted = "#8fa3c7c7"
+border = "#a8b0d6"
+panel = "#0f172e61"
+control = "#242b4757"
+selection = "#6178b847"
+accent = "#85b8fa"
+on_accent = "#1e1e2e"
+success = "#a6e3a1"
+warning = "#fab387"
+danger = "#f38ba8"
+
+[syntax]
+keyword = "#d17dc9"
+string = "#e8a86b"
+comment = "#737873"
+number = "#8cc7d6"
+
+[macos.colors]
+tint = "#0d142994"
+text = "#d6def5fa"
+text_secondary = "#bdcce6"
+text_muted = "#8fa3c7"
+border = "#738adb3d"
+divider = "#5c6b9947"
+on_accent = "#0f172e"
+success = "#ade8a6"
+warning = "#f5e0ad"
+danger = "#f08094"

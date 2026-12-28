@@ -76,6 +76,8 @@ windows = { version = "0.62", features = [
 windows-numerics = "0.3"
 # The launcher toggle on Windows; Wayland goes through the compositor.
 global-hotkey = "0.10"
+# The control socket; zbus already builds this version.
+uds_windows = "1.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["wayland"] }

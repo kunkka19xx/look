@@ -4,6 +4,7 @@ members = [
   "qactions",
   "answers",
   "calc",
+  "cli",
   "engine",
   "indexing",
   "lunar",
@@ -14,6 +15,7 @@ members = [
   "snow",
   "sources",
   "storage",
+  "themes",
   "todo",
   "tools",
 ]

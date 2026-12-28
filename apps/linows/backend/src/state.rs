@@ -3,7 +3,6 @@ use look_engine::QueryEngine;
 use look_engine::config::RuntimeConfig;
 use notify::event::ModifyKind;
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
-use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock, mpsc};
@@ -587,51 +586,7 @@ fn claim_pending_full(in_progress: &AtomicBool, pending: &AtomicBool) -> bool {
     true
 }
 
-pub const ENV_DB_PATH: &str = "LOOK_DB_PATH";
-const APP_DIR: &str = "look";
-const DB_FILE: &str = "look.db";
-
-pub fn default_db_path() -> PathBuf {
-    if let Ok(custom) = env::var(ENV_DB_PATH) {
-        let trimmed = custom.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(base) = env::var("LOCALAPPDATA") {
-            let trimmed = base.trim();
-            if !trimmed.is_empty() {
-                return PathBuf::from(trimmed).join(APP_DIR).join(DB_FILE);
-            }
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(data_home) = env::var("XDG_DATA_HOME") {
-            let trimmed = data_home.trim();
-            if !trimmed.is_empty() {
-                return PathBuf::from(trimmed).join(APP_DIR).join(DB_FILE);
-            }
-        }
-        if let Ok(home) = env::var("HOME") {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join(APP_DIR)
-                .join(DB_FILE);
-        }
-    }
-
-    // Fallback
-    let home = env::var("HOME")
-        .or_else(|_| env::var("USERPROFILE"))
-        .unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".look").join(DB_FILE)
-}
+pub use look_engine::db_path::{ENV_DB_PATH, default_db_path};
 
 fn should_mark_dirty(event: &Event) -> bool {
     if event.paths.is_empty() {

@@ -1,1 +1,33 @@
+#include <winver.h>
+#include "look_version.h"
+
 1 ICON "../icons/icon.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION LOOK_VERSION_NUMBERS
+PRODUCTVERSION LOOK_VERSION_NUMBERS
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // US English, Unicode: must match the Translation pair below.
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Noah Code"
+            VALUE "ProductName", "Look"
+            VALUE "FileDescription", "Look, a keyboard-first desktop launcher"
+            VALUE "InternalName", "lookapp"
+            VALUE "OriginalFilename", "lookapp.exe"
+            VALUE "FileVersion", LOOK_VERSION_STRING
+            VALUE "ProductVersion", LOOK_VERSION_STRING
+            VALUE "LegalCopyright", "Copyright (C) Noah Code. Licensed under GPL-3.0-or-later."
+            VALUE "Comments", "https://github.com/kunkka19xx/look"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

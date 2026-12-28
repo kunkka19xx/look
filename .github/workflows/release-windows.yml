@@ -50,7 +50,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       # cache-targets off for the same reason as ci.yml: the post-step tar of
       # target/ hangs on the windows-2025 image.

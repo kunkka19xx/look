@@ -67,6 +67,7 @@ pub const EDIT: &str = "main.edit";
 pub const TERMINAL: &str = "main.terminal";
 pub const REVEAL: &str = "main.reveal";
 pub const RUN_AS_ADMIN: &str = "main.runAsAdmin";
+pub const NEW_INSTANCE: &str = "main.newInstance";
 pub const WEB_SEARCH: &str = "main.webSearch";
 pub const QUICK_TOGGLE: &str = "main.quickActionToggle";
 pub const OPEN_BY_DIGIT: &str = "main.openByDigit";
@@ -225,6 +226,11 @@ fn build() -> Vec<Group> {
                     RUN_AS_ADMIN,
                     "Ctrl+Shift+Enter",
                     "Run selected app or script as administrator",
+                ),
+                Entry::new(
+                    NEW_INSTANCE,
+                    "Ctrl+N",
+                    "Launch the selected app again instead of focusing its window",
                 ),
                 Entry::new(WEB_SEARCH, "Ctrl+Enter", "Search query on the web"),
                 Entry::new(

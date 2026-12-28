@@ -1,0 +1,387 @@
+//! Every token a theme ends up as on one platform. Later wins: the platform's
+//! defaults, what the theme extends, the theme, its table for this platform,
+//! then the user's `ui_*` keys. Colours no layer names are derived last, so a
+//! user's text colour still feeds the tones made from it.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::catalog;
+use crate::color::{Paint, Rgba, dimmed, ink_on};
+use crate::layer::{Layer, Slot};
+use crate::platform::{
+    self, Appearance, BLUR_OPACITY, Defaults, FONT_SIZE, GAP, GAP_MAX, LINOWS_SURFACE_KEY,
+    MACOS_SURFACE_KEY, MONO, OPAQUE, Platform, RADIUS, RADIUS_MAX, SANS, SURFACE, Surface,
+};
+
+const SECONDARY_DIM: f32 = 0.82;
+const MUTED_DIM: f32 = 0.64;
+/// A muted colour the theme names sits fainter than the text.
+const MUTED_ALPHA_SCALE: f32 = 0.78;
+/// With no accent of its own, the theme's accent is its text, a touch fainter.
+const DERIVED_ACCENT_ALPHA_SCALE: f32 = 0.95;
+/// The linows spelling of "the platform's own font".
+const SYSTEM_FONT: &str = "system-ui";
+
+const TINT_PREFIX: &str = "ui_tint";
+const FONT_PREFIX: &str = "ui_font";
+const BORDER_PREFIX: &str = "ui_border";
+const RED: &str = "_red";
+const GREEN: &str = "_green";
+const BLUE: &str = "_blue";
+const OPACITY: &str = "_opacity";
+const BLUR_OPACITY_KEY: &str = "ui_blur_opacity";
+const FONT_NAME_KEY: &str = "ui_font_name";
+const FONT_SIZE_KEY: &str = "ui_font_size";
+const BORDER_WIDTH_KEY: &str = "ui_border_thickness";
+const RADIUS_KEY: &str = "ui_surface_radius";
+const GAP_KEY: &str = "inner_gap";
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Resolved {
+    pub id: String,
+    pub name: String,
+    pub appearance: Appearance,
+    pub surface: Surface,
+    pub blur_opacity: f32,
+    pub colors: Colors,
+    pub syntax: Syntax,
+    pub font: Font,
+    pub shape: Shape,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Colors {
+    pub tint: Rgba,
+    pub text: Rgba,
+    pub text_secondary: Rgba,
+    pub text_muted: Rgba,
+    pub border: Rgba,
+    pub divider: Rgba,
+    pub panel: Rgba,
+    pub control: Rgba,
+    pub selection: Rgba,
+    pub accent: Rgba,
+    pub on_accent: Rgba,
+    pub success: Rgba,
+    pub warning: Rgba,
+    pub danger: Rgba,
+    pub on_success: Rgba,
+    pub on_warning: Rgba,
+    pub on_danger: Rgba,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Syntax {
+    pub keyword: Rgba,
+    pub string: Rgba,
+    pub comment: Rgba,
+    pub number: Rgba,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Font {
+    pub family: String,
+    pub mono: String,
+    pub size: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Shape {
+    /// Scale on every surface's corner radius.
+    pub radius: f32,
+    pub border_width: f32,
+    /// Space between the home screen's panes; 0 is the framed panel.
+    pub gap: f32,
+}
+
+/// The theme `entries` (a config's keys) select, as `platform` draws it.
+/// Installed themes are read from `dir`.
+pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path) -> Resolved {
+    let mut warnings = Vec::new();
+    let id = catalog::active_id(entries, platform, dir, &mut warnings);
+    let (mut layer, name) = catalog::merged(&id, platform, dir, &mut warnings);
+    let mut config = Config {
+        entries,
+        warnings: &mut warnings,
+    };
+    layer.cover(&config.layer(platform));
+    let defaults = platform.defaults();
+
+    let colors = colors(&layer, defaults, config);
+    let syntax_paint = |slot, fallback| paint_or(&layer, slot, OPAQUE, fallback);
+    let [keyword, string, comment, number] = platform::SYNTAX;
+    Resolved {
+        name: name.unwrap_or_else(|| id.clone()),
+        id,
+        appearance: layer.appearance.unwrap_or_default(),
+        surface: layer.surface.unwrap_or(SURFACE),
+        blur_opacity: layer.blur_opacity.unwrap_or(BLUR_OPACITY),
+        colors,
+        syntax: Syntax {
+            keyword: syntax_paint(Slot::Keyword, keyword),
+            string: syntax_paint(Slot::String, string),
+            comment: syntax_paint(Slot::Comment, comment),
+            number: syntax_paint(Slot::Number, number),
+        },
+        font: Font {
+            family: defaults
+                .fonts
+                .named(layer.font_family.as_deref().unwrap_or(SANS)),
+            mono: defaults
+                .fonts
+                .named(layer.font_mono.as_deref().unwrap_or(MONO)),
+            size: layer.font_size.unwrap_or(FONT_SIZE),
+        },
+        shape: Shape {
+            radius: layer.radius.unwrap_or(RADIUS),
+            border_width: layer.border_width.unwrap_or(defaults.border_width),
+            gap: layer.gap.unwrap_or(GAP),
+        },
+        warnings,
+    }
+}
+
+fn paint_or(layer: &Layer, slot: Slot, alpha: f32, fallback: Rgba) -> Rgba {
+    layer
+        .paints
+        .get(&slot)
+        .map_or(fallback, |paint| paint.or_alpha(alpha))
+}
+
+fn colors(layer: &Layer, defaults: &Defaults, mut config: Config<'_>) -> Colors {
+    let base = |slot, fallback: Rgba| paint_or(layer, slot, fallback.a, fallback);
+    let tint = config.channels(TINT_PREFIX, base(Slot::Tint, defaults.tint));
+    let text = config.channels(FONT_PREFIX, base(Slot::Text, defaults.text));
+    let border = config.channels(BORDER_PREFIX, base(Slot::Border, defaults.border));
+
+    let own = |slot| layer.paints.get(&slot).copied();
+    let tone = |slot, alpha: f32, dim: f32| {
+        own(slot).map_or(
+            Rgba::from_rgb(dimmed(text.rgb(), dim), text.a),
+            |p: Paint| p.or_alpha(alpha),
+        )
+    };
+    let selection = base(Slot::Selection, platform::SELECTION);
+    let divider = match (own(Slot::Divider), defaults.divider) {
+        (Some(paint), _) => paint.or_alpha(defaults.divider_alpha),
+        (None, Some(divider)) => divider,
+        (None, None) => selection.with_alpha(defaults.divider_alpha),
+    };
+    let accent = own(Slot::Accent)
+        .map_or(text.with_alpha(text.a * DERIVED_ACCENT_ALPHA_SCALE), |p| {
+            p.or_alpha(OPAQUE)
+        });
+    let solid = |slot, fallback| paint_or(layer, slot, OPAQUE, fallback);
+    let ink = |slot, fill: Rgba| own(slot).map_or(ink_on(fill.rgb()), |p| p.or_alpha(OPAQUE));
+    let success = solid(Slot::Success, platform::SUCCESS);
+    let warning = solid(Slot::Warning, platform::WARNING);
+    let danger = solid(Slot::Danger, platform::DANGER);
+
+    Colors {
+        tint,
+        text_secondary: tone(Slot::TextSecondary, text.a, SECONDARY_DIM),
+        text_muted: tone(Slot::TextMuted, text.a * MUTED_ALPHA_SCALE, MUTED_DIM),
+        text,
+        border,
+        divider,
+        panel: base(Slot::Panel, platform::PANEL),
+        control: base(Slot::Control, platform::CONTROL),
+        selection,
+        on_accent: ink(Slot::OnAccent, accent),
+        accent,
+        on_success: ink(Slot::OnSuccess, success),
+        on_warning: ink(Slot::OnWarning, warning),
+        on_danger: ink(Slot::OnDanger, danger),
+        success,
+        warning,
+        danger,
+    }
+}
+
+/// The user's `ui_*` keys. A value out of range is a warning and is ignored,
+/// as the settings screens already treat it.
+struct Config<'a> {
+    entries: &'a HashMap<String, String>,
+    warnings: &'a mut Vec<String>,
+}
+
+impl<'a> Config<'a> {
+    fn value(&self, key: &str) -> Option<&'a str> {
+        self.entries
+            .get(key)
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+    }
+
+    fn number(&mut self, key: &str, accept: impl Fn(f32) -> bool, expected: &str) -> Option<f32> {
+        let raw = self.value(key)?;
+        let parsed = raw
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite() && accept(*n));
+        if parsed.is_none() {
+            self.warnings
+                .push(format!("{key}={raw} invalid (must be {expected})"));
+        }
+        parsed
+    }
+
+    fn unit(&mut self, key: &str) -> Option<f32> {
+        self.number(key, |n| (0.0..=1.0).contains(&n), "0-1")
+    }
+
+    fn positive(&mut self, key: &str) -> Option<f32> {
+        self.number(key, |n| n > 0.0, "> 0")
+    }
+
+    fn non_negative(&mut self, key: &str) -> Option<f32> {
+        self.number(key, |n| n >= 0.0, ">= 0")
+    }
+
+    fn clamped(&mut self, key: &str, max: f32) -> Option<f32> {
+        self.number(key, |_| true, "a number")
+            .map(|n| n.clamp(0.0, max))
+    }
+
+    /// `{prefix}_red`, `_green`, `_blue` and `_opacity`, each over its own channel.
+    fn channels(&mut self, prefix: &str, color: Rgba) -> Rgba {
+        let mut channel =
+            |suffix: &str, current: f32| self.unit(&format!("{prefix}{suffix}")).unwrap_or(current);
+        Rgba::new(
+            channel(RED, color.r),
+            channel(GREEN, color.g),
+            channel(BLUE, color.b),
+            channel(OPACITY, color.a),
+        )
+    }
+
+    /// Everything but the colours, as a layer over the theme.
+    fn layer(&mut self, platform: Platform) -> Layer {
+        let own = platform.surface_key();
+        let other = if own == MACOS_SURFACE_KEY {
+            LINOWS_SURFACE_KEY
+        } else {
+            MACOS_SURFACE_KEY
+        };
+        let surface = [own, other].into_iter().find_map(|key| {
+            let raw = self.value(key)?;
+            let parsed = Surface::parse(raw);
+            if parsed.is_none() {
+                self.warnings.push(format!("{key}={raw} invalid"));
+            }
+            parsed
+        });
+        Layer {
+            surface,
+            blur_opacity: self.unit(BLUR_OPACITY_KEY),
+            font_family: self
+                .value(FONT_NAME_KEY)
+                .filter(|name| !name.eq_ignore_ascii_case(SYSTEM_FONT))
+                .map(str::to_string),
+            font_size: self.positive(FONT_SIZE_KEY),
+            border_width: self.non_negative(BORDER_WIDTH_KEY),
+            radius: self.clamped(RADIUS_KEY, RADIUS_MAX),
+            gap: self.clamped(GAP_KEY, GAP_MAX),
+            ..Layer::default()
+        }
+    }
+}
+
+/// The id a fresh config resolves to on `platform`.
+pub fn default_theme(platform: Platform) -> &'static str {
+    platform.defaults().theme
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::THEME_KEY;
+
+    fn entries(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn nowhere() -> std::path::PathBuf {
+        std::env::temp_dir().join("look-themes-no-installed-themes")
+    }
+
+    #[test]
+    fn derived_tones_follow_the_users_text_opacity() {
+        let resolved = resolve(
+            &entries(&[("ui_font_opacity", "0.5")]),
+            Platform::MacOs,
+            &nowhere(),
+        );
+        assert_eq!(resolved.colors.text.a, 0.5);
+        assert_eq!(resolved.colors.text_secondary.a, 0.5);
+        assert_eq!(resolved.colors.text_muted.a, 0.5);
+    }
+
+    #[test]
+    fn a_named_tone_follows_the_users_text_opacity() {
+        let resolved = resolve(
+            &entries(&[(THEME_KEY, "catppuccin"), ("ui_font_opacity", "0.5")]),
+            Platform::MacOs,
+            &nowhere(),
+        );
+        assert_eq!(resolved.colors.text_secondary.a, 0.5);
+        assert!((resolved.colors.text_muted.a - 0.5 * MUTED_ALPHA_SCALE).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn an_old_spelling_still_finds_its_theme() {
+        let old = resolve(
+            &entries(&[(THEME_KEY, "tokyoNight")]),
+            Platform::MacOs,
+            &nowhere(),
+        );
+        assert_eq!(old.id, "tokyo-night");
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+    }
+
+    #[test]
+    fn an_unknown_name_falls_back_with_a_warning() {
+        let unknown = resolve(
+            &entries(&[(THEME_KEY, "nope")]),
+            Platform::Linux,
+            &nowhere(),
+        );
+        assert_eq!(unknown.id, default_theme(Platform::Linux));
+        assert_eq!(unknown.warnings, ["theme 'nope' not found"]);
+    }
+
+    #[test]
+    fn either_platforms_blur_key_picks_the_surface() {
+        let mac = resolve(
+            &entries(&[(LINOWS_SURFACE_KEY, "soft")]),
+            Platform::MacOs,
+            &nowhere(),
+        );
+        assert_eq!(mac.surface, Surface::Soft);
+        let linux = resolve(
+            &entries(&[(MACOS_SURFACE_KEY, "menu")]),
+            Platform::Linux,
+            &nowhere(),
+        );
+        assert_eq!(linux.surface, Surface::Balanced);
+    }
+
+    #[test]
+    fn a_zero_border_stays_and_an_infinite_size_is_ignored() {
+        let resolved = resolve(
+            &entries(&[(BORDER_WIDTH_KEY, "0"), (FONT_SIZE_KEY, "1e300")]),
+            Platform::Linux,
+            &nowhere(),
+        );
+        assert_eq!(resolved.shape.border_width, 0.0);
+        assert_eq!(resolved.font.size, FONT_SIZE);
+        assert_eq!(resolved.warnings.len(), 1, "{:?}", resolved.warnings);
+    }
+}

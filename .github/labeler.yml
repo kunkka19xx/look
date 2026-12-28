@@ -1,0 +1,21 @@
+# Mirrors the folders in ci.yml's "Detect Changes" job. A label names the code
+# that changed, not every build it triggers: a core change is only "core".
+macos:
+  - changed-files:
+      - any-glob-to-any-file: "apps/macos/**"
+
+linows:
+  - changed-files:
+      - any-glob-to-any-file: "apps/linows/**"
+
+core:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "core/**"
+          - "bridge/ffi/**"
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "**/*.md"

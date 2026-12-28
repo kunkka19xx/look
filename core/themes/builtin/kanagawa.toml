@@ -1,0 +1,35 @@
+name = "Kanagawa"
+appearance = "dark"
+
+[colors]
+tint = "#17171c"
+text = "#f0d991"
+text_secondary = "#ccc7a8ff"
+text_muted = "#a8a180c7"
+border = "#dbd6ba"
+panel = "#191f2461"
+control = "#2e333d57"
+selection = "#807a6147"
+accent = "#75a6d1"
+on_accent = "#1e1e2e"
+success = "#a6e3a1"
+warning = "#fab387"
+danger = "#f38ba8"
+
+[syntax]
+keyword = "#d17dc9"
+string = "#e8a86b"
+comment = "#737873"
+number = "#8cc7d6"
+
+[macos.colors]
+tint = "#171a1f94"
+text = "#dedbc9fa"
+text_secondary = "#ccc7a8"
+text_muted = "#a8a180"
+border = "#94856b38"
+divider = "#6b665747"
+on_accent = "#1a1f24"
+success = "#a8e09e"
+warning = "#f5d9a8"
+danger = "#e87a85"

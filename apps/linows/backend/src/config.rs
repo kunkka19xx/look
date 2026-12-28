@@ -121,6 +121,11 @@ pinned_apps=\n\
 # output line the bar shows\n\
 bar_script=\n\
 \n\
+# Clipboard history, c\" and ci\". false stops the recording and deletes\n\
+# the clips already kept. Clips a password manager marks as secret are\n\
+# never recorded.\n\
+clipboard_history_enabled=true\n\
+\n\
 # How many copied images ci\" keeps (5-50). Each one is a file on disk,\n\
 # so this is capped well below the text history.\n\
 clipboard_image_limit=20\n\
@@ -162,6 +167,7 @@ const CLIPBOARD_HISTORY_LIMIT_KEY: &str = "clipboard_history_limit";
 pub const CLIPBOARD_HISTORY_LIMIT_DEFAULT: usize = 10;
 pub const CLIPBOARD_HISTORY_LIMIT_MIN: usize = 10;
 pub const CLIPBOARD_HISTORY_LIMIT_MAX: usize = 100;
+const CLIPBOARD_HISTORY_ENABLED_KEY: &str = "clipboard_history_enabled";
 const CLIPBOARD_IMAGE_LIMIT_KEY: &str = "clipboard_image_limit";
 /// Capped far lower than text, and separately: each image is a file on disk,
 /// and a screenshot burst must not push the text history out.
@@ -237,6 +243,19 @@ pub fn clipboard_history_limit() -> usize {
         CLIPBOARD_HISTORY_LIMIT_MIN..=CLIPBOARD_HISTORY_LIMIT_MAX,
         CLIPBOARD_HISTORY_LIMIT_DEFAULT,
     )
+}
+
+/// `clipboard_history_enabled`: `false` stops the recording and drops what
+/// was kept. On when absent or unreadable, as it always was.
+pub fn clipboard_history_enabled() -> bool {
+    let contents = std::fs::read_to_string(config_file_path()).unwrap_or_default();
+    parse_clipboard_history_enabled(&contents)
+}
+
+fn parse_clipboard_history_enabled(contents: &str) -> bool {
+    last_value(contents, CLIPBOARD_HISTORY_ENABLED_KEY)
+        .and_then(look_engine::config::parse_bool)
+        .unwrap_or(true)
 }
 
 /// How many copied images to keep, read from `clipboard_image_limit`. Same
@@ -395,6 +414,23 @@ mod tests {
             CLIPBOARD_HISTORY_LIMIT_MIN..=CLIPBOARD_HISTORY_LIMIT_MAX,
             CLIPBOARD_HISTORY_LIMIT_DEFAULT,
         )
+    }
+
+    #[test]
+    fn clipboard_history_is_on_unless_switched_off() {
+        assert!(parse_clipboard_history_enabled(""));
+        assert!(parse_clipboard_history_enabled(
+            "clipboard_history_enabled=true\n"
+        ));
+        assert!(parse_clipboard_history_enabled(
+            "clipboard_history_enabled=maybe\n"
+        ));
+        assert!(!parse_clipboard_history_enabled(
+            "clipboard_history_enabled=false\n"
+        ));
+        assert!(!parse_clipboard_history_enabled(
+            "clipboard_history_enabled=true\nclipboard_history_enabled=off # private\n"
+        ));
     }
 
     #[test]

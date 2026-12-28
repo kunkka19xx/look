@@ -1,0 +1,39 @@
+name = "Rose Pine"
+appearance = "dark"
+
+[colors]
+tint = "#1a1724"
+text = "#f2ede8"
+text_secondary = "#e0d6cfff"
+text_muted = "#bdb2a8c7"
+border = "#e0def5"
+panel = "#211c2b61"
+control = "#332e4057"
+selection = "#9485a847"
+accent = "#b89cc7"
+on_accent = "#1e1e2e"
+success = "#a6e3a1"
+warning = "#fab387"
+danger = "#f38ba8"
+
+[syntax]
+keyword = "#d17dc9"
+string = "#e8a86b"
+comment = "#737873"
+number = "#8cc7d6"
+
+[macos.surface]
+style = "balanced"
+blur_opacity = 0.94
+
+[macos.colors]
+tint = "#1f1a2991"
+text = "#f2ede8fa"
+text_secondary = "#e0d6cf"
+text_muted = "#bdb2a8"
+border = "#ada1c238"
+divider = "#756b8a47"
+on_accent = "#211c2b"
+success = "#ade0b2"
+warning = "#f5dba8"
+danger = "#f08599"

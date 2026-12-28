@@ -1,0 +1,390 @@
+//! A theme file read into layers: what it says for every platform, and what
+//! it says for one. Every value is optional; resolving decides the rest.
+
+use std::collections::BTreeMap;
+
+use toml::{Table, Value};
+
+use crate::color::Paint;
+use crate::platform::{Appearance, GAP_MAX, Platform, RADIUS_MAX, Surface};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Slot {
+    Tint,
+    Text,
+    TextSecondary,
+    TextMuted,
+    Border,
+    Divider,
+    Panel,
+    Control,
+    Selection,
+    Accent,
+    OnAccent,
+    Success,
+    Warning,
+    Danger,
+    OnSuccess,
+    OnWarning,
+    OnDanger,
+    Keyword,
+    String,
+    Comment,
+    Number,
+}
+
+impl Slot {
+    const COLORS: [Slot; 17] = [
+        Slot::Tint,
+        Slot::Text,
+        Slot::TextSecondary,
+        Slot::TextMuted,
+        Slot::Border,
+        Slot::Divider,
+        Slot::Panel,
+        Slot::Control,
+        Slot::Selection,
+        Slot::Accent,
+        Slot::OnAccent,
+        Slot::Success,
+        Slot::Warning,
+        Slot::Danger,
+        Slot::OnSuccess,
+        Slot::OnWarning,
+        Slot::OnDanger,
+    ];
+    const SYNTAX: [Slot; 4] = [Slot::Keyword, Slot::String, Slot::Comment, Slot::Number];
+
+    fn key(self) -> &'static str {
+        match self {
+            Slot::Tint => "tint",
+            Slot::Text => "text",
+            Slot::TextSecondary => "text_secondary",
+            Slot::TextMuted => "text_muted",
+            Slot::Border => "border",
+            Slot::Divider => "divider",
+            Slot::Panel => "panel",
+            Slot::Control => "control",
+            Slot::Selection => "selection",
+            Slot::Accent => "accent",
+            Slot::OnAccent => "on_accent",
+            Slot::Success => "success",
+            Slot::Warning => "warning",
+            Slot::Danger => "danger",
+            Slot::OnSuccess => "on_success",
+            Slot::OnWarning => "on_warning",
+            Slot::OnDanger => "on_danger",
+            Slot::Keyword => "keyword",
+            Slot::String => "string",
+            Slot::Comment => "comment",
+            Slot::Number => "number",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Layer {
+    pub appearance: Option<Appearance>,
+    pub surface: Option<Surface>,
+    pub blur_opacity: Option<f32>,
+    pub paints: BTreeMap<Slot, Paint>,
+    pub font_family: Option<String>,
+    pub font_mono: Option<String>,
+    pub font_size: Option<f32>,
+    pub radius: Option<f32>,
+    pub border_width: Option<f32>,
+    pub gap: Option<f32>,
+}
+
+impl Layer {
+    /// `top` wins wherever it says something.
+    pub fn cover(&mut self, top: &Layer) {
+        fn take<T: Clone>(base: &mut Option<T>, top: &Option<T>) {
+            if top.is_some() {
+                base.clone_from(top);
+            }
+        }
+        take(&mut self.appearance, &top.appearance);
+        take(&mut self.surface, &top.surface);
+        take(&mut self.blur_opacity, &top.blur_opacity);
+        take(&mut self.font_family, &top.font_family);
+        take(&mut self.font_mono, &top.font_mono);
+        take(&mut self.font_size, &top.font_size);
+        take(&mut self.radius, &top.radius);
+        take(&mut self.border_width, &top.border_width);
+        take(&mut self.gap, &top.gap);
+        self.paints
+            .extend(top.paints.iter().map(|(slot, paint)| (*slot, *paint)));
+    }
+}
+
+pub(crate) struct ThemeFile {
+    pub name: Option<String>,
+    pub extends: Option<String>,
+    shared: Layer,
+    platforms: Vec<(Platform, Layer)>,
+}
+
+impl ThemeFile {
+    /// What this file says on `platform`: its shared values under its own
+    /// table for that platform.
+    pub fn layer_for(&self, platform: Platform) -> Layer {
+        let mut layer = self.shared.clone();
+        if let Some((_, own)) = self.platforms.iter().find(|(p, _)| *p == platform) {
+            layer.cover(own);
+        }
+        layer
+    }
+}
+
+const NAME: &str = "name";
+const AUTHOR: &str = "author";
+const EXTENDS: &str = "extends";
+const APPEARANCE: &str = "appearance";
+const SURFACE: &str = "surface";
+const COLORS: &str = "colors";
+const SYNTAX: &str = "syntax";
+const FONT: &str = "font";
+const SHAPE: &str = "shape";
+
+/// `Err` only when the text is not TOML. A value that does not fit is a
+/// warning and is left out, so one typo never takes the theme down.
+pub(crate) fn parse(contents: &str, warnings: &mut Vec<String>) -> Result<ThemeFile, String> {
+    let table: Table = toml::from_str(contents).map_err(|err| err.to_string())?;
+    let mut file = ThemeFile {
+        name: None,
+        extends: None,
+        shared: Layer::default(),
+        platforms: Vec::new(),
+    };
+    let mut layer_table = Table::new();
+    for (key, value) in table {
+        match key.as_str() {
+            NAME => file.name = text(&key, &value, warnings),
+            AUTHOR => {}
+            EXTENDS => file.extends = text(&key, &value, warnings),
+            _ => match Platform::ALL.into_iter().find(|p| p.key() == key) {
+                Some(platform) => match value {
+                    Value::Table(own) => {
+                        file.platforms
+                            .push((platform, read_layer(&own, &key, warnings)));
+                    }
+                    _ => warnings.push(format!("{key}: expected a table")),
+                },
+                None => {
+                    layer_table.insert(key, value);
+                }
+            },
+        }
+    }
+    file.shared = read_layer(&layer_table, "", warnings);
+    Ok(file)
+}
+
+fn read_layer(table: &Table, prefix: &str, warnings: &mut Vec<String>) -> Layer {
+    let mut layer = Layer::default();
+    for (key, value) in table {
+        let path = joined(prefix, key);
+        match key.as_str() {
+            APPEARANCE => {
+                layer.appearance = text(&path, value, warnings).and_then(|v| {
+                    let parsed = Appearance::parse(&v);
+                    if parsed.is_none() {
+                        warnings.push(format!("{path}: expected dark or light"));
+                    }
+                    parsed
+                });
+            }
+            SURFACE => section(
+                value,
+                &path,
+                warnings,
+                |key, value, path, warnings| match key {
+                    "style" => {
+                        layer.surface = text(path, value, warnings).and_then(|v| {
+                            let parsed = Surface::parse(&v);
+                            if parsed.is_none() {
+                                let styles: Vec<&str> =
+                                    Surface::ALL.iter().map(|s| s.key()).collect();
+                                warnings
+                                    .push(format!("{path}: expected one of {}", styles.join(", ")));
+                            }
+                            parsed
+                        });
+                        true
+                    }
+                    "blur_opacity" => {
+                        layer.blur_opacity = ranged(path, value, 0.0, 1.0, warnings);
+                        true
+                    }
+                    _ => false,
+                },
+            ),
+            COLORS => paints(value, &path, &Slot::COLORS, &mut layer, warnings),
+            SYNTAX => paints(value, &path, &Slot::SYNTAX, &mut layer, warnings),
+            FONT => section(
+                value,
+                &path,
+                warnings,
+                |key, value, path, warnings| match key {
+                    "family" => {
+                        layer.font_family = text(path, value, warnings);
+                        true
+                    }
+                    "mono" => {
+                        layer.font_mono = text(path, value, warnings);
+                        true
+                    }
+                    "size" => {
+                        layer.font_size = positive(path, value, warnings);
+                        true
+                    }
+                    _ => false,
+                },
+            ),
+            SHAPE => section(
+                value,
+                &path,
+                warnings,
+                |key, value, path, warnings| match key {
+                    "radius" => {
+                        layer.radius = ranged(path, value, 0.0, RADIUS_MAX, warnings);
+                        true
+                    }
+                    "border_width" => {
+                        layer.border_width = non_negative(path, value, warnings);
+                        true
+                    }
+                    "gap" => {
+                        layer.gap = ranged(path, value, 0.0, GAP_MAX, warnings);
+                        true
+                    }
+                    _ => false,
+                },
+            ),
+            _ => warnings.push(format!("{path}: unknown key")),
+        }
+    }
+    layer
+}
+
+/// Walks a table section, handing each key to `known`, which says whether it
+/// recognised it.
+fn section(
+    value: &Value,
+    path: &str,
+    warnings: &mut Vec<String>,
+    mut known: impl FnMut(&str, &Value, &str, &mut Vec<String>) -> bool,
+) {
+    let Value::Table(table) = value else {
+        warnings.push(format!("{path}: expected a table"));
+        return;
+    };
+    for (key, value) in table {
+        let inner = joined(path, key);
+        if !known(key, value, &inner, warnings) {
+            warnings.push(format!("{inner}: unknown key"));
+        }
+    }
+}
+
+fn paints(
+    value: &Value,
+    path: &str,
+    slots: &[Slot],
+    layer: &mut Layer,
+    warnings: &mut Vec<String>,
+) {
+    section(value, path, warnings, |key, value, path, warnings| {
+        let Some(slot) = slots.iter().find(|slot| slot.key() == key) else {
+            return false;
+        };
+        match value.as_str().and_then(Paint::parse) {
+            Some(paint) => {
+                layer.paints.insert(*slot, paint);
+            }
+            None => warnings.push(format!("{path}: expected #rrggbb or #rrggbbaa")),
+        }
+        true
+    });
+}
+
+fn joined(prefix: &str, key: &str) -> String {
+    if prefix.is_empty() {
+        key.to_string()
+    } else {
+        format!("{prefix}.{key}")
+    }
+}
+
+fn text(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<String> {
+    match value.as_str().map(str::trim) {
+        Some(text) if !text.is_empty() => Some(text.to_string()),
+        _ => {
+            warnings.push(format!("{path}: expected text"));
+            None
+        }
+    }
+}
+
+fn number(value: &Value) -> Option<f32> {
+    let number = match value {
+        Value::Float(float) => *float as f32,
+        Value::Integer(integer) => *integer as f32,
+        _ => return None,
+    };
+    number.is_finite().then_some(number)
+}
+
+fn ranged(
+    path: &str,
+    value: &Value,
+    min: f32,
+    max: f32,
+    warnings: &mut Vec<String>,
+) -> Option<f32> {
+    let found = number(value).filter(|n| (min..=max).contains(n));
+    if found.is_none() {
+        warnings.push(format!("{path}: expected a number from {min} to {max}"));
+    }
+    found
+}
+
+fn positive(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<f32> {
+    let found = number(value).filter(|n| *n > 0.0);
+    if found.is_none() {
+        warnings.push(format!("{path}: expected a number above 0"));
+    }
+    found
+}
+
+fn non_negative(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<f32> {
+    let found = number(value).filter(|n| *n >= 0.0);
+    if found.is_none() {
+        warnings.push(format!("{path}: expected a number from 0"));
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bad_value_is_a_warning_and_the_rest_still_reads() {
+        let mut warnings = Vec::new();
+        let file = parse(
+            "name = \"Mine\"\nshine = 1\n[colors]\ntext = \"#ffffff\"\naccent = \"blue\"\n\n[macos.colors]\ntext = \"#000000\"\n",
+            &mut warnings,
+        )
+        .expect("is TOML");
+
+        assert_eq!(file.name.as_deref(), Some("Mine"));
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.starts_with("shine")));
+        assert!(warnings.iter().any(|w| w.starts_with("colors.accent")));
+        let text = |platform| file.layer_for(platform).paints[&Slot::Text].rgb;
+        assert_eq!(text(Platform::Linux), [1.0; 3]);
+        assert_eq!(text(Platform::MacOs), [0.0; 3]);
+    }
+}

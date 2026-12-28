@@ -1,0 +1,10 @@
+name: Set up Xcode
+description: Selects the Xcode version we develop on
+
+runs:
+  using: composite
+  steps:
+    # The runner default is 16.4, whose Swift 6 diagnostics are stricter and
+    # produce spurious failures.
+    - shell: bash
+      run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"

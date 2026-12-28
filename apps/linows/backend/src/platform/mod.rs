@@ -192,6 +192,30 @@ impl BlurRect {
     }
 }
 
+// --- Drive enumeration (Windows-only payload; stub elsewhere) ---
+
+#[derive(Serialize)]
+pub struct CandidateDrive {
+    pub letter: String,
+    pub root: String,
+}
+pub fn list_candidate_drives() -> Vec<CandidateDrive> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::drives::enumerate_candidates()
+            .into_iter()
+            .map(|d| CandidateDrive {
+                letter: d.letter,
+                root: d.root,
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::BlurRect;
@@ -224,29 +248,5 @@ mod tests {
                 .iter()
                 .all(|r| r.y >= 0 && r.y + r.height as i32 <= 50)
         );
-    }
-}
-
-// --- Drive enumeration (Windows-only payload; stub elsewhere) ---
-
-#[derive(Serialize)]
-pub struct CandidateDrive {
-    pub letter: String,
-    pub root: String,
-}
-pub fn list_candidate_drives() -> Vec<CandidateDrive> {
-    #[cfg(target_os = "windows")]
-    {
-        windows::drives::enumerate_candidates()
-            .into_iter()
-            .map(|d| CandidateDrive {
-                letter: d.letter,
-                root: d.root,
-            })
-            .collect()
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Vec::new()
     }
 }
