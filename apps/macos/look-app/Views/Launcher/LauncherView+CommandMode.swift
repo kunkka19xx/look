@@ -317,13 +317,14 @@ extension LauncherView {
 
     func runKillCommand(candidate: KillCommand.Candidate) {
         logUIEvent("kill execute candidate=\(candidate.displayName) pid=\(candidate.pid)")
-        KillCommand.kill(pid: candidate.pid, name: candidate.displayName) { [self] message in
-            commandFeedback = message
+        KillCommand.kill(pid: candidate.pid, name: candidate.displayName) { message, killed in
+            commandFeedback = ""
+            showBanner(message, style: killed ? .success : .error)
             logUIEvent("kill completion message='\(message)'")
             pendingKillCandidate = nil
             selectedKillSuggestionIndex = nil
 
-            if message.hasPrefix("Killed:") {
+            if killed {
                 recentlyKilledPIDs.insert(candidate.pid)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) {
                     recentlyKilledPIDs.remove(candidate.pid)

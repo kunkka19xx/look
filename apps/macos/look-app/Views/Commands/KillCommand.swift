@@ -95,12 +95,12 @@ struct KillCommand {
     }
 
     /// SIGKILL a process, routed through the native `ProcessService.kill`.
-    static func kill(pid: Int32, name: String, completion: @escaping (String) -> Void) {
+    static func kill(pid: Int32, name: String, completion: (_ message: String, _ killed: Bool) -> Void) {
         switch ProcessService.kill(pid: pid) {
         case .success:
-            completion("Killed: \(name) (PID: \(pid))")
+            completion("Killed: \(name) (PID: \(pid))", true)
         case .failure(let error):
-            completion("Failed to kill \(name): \(error.message)")
+            completion("Failed to kill \(name): \(error.message)", false)
         }
     }
 }
