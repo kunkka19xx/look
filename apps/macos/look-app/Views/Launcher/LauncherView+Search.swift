@@ -233,6 +233,9 @@ extension LauncherView {
             do {
                 let summary = try await actionController.performQuickAction(planned)
                 let receiptID = actionController.lastReceipt?.id
+                // The Undo key now belongs to this action, as its button says.
+                deletedConversationExpiry?.cancel()
+                deletedConversation = nil
                 showBanner(
                     summary, style: .success,
                     action: .init(title: undoTitle) { undoQuickAction(receiptID) })

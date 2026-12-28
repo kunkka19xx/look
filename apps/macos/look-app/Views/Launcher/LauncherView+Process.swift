@@ -82,8 +82,8 @@ extension LauncherView {
         )
     }
 
-    /// Kills only the process the question named, not one that took its pid
-    /// while the question was up.
+    /// Refuses when another process took the pid while the question was up.
+    /// Best effort: the pid can still change hands between check and signal.
     func askToKill(pid: Int32, name: String, icon: NSImage, detail: String, kill: @escaping () -> Void) {
         let startedAt = ProcessService.startedAt(pid: pid)
         pendingConfirm = ConfirmRequest(icon: icon, title: "Kill \(name)?", detail: detail) {
