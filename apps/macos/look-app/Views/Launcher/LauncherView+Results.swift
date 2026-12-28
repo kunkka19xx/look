@@ -693,10 +693,10 @@ extension LauncherView {
     /// it's permanent.
     func requestDeleteSelection() {
         guard isLauncherIdle else { return }
-        // In `ps"` mode, Cmd+D kills the selected process (SIGKILL) instead of
+        // In `ps"` mode, Cmd+D asks to kill the selected process instead of
         // trashing a file.
         if isProcessQuery, selectedProcessPID != nil {
-            killSelectedProcess()
+            askToKillSelectedProcess()
             return
         }
         // Don't stack a second question, nor start work while a

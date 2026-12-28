@@ -658,7 +658,7 @@ struct LauncherView: View {
 
         // Inside a level the way out is the thing to say.
         if isInLevel {
-            return [enterHint, AppConstants.Launcher.ActionMenu.openHint, "Esc back"]
+            return enterHints + [AppConstants.Launcher.ActionMenu.openHint, "Esc back"]
         }
 
         if isCommandMode {
@@ -690,7 +690,7 @@ struct LauncherView: View {
         }
 
         if showsHelpScreen {
-            return ["Enter open", "Cmd+H close help", "Esc hide launcher"]
+            return ["Cmd+H close help", "Esc hide launcher"]
         }
 
         if isPrefixSuggestionQuery {
@@ -728,7 +728,7 @@ struct LauncherView: View {
         // The home screen spends its third slot on the clickable today
         // done/total quick view when there is one (see todoQuickView), so help
         // steps aside rather than pushing the line to a fourth item.
-        var hints = [enterHint]
+        var hints = enterHints
         if !isLaunchpadActive {
             hints.append(AppConstants.Launcher.ActionMenu.openHint)
         }
@@ -738,14 +738,11 @@ struct LauncherView: View {
         return hints
     }
 
-    /// What Enter does to the selected row. A declared block performs steps or
-    /// runs its own command, so claiming "open" there is simply wrong.
-    private var enterHint: String {
-        guard let id = selectedResultID,
-            let selected = displayedResults.first(where: { $0.id == id }),
-            selected.kind == .action
-        else { return "Enter open" }
-        return "Enter run"
+    /// Only a declared block says what Enter does: it performs steps or runs
+    /// its own command. On every other row Enter opens it, which needs no hint.
+    private var enterHints: [String] {
+        let selected = displayedResults.first { $0.id == selectedResultID }
+        return selected?.kind == .action ? ["Enter run"] : []
     }
 
     /// Shown in the query bar: a list that replaced the index has to say what

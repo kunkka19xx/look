@@ -69,13 +69,21 @@ extension LauncherView {
         processModel.measureCPU(pid: pid)
     }
 
-    /// Cmd+D sends SIGKILL, surfacing a clear error on failure (protected /
-    /// another user's process) rather than a silent no-op.
-    func killSelectedProcess() {
+    func askToKillSelectedProcess() {
         guard let selected = displayedResults.first(where: { $0.id == selectedResultID }),
             let pid = selected.processPID
         else { return }
-        let name = selected.title
+        pendingConfirm = ConfirmRequest(
+            icon: LauncherProcessFeature.icon(forPID: pid),
+            title: "Kill \(selected.title)?",
+            detail: LauncherProcessFeature.pidLabel(pid: pid, ports: selected.processPorts ?? []),
+            onConfirm: { killProcess(pid: pid, name: selected.title) }
+        )
+    }
+
+    /// SIGKILL, surfacing a clear error on failure (protected / another user's
+    /// process) rather than a silent no-op.
+    private func killProcess(pid: Int32, name: String) {
         switch processModel.kill(pid: pid) {
         case .success:
             showBanner("Killed \(name) (PID \(pid))", style: .success)
