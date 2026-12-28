@@ -73,12 +73,27 @@ extension LauncherView {
         guard let selected = displayedResults.first(where: { $0.id == selectedResultID }),
             let pid = selected.processPID
         else { return }
-        pendingConfirm = ConfirmRequest(
+        askToKill(
+            pid: pid,
+            name: selected.title,
             icon: LauncherProcessFeature.icon(forPID: pid),
-            title: "Kill \(selected.title)?",
             detail: LauncherProcessFeature.pidLabel(pid: pid, ports: selected.processPorts ?? []),
-            onConfirm: { killProcess(pid: pid, name: selected.title) }
+            kill: { killProcess(pid: pid, name: selected.title) }
         )
+    }
+
+    /// Kills only the process the question named, not one that took its pid
+    /// while the question was up.
+    func askToKill(pid: Int32, name: String, icon: NSImage, detail: String, kill: @escaping () -> Void) {
+        let startedAt = ProcessService.startedAt(pid: pid)
+        pendingConfirm = ConfirmRequest(icon: icon, title: "Kill \(name)?", detail: detail) {
+            guard ProcessService.startedAt(pid: pid) == startedAt else {
+                processModel.refreshSnapshot()
+                showBanner("\(name) already quit")
+                return
+            }
+            kill()
+        }
     }
 
     /// SIGKILL, surfacing a clear error on failure (protected / another user's

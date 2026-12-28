@@ -317,11 +317,12 @@ extension LauncherView {
     }
 
     func askToKill(_ candidate: KillCommand.Candidate) {
-        pendingConfirm = ConfirmRequest(
+        askToKill(
+            pid: candidate.pid,
+            name: candidate.displayName,
             icon: candidate.icon ?? NSWorkspace.shared.icon(for: .application),
-            title: "Kill \(candidate.displayName)?",
             detail: candidate.detail,
-            onConfirm: { runKillCommand(candidate: candidate) }
+            kill: { runKillCommand(candidate: candidate) }
         )
     }
 

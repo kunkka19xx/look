@@ -232,13 +232,24 @@ extension LauncherView {
         Task {
             do {
                 let summary = try await actionController.performQuickAction(planned)
+                let receiptID = actionController.lastReceipt?.id
                 showBanner(
                     summary, style: .success,
-                    action: .init(title: undoTitle, run: undoLastQuickAction))
+                    action: .init(title: undoTitle) { undoQuickAction(receiptID) })
             } catch {
                 showBanner("Failed: \(error.localizedDescription)", style: .error)
             }
         }
+    }
+
+    /// The banner undoes its own action only: AI mode may have run or undone
+    /// another one while it was up.
+    private func undoQuickAction(_ receiptID: UUID?) {
+        guard let receiptID, actionController.lastReceipt?.id == receiptID else {
+            showBanner("That can no longer be undone")
+            return
+        }
+        undoLastQuickAction()
     }
 
     func undoLastQuickAction() {
@@ -463,19 +474,12 @@ extension LauncherView {
         bannerTask = Task {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            dismissBanner()
+            hideBanner()
         }
     }
 
     func hideBanner() {
         bannerTask?.cancel()
         withAnimation(Motion.Banner.disappear) { bannerMessage = nil }
-    }
-
-    func dismissBanner() {
-        hideBanner()
-        // The banner was the only offer of undo; once it's gone the
-        // delete is final (and the buffer shouldn't leak the payload).
-        deletedConversation = nil
     }
 }

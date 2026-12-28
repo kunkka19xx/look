@@ -67,6 +67,7 @@ struct LauncherView: View {
     /// The last deleted conversation, restorable with ⌘Z while its banner is
     /// up (cleared when the banner times out).
     @State var deletedConversation: AIConversation?
+    @State var deletedConversationExpiry: Task<Void, Never>?
     @State var webSuggestions: [String] = []
     @State var webSuggestionTask: Task<Void, Never>?
     @State var recentURLEntries: [URLHistoryEntry] = []
@@ -985,49 +986,14 @@ struct LauncherView: View {
 
     /// Second half of the root modifier chain (store subscriptions and
     /// notification handlers), attached to a zero-size background view so
-    /// the type checker sees two short chains instead of one long one.
+    /// the type checker sees short chains instead of one long one.
     private var notificationHandlers: some View {
-        Color.clear
+        stateHandlers
             .onReceive(clipboardStore.$entries) { _ in
                 refreshClipboardSelectionIfNeeded()
             }
             .onReceive(clipboardStore.$imageEntries) { _ in
                 refreshClipboardSelectionIfNeeded()
-            }
-            .onChange(of: commandInput) { _, _ in
-                if isCommandMode {
-                    if commandArgsPart.isEmpty, activeCommandID != AppConstants.Launcher.Command.sys {
-                        commandFeedback = ""
-                    }
-                    if activeCommandID == AppConstants.Launcher.Command.kill {
-                        if selectedKillSuggestionIndex != nil || pendingConfirm != nil {
-                            logUIEvent("kill input changed -> clear pending/select input='\(commandArgsPart)'")
-                        }
-                        pendingConfirm = nil
-                        selectedKillSuggestionIndex = nil
-                    }
-                    setInitialSelection()
-                }
-            }
-            .onChange(of: isCommandMode) { _, _ in pendingConfirm = nil }
-            .onChange(of: activeCommandID) { _, newID in
-                pendingConfirm = nil
-                if let newID { appUIState.lastCommandID = newID }
-                // /kill ranks the same cached snapshot; take a fresh one on entry.
-                if newID == AppConstants.Launcher.Command.kill {
-                    processModel.refreshSnapshot()
-                }
-            }
-            .onChange(of: appUIState.showsThemeSettings) { _, showsSettings in
-                pendingConfirm = nil
-                if showsSettings {
-                    showsHelpScreen = false
-                    keyboardMonitor.stop()
-                    NotificationCenter.default.post(name: .lookFocusSettingsInputRequested, object: nil)
-                } else {
-                    startKeyboardNavigationIfNeeded()
-                    focusActiveInput()
-                }
             }
             .onMoveCommand { direction in
                 moveSelection(direction)
@@ -1137,6 +1103,45 @@ struct LauncherView: View {
                         activeCommandID = AppConstants.Launcher.Command.pomo
                         selectedCommandID = AppConstants.Launcher.Command.pomo
                     }
+                }
+            }
+    }
+
+    private var stateHandlers: some View {
+        Color.clear
+            .onChange(of: commandInput) { _, _ in
+                if isCommandMode {
+                    if commandArgsPart.isEmpty, activeCommandID != AppConstants.Launcher.Command.sys {
+                        commandFeedback = ""
+                    }
+                    if activeCommandID == AppConstants.Launcher.Command.kill {
+                        if selectedKillSuggestionIndex != nil || pendingConfirm != nil {
+                            logUIEvent("kill input changed -> clear pending/select input='\(commandArgsPart)'")
+                        }
+                        pendingConfirm = nil
+                        selectedKillSuggestionIndex = nil
+                    }
+                    setInitialSelection()
+                }
+            }
+            .onChange(of: isCommandMode) { _, _ in pendingConfirm = nil }
+            .onChange(of: activeCommandID) { _, newID in
+                pendingConfirm = nil
+                if let newID { appUIState.lastCommandID = newID }
+                // /kill ranks the same cached snapshot; take a fresh one on entry.
+                if newID == AppConstants.Launcher.Command.kill {
+                    processModel.refreshSnapshot()
+                }
+            }
+            .onChange(of: appUIState.showsThemeSettings) { _, showsSettings in
+                pendingConfirm = nil
+                if showsSettings {
+                    showsHelpScreen = false
+                    keyboardMonitor.stop()
+                    NotificationCenter.default.post(name: .lookFocusSettingsInputRequested, object: nil)
+                } else {
+                    startKeyboardNavigationIfNeeded()
+                    focusActiveInput()
                 }
             }
     }
@@ -1493,7 +1498,7 @@ struct LauncherView: View {
                     hideBanner()
                     action.run()
                 },
-                onDismiss: dismissBanner
+                onDismiss: hideBanner
             )
             .id(bannerMessage.id)
             .transition(.move(edge: .top).combined(with: .opacity))
@@ -1592,7 +1597,7 @@ struct LauncherView: View {
     /// Delete a stored conversation and keep the highlight in range.
     /// Delete now, undo for a few seconds: a confirm on every delete taxes the
     /// common case, while losing a conversation with no recourse is the real
-    /// harm. The banner holds the only copy until it times out.
+    /// harm. The copy lasts as long as its banner would, whatever is shown since.
     func deleteConversation(_ convo: AIConversation) {
         ConversationStore.delete(id: convo.id)
         conversationCache = ConversationStore.load()
@@ -1601,9 +1606,16 @@ struct LauncherView: View {
             selectedConversationIndex = count == 0 ? -1 : min(selectedConversationIndex, count - 1)
         }
         deletedConversation = convo
-        showBanner(
+        let message = LauncherMessage(
             "Deleted \u{201C}\(convo.displayTitle(limit: Self.bannerTitleLimit))\u{201D}",
             action: .init(title: undoTitle) { undoConversationDelete() })
+        showMessage(message)
+        deletedConversationExpiry?.cancel()
+        deletedConversationExpiry = Task {
+            try? await Task.sleep(for: .seconds(message.seconds ?? 0))
+            guard !Task.isCancelled else { return }
+            deletedConversation = nil
+        }
     }
 
     var undoTitle: String { "Undo \(ShortcutBindings.shared.display(.aiUndo))" }
@@ -2700,13 +2712,19 @@ struct LauncherView: View {
     @ViewBuilder
     private var confirmOverlay: some View {
         if let pendingConfirm {
-            ConfirmActionBar(
-                request: pendingConfirm,
-                themeStore: themeStore,
-                onClose: { self.pendingConfirm = nil }
-            )
-            .padding(.horizontal, 14)
-            .padding(.bottom, 24)
+            ZStack(alignment: .bottom) {
+                // Nothing behind the question takes a click; one there cancels.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { self.pendingConfirm = nil }
+                ConfirmActionBar(
+                    request: pendingConfirm,
+                    themeStore: themeStore,
+                    onClose: { self.pendingConfirm = nil }
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 24)
+            }
         }
     }
 

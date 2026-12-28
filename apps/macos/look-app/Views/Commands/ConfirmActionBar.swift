@@ -40,6 +40,10 @@ struct ConfirmActionBar: View {
     let themeStore: ThemeStore
     let onClose: () -> Void
 
+    private var buttonShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous)
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Image(nsImage: request.icon)
@@ -65,7 +69,7 @@ struct ConfirmActionBar: View {
                     .foregroundStyle(themeStore.onDangerColor())
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(themeStore.dangerColor(), in: Capsule())
+                    .background(themeStore.dangerColor(), in: buttonShape)
             }
             .buttonStyle(.plain)
             Button {
@@ -76,19 +80,11 @@ struct ConfirmActionBar: View {
                     .foregroundStyle(themeStore.fontColor())
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(themeStore.controlFillColor(), in: Capsule())
+                    .background(themeStore.controlFillColor(), in: buttonShape)
             }
             .buttonStyle(.plain)
         }
         .padding(10)
-        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: themeStore.barRadius, style: .continuous))
-        .background(
-            themeStore.controlFillColor(), in: RoundedRectangle(cornerRadius: themeStore.barRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: themeStore.barRadius, style: .continuous)
-                .strokeBorder(themeStore.dangerColor().opacity(0.85), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+        .messageSurface(themeStore, tone: themeStore.dangerColor())
     }
 }

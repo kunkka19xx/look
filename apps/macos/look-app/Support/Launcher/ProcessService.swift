@@ -106,6 +106,12 @@ nonisolated enum ProcessService {
         return 100.0 * (deltaCPU / deltaWall)
     }
 
+    /// When the process started, in microseconds: with the pid it names one
+    /// process, since macOS reuses pids.
+    static func startedAt(pid: Int32) -> UInt64? {
+        bsdInfo(pid: pid).map { $0.pbi_start_tvsec * 1_000_000 + $0.pbi_start_tvusec }
+    }
+
     /// SIGKILL a process. Native `kill(2)` rather than shelling out; EPERM
     /// (another user's / protected process) surfaces a clear message instead of
     /// failing silently.
