@@ -235,7 +235,7 @@ enum ShortcutCatalog {
                 ShortcutEntry("command.switchTab", "Tab / Shift+Tab", "Switch command"),
                 ShortcutEntry("command.byPort", "3000", "Find process by port or PID", remappable: false),
                 ShortcutEntry("command.killSelect", "Up / Down", "Select app in kill results"),
-                ShortcutEntry("command.killConfirm", "Y / N", "Confirm/cancel kill action"),
+                ShortcutEntry("command.killConfirm", "Y / N", "Confirm/cancel kill action (Enter/Esc also work)"),
                 ShortcutEntry("command.back", "Esc", "Back to the app list"),
             ]),
 

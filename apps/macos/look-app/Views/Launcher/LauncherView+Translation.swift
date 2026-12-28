@@ -62,7 +62,7 @@ extension LauncherView {
     func handleLookupTranslation(text: String) {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else {
-            showBanner("Type text after tw\" to translate", style: .error, duration: 3.2)
+            showBanner("Type text after tw\" to translate", style: .info)
             return
         }
 
@@ -154,7 +154,7 @@ extension LauncherView {
     func handleNetworkTranslation(text: String) {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else {
-            showBanner("Type text after t\" to translate", style: .error, duration: 3.2)
+            showBanner("Type text after t\" to translate", style: .info)
             return
         }
 
@@ -189,7 +189,7 @@ extension LauncherView {
                     return
                 }
                 let firstError = targets.compactMap { results[$0.code]?.errorMessage }.first
-                showBanner(firstError ?? "Translation failed", style: .error, duration: 3.2)
+                showBanner(firstError ?? "Translation failed", style: .error)
             }
         }
     }

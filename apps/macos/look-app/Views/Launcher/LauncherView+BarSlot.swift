@@ -1,7 +1,6 @@
 import SwiftUI
 
 extension LauncherView {
-    static let pinBannerDuration = 2.0
 
     func refreshBarSlot() {
         barSlotService.refresh(slot: barSlot, pinnedIDs: themeStore.pinnedAppIDs, script: themeStore.barScript)
@@ -86,7 +85,7 @@ extension LauncherView {
         case nil:
             (message, style) = ("Pin failed: the config could not be written", .error)
         }
-        showBanner(message, style: style, duration: Self.pinBannerDuration)
+        showBanner(message, style: style)
         refreshQuickActions()
     }
 }

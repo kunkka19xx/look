@@ -6,7 +6,7 @@ extension LauncherView {
     /// key alone instead of swallowing it into a no-op.
     func hideSelectedApp() -> Bool {
         guard !isCommandMode, !appUIState.showsThemeSettings, !showsHelpScreen else { return false }
-        guard pendingEmptyTrashCount == nil else { return false }
+        guard pendingConfirm == nil else { return false }
 
         guard let selectedResultID,
             let selected = displayedResults.first(where: { $0.id == selectedResultID }),
@@ -14,43 +14,36 @@ extension LauncherView {
             !selected.path.isEmpty,
             selected.path.hasSuffix(Self.appBundleExtension)
         else {
-            showBanner("Select an app to hide", style: .info, duration: 1.2)
+            showBanner("Select an app to hide", style: .info)
             return true
         }
 
-        pendingHideAppResult = selected
+        pendingConfirm = ConfirmRequest(
+            icon: NSWorkspace.shared.icon(forFile: selected.path),
+            title: "Hide \(selected.title)?",
+            detail: "Add it to app_exclude_names in .look/config.",
+            onConfirm: { confirmHideApp(selected) }
+        )
         return true
     }
 
-    func confirmHideSelectedApp() {
-        guard let selected = pendingHideAppResult else { return }
-        pendingHideAppResult = nil
-
+    private func confirmHideApp(_ selected: LauncherResult) {
         switch appendAppExcludeName(selected.title) {
         case .writeFailed:
-            showBanner("Failed to update .look/config", style: .error, duration: 1.6)
+            showBanner("Failed to update .look/config", style: .error)
         case .alreadyExcluded:
-            showBanner("\(selected.title) is already hidden", style: .info, duration: 1.6)
+            showBanner("\(selected.title) is already hidden", style: .info)
         case .added:
-            let reloaded = reloadConfig(
-                successMessage: "Hidden \(selected.title)",
-                successStyle: .success,
-                successDuration: 1.2
-            )
+            let reloaded = reloadConfig(successMessage: "Hidden \(selected.title)")
             // The name is already on disk, so a failed reload only delays the hide
             // until next launch. The bare reload error would read as "nothing saved".
             if !reloaded {
                 showBanner(
                     "Hid \(selected.title) in .look/config, but the reload failed",
-                    style: .error,
-                    duration: 3.0
+                    style: .error
                 )
             }
         }
-    }
-
-    func cancelHideSelectedApp() {
-        pendingHideAppResult = nil
     }
 
     private enum AppExcludeResult {

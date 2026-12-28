@@ -295,7 +295,7 @@ extension LauncherView {
             onSelectCommandByIndex: { [self] index in
                 guard index > 0 && index <= commandCatalog.count else { return }
                 let command = commandCatalog[index - 1]
-                pendingKillCandidate = nil
+                pendingConfirm = nil
                 selectedKillSuggestionIndex = nil
                 activeCommandID = command.id
                 selectedCommandID = command.id
@@ -325,17 +325,11 @@ extension LauncherView {
                 }
                 return exitAIToHome()
             },
-            onConfirmKill: { [self] in
-                if let pendingKillCandidate {
-                    runKillCommand(candidate: pendingKillCandidate)
-                    self.pendingKillCandidate = nil
-                }
+            pendingConfirm: { [self] in
+                pendingConfirm
             },
-            onCancelKill: { [self] in
-                pendingKillCandidate = nil
-            },
-            killConfirmationActive: { [self] in
-                pendingKillCandidate != nil
+            onCloseConfirm: { [self] in
+                pendingConfirm = nil
             },
             onRequestDelete: { [self] in
                 guard
@@ -363,24 +357,6 @@ extension LauncherView {
                 }
                 requestDeleteSelection()
             },
-            onConfirmDelete: { [self] in
-                confirmDeleteSelection()
-            },
-            onCancelDelete: { [self] in
-                cancelDeleteSelection()
-            },
-            deleteConfirmationActive: { [self] in
-                pendingEmptyTrashCount != nil
-            },
-            onConfirmHideApp: { [self] in
-                confirmHideSelectedApp()
-            },
-            onCancelHideApp: { [self] in
-                cancelHideSelectedApp()
-            },
-            hideAppConfirmationActive: { [self] in
-                pendingHideAppResult != nil
-            },
             onCancelAction: { [self] in
                 // Esc ladder: a pending confirm cancels first (keep composing);
                 // an open chat saves and drops to the sessions list (stay in AI
@@ -407,7 +383,11 @@ extension LauncherView {
                 // A just-deleted conversation is the most recent undoable thing.
                 if undoConversationDelete() { return true }
                 guard actionController.lastReceipt != nil else { return false }
-                actionController.undoLast()
+                if isAIMode {
+                    actionController.undoLast()
+                } else {
+                    undoLastQuickAction()
+                }
                 return true
             },
             onStopGeneration: { [self] in

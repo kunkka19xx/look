@@ -22,6 +22,7 @@ nonisolated struct PlannedAction {
 }
 
 nonisolated struct ActionReceipt {
+    let id = UUID()
     let summary: String
     /// Identifier of the item this action created or touched, so a follow-up
     /// "move it" / "remove it" can resolve the pronoun. Nil when gone (cancel).

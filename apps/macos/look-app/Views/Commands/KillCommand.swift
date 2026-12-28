@@ -95,12 +95,12 @@ struct KillCommand {
     }
 
     /// SIGKILL a process, routed through the native `ProcessService.kill`.
-    static func kill(pid: Int32, name: String, completion: @escaping (String) -> Void) {
+    static func kill(pid: Int32, name: String, completion: (_ message: String, _ killed: Bool) -> Void) {
         switch ProcessService.kill(pid: pid) {
         case .success:
-            completion("Killed: \(name) (PID: \(pid))")
+            completion("Killed: \(name) (PID: \(pid))", true)
         case .failure(let error):
-            completion("Failed to kill \(name): \(error.message)")
+            completion("Failed to kill \(name): \(error.message)", false)
         }
     }
 }
@@ -163,55 +163,5 @@ struct KillCommandView: View {
             }
             .padding(2)
         }
-    }
-}
-
-struct KillConfirmationBar: View {
-    let candidate: KillCommand.Candidate
-    let themeStore: ThemeStore
-    let onConfirm: () -> Void
-    let onCancel: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(nsImage: candidate.icon ?? NSWorkspace.shared.icon(for: .application))
-                .resizable()
-                .frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Kill \(candidate.displayName)?")
-                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .semibold))
-                    .foregroundStyle(themeStore.fontColor())
-                Text(candidate.detail)
-                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
-                    .foregroundStyle(themeStore.mutedTextColor())
-            }
-            Spacer()
-            Button {
-                onConfirm()
-            } label: {
-                Text("Y / Yes")
-                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .medium))
-                    .foregroundStyle(themeStore.onDangerColor())
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(themeStore.dangerColor(), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            Button {
-                onCancel()
-            } label: {
-                Text("N / No")
-                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .medium))
-                    .foregroundStyle(themeStore.fontColor())
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(themeStore.controlFillColor(), in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(10)
-        .background(
-            themeStore.controlFillColor().opacity(0.92),
-            in: RoundedRectangle(cornerRadius: themeStore.barRadius, style: .continuous))
     }
 }

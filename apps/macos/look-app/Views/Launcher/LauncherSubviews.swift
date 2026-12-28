@@ -520,11 +520,13 @@ struct HintBar: View {
                 .layoutPriority(1)
 
             if let todo {
-                Text("  •  ")
-                    .font(hintFont)
-                    .foregroundStyle(themeStore.hintTextColor())
-                    .lineLimit(1)
-                    .fixedSize()
+                if !hint.isEmpty {
+                    Text("  •  ")
+                        .font(hintFont)
+                        .foregroundStyle(themeStore.hintTextColor())
+                        .lineLimit(1)
+                        .fixedSize()
+                }
                 Button(action: todo.onTap) {
                     HStack(spacing: 5) {
                         Image(systemName: "checklist")

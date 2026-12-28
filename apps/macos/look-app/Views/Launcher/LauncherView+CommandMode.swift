@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension LauncherView {
     func scheduleKillListRefresh() {
@@ -131,7 +132,7 @@ extension LauncherView {
 
     func handleSubmit() {
         logUIEvent(
-            "submit isCommand=\(isCommandMode) active=\(activeCommandID ?? "nil") selectedKill=\(selectedKillSuggestionIndex.map(String.init) ?? "nil") pendingKill=\(pendingKillCandidate?.displayName ?? "nil") input='\(commandArgsPart)'"
+            "submit isCommand=\(isCommandMode) active=\(activeCommandID ?? "nil") selectedKill=\(selectedKillSuggestionIndex.map(String.init) ?? "nil") pendingKill=\(pendingConfirm?.title ?? "nil") input='\(commandArgsPart)'"
         )
 
         // A highlighted `@`-mention takes Enter as "attach this file". With
@@ -202,7 +203,7 @@ extension LauncherView {
         if isCommandMode {
             if activeCommandID == AppConstants.Launcher.Command.kill, let selectedNum = selectedKillSuggestionIndex {
                 if let candidate = killSuggestions.first(where: { $0.number == selectedNum }) {
-                    pendingKillCandidate = candidate
+                    askToKill(candidate)
                     logUIEvent(
                         "kill submit -> pending from selected index num=\(selectedNum) candidate=\(candidate.displayName) pid=\(candidate.pid)"
                     )
@@ -259,7 +260,7 @@ extension LauncherView {
         switch resolvedCommand.id {
         case AppConstants.Launcher.Command.shell:
             guard !commandArgsPart.isEmpty else {
-                setCommandError("Usage: /shell <command>")
+                setCommandError("Usage: /shell <command>", style: .info)
                 return
             }
             commandFeedback = "Running..."
@@ -269,7 +270,7 @@ extension LauncherView {
             }
         case AppConstants.Launcher.Command.calc:
             guard !commandArgsPart.isEmpty else {
-                setCommandError("Usage: /calc <expression>")
+                setCommandError("Usage: /calc <expression>", style: .info)
                 return
             }
             let result = bridge.calcEval(expr: commandArgsPart)
@@ -300,7 +301,7 @@ extension LauncherView {
             } else {
                 let candidate = matched[0]
                 selectedKillSuggestionIndex = candidate.number
-                pendingKillCandidate = candidate
+                askToKill(candidate)
                 logUIEvent("kill action -> pending single candidate=\(candidate.displayName) pid=\(candidate.pid)")
             }
         case AppConstants.Launcher.Command.sys:
@@ -310,20 +311,30 @@ extension LauncherView {
         }
     }
 
-    func setCommandError(_ message: String) {
+    func setCommandError(_ message: String, style: BannerStyle = .error) {
         commandFeedback = message
-        showBanner(message)
+        showBanner(message, style: style)
     }
 
-    func runKillCommand(candidate: KillCommand.Candidate) {
+    func askToKill(_ candidate: KillCommand.Candidate) {
+        askToKill(
+            pid: candidate.pid,
+            name: candidate.displayName,
+            icon: candidate.icon ?? NSWorkspace.shared.icon(for: .application),
+            detail: candidate.detail,
+            kill: { runKillCommand(candidate: candidate) }
+        )
+    }
+
+    private func runKillCommand(candidate: KillCommand.Candidate) {
         logUIEvent("kill execute candidate=\(candidate.displayName) pid=\(candidate.pid)")
-        KillCommand.kill(pid: candidate.pid, name: candidate.displayName) { [self] message in
-            commandFeedback = message
+        KillCommand.kill(pid: candidate.pid, name: candidate.displayName) { message, killed in
+            commandFeedback = ""
+            showBanner(message, style: killed ? .success : .error)
             logUIEvent("kill completion message='\(message)'")
-            pendingKillCandidate = nil
             selectedKillSuggestionIndex = nil
 
-            if message.hasPrefix("Killed:") {
+            if killed {
                 recentlyKilledPIDs.insert(candidate.pid)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) {
                     recentlyKilledPIDs.remove(candidate.pid)
@@ -334,7 +345,7 @@ extension LauncherView {
     }
 
     func selectCommand(_ commandID: String) {
-        pendingKillCandidate = nil
+        pendingConfirm = nil
         selectedKillSuggestionIndex = nil
         if commandID != AppConstants.Launcher.Command.kill {
             recentlyKilledPIDs.removeAll()
@@ -429,7 +440,7 @@ extension LauncherView {
                             emptyMessage: commandFeedback.isEmpty ? defaultKillEmptyMessage : commandFeedback,
                             themeStore: themeStore,
                             onSelect: { candidate in
-                                pendingKillCandidate = candidate
+                                askToKill(candidate)
                                 selectedKillSuggestionIndex = candidate.number
                             }
                         )
@@ -449,7 +460,7 @@ extension LauncherView {
                         PomoView(themeStore: themeStore)
                             .padding(2)
                     } else if activeCommandID == AppConstants.Launcher.Command.todo {
-                        TodoView(themeStore: themeStore)
+                        TodoView(themeStore: themeStore, showMessage: showMessage)
                             .padding(2)
                     } else {
                         VStack(alignment: .leading, spacing: 0) {

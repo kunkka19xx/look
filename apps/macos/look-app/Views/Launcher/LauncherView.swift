@@ -10,34 +10,6 @@ struct LauncherView: View {
         case lookup(String)
     }
 
-    enum BannerStyle {
-        case success
-        case error
-        case info
-        case warning
-
-        /// Theme colours, not fixed ones: a translucent `.blue` under the
-        /// theme's own text colour left "Bluetooth off" cream on pale blue.
-        func background(_ theme: ThemeStore) -> Color {
-            switch self {
-            case .success: return theme.successColor()
-            case .error: return theme.dangerColor()
-            case .info: return theme.accentColor()
-            case .warning: return theme.warningColor()
-            }
-        }
-
-        /// Paired with the fill, so the text reads on it in every theme.
-        func foreground(_ theme: ThemeStore) -> Color {
-            switch self {
-            case .success: return theme.onSuccessColor()
-            case .error: return theme.onDangerColor()
-            case .info: return theme.onAccentColor()
-            case .warning: return theme.onWarningColor()
-            }
-        }
-    }
-
     @EnvironmentObject var appUIState: AppUIState
     @EnvironmentObject var themeStore: ThemeStore
     @Environment(\.openWindow) var openWindow
@@ -95,6 +67,7 @@ struct LauncherView: View {
     /// The last deleted conversation, restorable with ⌘Z while its banner is
     /// up (cleared when the banner times out).
     @State var deletedConversation: AIConversation?
+    @State var deletedConversationExpiry: Task<Void, Never>?
     @State var webSuggestions: [String] = []
     @State var webSuggestionTask: Task<Void, Never>?
     @State var recentURLEntries: [URLHistoryEntry] = []
@@ -165,18 +138,11 @@ struct LauncherView: View {
     @State var speedTest = SpeedTestController()
     @State var searchTask: Task<Void, Never>?
     @State var latestSearchID: UInt64 = 0
-    @State var bannerMessage: String?
-    @State var bannerStyle: BannerStyle = .info
-    @State var bannerCopyText: String?
+    @State var bannerMessage: LauncherMessage?
     @State var bannerTask: Task<Void, Never>?
     @State var lookupPreviewTask: Task<Void, Never>?
     @State var selectedKillSuggestionIndex: Int?
-    @State var pendingKillCandidate: KillCommand.Candidate?
-    // nil == no empty-Trash confirmation pending; otherwise the item count to show.
-    // (Moving files/folders to Trash is recoverable, so it skips confirmation;
-    // only the permanent Empty Trash prompts.)
-    @State var pendingEmptyTrashCount: Int?
-    @State var pendingHideAppResult: LauncherResult?
+    @State var pendingConfirm: ConfirmRequest?
     // True while a trash/empty operation is running, to block re-triggering it.
     @State var isDeleteInFlight = false
     @State var trashIconRefreshTick: Int = 0
@@ -218,6 +184,8 @@ struct LauncherView: View {
     /// Shorter than the stored title: a banner shares its line with the undo
     /// hint, and the pill is meant to read at a glance.
     static let bannerTitleLimit = 32
+    static let bannerTopGap: CGFloat = 8
+    static let configReloaded = "Config reloaded"
     static let attachedPanelScrimOpacity = 0.16
 
     /// The hint band's own insets, shared by the bottom bar and the card footers
@@ -681,17 +649,17 @@ struct LauncherView: View {
     /// item wraps or truncates; the keys left out are still listed in
     /// Settings > Shortcuts.
     var hintItems: [String] {
+        if pendingConfirm != nil {
+            return ["Y confirm", "N cancel", "Esc back"]
+        }
+
         if appUIState.showsThemeSettings {
             return ["Cmd+Shift+; apply config", "Cmd+, close settings", "Cmd+H help"]
         }
 
-        if isHideAppConfirmationVisible {
-            return ["Y confirm", "N cancel", "Esc back"]
-        }
-
         // Inside a level the way out is the thing to say.
         if isInLevel {
-            return [enterHint, AppConstants.Launcher.ActionMenu.openHint, "Esc back"]
+            return enterHints + [AppConstants.Launcher.ActionMenu.openHint, "Esc back"]
         }
 
         if isCommandMode {
@@ -723,7 +691,7 @@ struct LauncherView: View {
         }
 
         if showsHelpScreen {
-            return ["Enter open", "Cmd+H close help", "Esc hide launcher"]
+            return ["Cmd+H close help", "Esc hide launcher"]
         }
 
         if isPrefixSuggestionQuery {
@@ -761,7 +729,7 @@ struct LauncherView: View {
         // The home screen spends its third slot on the clickable today
         // done/total quick view when there is one (see todoQuickView), so help
         // steps aside rather than pushing the line to a fourth item.
-        var hints = [enterHint]
+        var hints = enterHints
         if !isLaunchpadActive {
             hints.append(AppConstants.Launcher.ActionMenu.openHint)
         }
@@ -771,14 +739,11 @@ struct LauncherView: View {
         return hints
     }
 
-    /// What Enter does to the selected row. A declared block performs steps or
-    /// runs its own command, so claiming "open" there is simply wrong.
-    private var enterHint: String {
-        guard let id = selectedResultID,
-            let selected = displayedResults.first(where: { $0.id == id }),
-            selected.kind == .action
-        else { return "Enter open" }
-        return "Enter run"
+    /// Only a declared block says what Enter does: it performs steps or runs
+    /// its own command. On every other row Enter opens it, which needs no hint.
+    private var enterHints: [String] {
+        let selected = displayedResults.first { $0.id == selectedResultID }
+        return selected?.kind == .action ? ["Enter run"] : []
     }
 
     /// Shown in the query bar: a list that replaced the index has to say what
@@ -841,20 +806,6 @@ struct LauncherView: View {
         // /todo owns its own top search bar, like /pomo owns its header.
         if activeCommandID == AppConstants.Launcher.Command.todo { return false }
         return true
-    }
-
-    var isKillConfirmationVisible: Bool {
-        isCommandMode
-            && activeCommandID == AppConstants.Launcher.Command.kill
-            && pendingKillCandidate != nil
-    }
-
-    var isDeleteConfirmationVisible: Bool {
-        !isCommandMode && pendingEmptyTrashCount != nil
-    }
-
-    var isHideAppConfirmationVisible: Bool {
-        !isCommandMode && pendingHideAppResult != nil
     }
 
     var liveCommandPreview: String? {
@@ -1035,46 +986,14 @@ struct LauncherView: View {
 
     /// Second half of the root modifier chain (store subscriptions and
     /// notification handlers), attached to a zero-size background view so
-    /// the type checker sees two short chains instead of one long one.
+    /// the type checker sees short chains instead of one long one.
     private var notificationHandlers: some View {
-        Color.clear
+        stateHandlers
             .onReceive(clipboardStore.$entries) { _ in
                 refreshClipboardSelectionIfNeeded()
             }
             .onReceive(clipboardStore.$imageEntries) { _ in
                 refreshClipboardSelectionIfNeeded()
-            }
-            .onChange(of: commandInput) { _, _ in
-                if isCommandMode {
-                    if commandArgsPart.isEmpty, activeCommandID != AppConstants.Launcher.Command.sys {
-                        commandFeedback = ""
-                    }
-                    if activeCommandID == AppConstants.Launcher.Command.kill {
-                        if selectedKillSuggestionIndex != nil || pendingKillCandidate != nil {
-                            logUIEvent("kill input changed -> clear pending/select input='\(commandArgsPart)'")
-                        }
-                        pendingKillCandidate = nil
-                        selectedKillSuggestionIndex = nil
-                    }
-                    setInitialSelection()
-                }
-            }
-            .onChange(of: activeCommandID) { _, newID in
-                if let newID { appUIState.lastCommandID = newID }
-                // /kill ranks the same cached snapshot; take a fresh one on entry.
-                if newID == AppConstants.Launcher.Command.kill {
-                    processModel.refreshSnapshot()
-                }
-            }
-            .onChange(of: appUIState.showsThemeSettings) { _, showsSettings in
-                if showsSettings {
-                    showsHelpScreen = false
-                    keyboardMonitor.stop()
-                    NotificationCenter.default.post(name: .lookFocusSettingsInputRequested, object: nil)
-                } else {
-                    startKeyboardNavigationIfNeeded()
-                    focusActiveInput()
-                }
             }
             .onMoveCommand { direction in
                 moveSelection(direction)
@@ -1118,8 +1037,8 @@ struct LauncherView: View {
                     processModel.refreshSnapshot()
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .lookReloadConfigRequested)) { _ in
-                reloadConfig()
+            .onReceive(NotificationCenter.default.publisher(for: .lookReloadConfigRequested)) { request in
+                reloadConfig(successMessage: request.object as? String ?? Self.configReloaded)
             }
             // `lookapp reload-config` from a script: applied in place, no window.
             .onReceive(
@@ -1188,6 +1107,45 @@ struct LauncherView: View {
             }
     }
 
+    private var stateHandlers: some View {
+        Color.clear
+            .onChange(of: commandInput) { _, _ in
+                if isCommandMode {
+                    if commandArgsPart.isEmpty, activeCommandID != AppConstants.Launcher.Command.sys {
+                        commandFeedback = ""
+                    }
+                    if activeCommandID == AppConstants.Launcher.Command.kill {
+                        if selectedKillSuggestionIndex != nil || pendingConfirm != nil {
+                            logUIEvent("kill input changed -> clear pending/select input='\(commandArgsPart)'")
+                        }
+                        pendingConfirm = nil
+                        selectedKillSuggestionIndex = nil
+                    }
+                    setInitialSelection()
+                }
+            }
+            .onChange(of: isCommandMode) { _, _ in pendingConfirm = nil }
+            .onChange(of: activeCommandID) { _, newID in
+                pendingConfirm = nil
+                if let newID { appUIState.lastCommandID = newID }
+                // /kill ranks the same cached snapshot; take a fresh one on entry.
+                if newID == AppConstants.Launcher.Command.kill {
+                    processModel.refreshSnapshot()
+                }
+            }
+            .onChange(of: appUIState.showsThemeSettings) { _, showsSettings in
+                pendingConfirm = nil
+                if showsSettings {
+                    showsHelpScreen = false
+                    keyboardMonitor.stop()
+                    NotificationCenter.default.post(name: .lookFocusSettingsInputRequested, object: nil)
+                } else {
+                    startKeyboardNavigationIfNeeded()
+                    focusActiveInput()
+                }
+            }
+    }
+
     private func handleRecallRequestChange(_ request: ActionController.RecallRequest?) {
         guard let request else { return }
         actionController.clearRecallRequest()
@@ -1219,14 +1177,8 @@ struct LauncherView: View {
         if clearedBySubmit, !isAIMode {
             return
         }
-        // Editing the query dismisses a pending Empty Trash confirmation,
-        // mirroring how the kill command clears its pending candidate.
-        if pendingEmptyTrashCount != nil {
-            pendingEmptyTrashCount = nil
-        }
-        if pendingHideAppResult != nil {
-            pendingHideAppResult = nil
-        }
+        // Editing the query withdraws whatever was being asked about it.
+        pendingConfirm = nil
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // `>` jumps into AI mode: the prefix is consumed once, and everything
         // typed after is AI input until Esc leaves the mode.
@@ -1335,6 +1287,7 @@ struct LauncherView: View {
             .padding(.horizontal, contentPadding)
             .padding(.bottom, showsFloatingCards ? Self.tileShadowReach : contentPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(alignment: .top) { banner }
             .font(themeStore.uiFont())
             .foregroundStyle(themeStore.fontColor())
             .background(
@@ -1370,9 +1323,7 @@ struct LauncherView: View {
             PanelDecorationsModifier(
                 testHint: { testHintOverlay },
                 copyright: { copyrightOverlay },
-                killBar: { killConfirmationOverlay },
-                deleteBar: { deleteConfirmationOverlay },
-                hideAppBar: { hideAppConfirmationOverlay }
+                confirmBar: { confirmOverlay }
             )
         )
         .layoutPriority(1)
@@ -1397,11 +1348,9 @@ struct LauncherView: View {
     @ViewBuilder
     private var panelContent: some View {
         if appUIState.showsThemeSettings {
-            // The reload chord is app-wide, so its banner has to render here
-            // too. The launcher's copy below is out of the hierarchy while
-            // Settings owns the panel, which made a reload look like a no-op.
-            banner
-            ThemeSettingsView(settings: $themeStore.settings, barSlotService: barSlotService)
+            ThemeSettingsView(
+                settings: $themeStore.settings, barSlotService: barSlotService, pendingConfirm: $pendingConfirm,
+                showMessage: showMessage)
         } else {
             if showsTopRowBar {
                 // The search field and running-apps icons always share one
@@ -1433,8 +1382,6 @@ struct LauncherView: View {
                     .frame(minHeight: AppConstants.Launcher.topRowMinHeight)
                 }
             }
-
-            banner
 
             if isCommandMode {
                 commandModeView
@@ -1529,9 +1476,7 @@ struct LauncherView: View {
                 && !showsFloatingCards
                 && !isCompactLayout
                 && !restsAsBareBar
-                && !isKillConfirmationVisible
-                && !isDeleteConfirmationVisible
-                && !isHideAppConfirmationVisible
+                && pendingConfirm == nil
             {
                 HintBar(hint: panelHint, todo: todoQuickView, themeStore: themeStore)
                     // The panel's own inset already covers part of the clearance.
@@ -1542,43 +1487,24 @@ struct LauncherView: View {
         }
     }
 
+    /// Under the bar on every screen, over whatever is there, so no row moves.
     @ViewBuilder
     private var banner: some View {
         if let bannerMessage {
-            bannerView(message: bannerMessage)
+            LauncherBannerView(
+                message: bannerMessage,
+                themeStore: themeStore,
+                onAction: { action in
+                    hideBanner()
+                    action.run()
+                },
+                onDismiss: hideBanner
+            )
+            .id(bannerMessage.id)
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .padding(.top, AppConstants.Launcher.topRowMinHeight + Self.bannerTopGap)
+            .padding(.horizontal, contentPadding)
         }
-    }
-
-    @ViewBuilder
-    private func bannerView(message: String) -> some View {
-        HStack(spacing: 8) {
-            Text(message)
-                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
-                .foregroundStyle(bannerStyle.foreground(themeStore))
-                // A banner is one line inside a capsule. Anything longer is
-                // truncated by its caller; without this a stray newline in an
-                // interpolated title stacks the pill into a tall narrow block.
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if let copyText = bannerCopyText {
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(copyText, forType: .string)
-                    showBanner("Copied", style: .info, duration: 1.0)
-                }
-                .buttonStyle(.plain)
-                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .semibold))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(themeStore.surfaceFill(), in: Capsule())
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(bannerStyle.background(themeStore), in: Capsule())
-        .transition(.move(edge: .top).combined(with: .opacity))
-        // Sits between the bar and the results, so it takes a seam on both sides.
-        .padding(.vertical, stackedContentGap)
     }
 
     @ViewBuilder
@@ -1671,7 +1597,7 @@ struct LauncherView: View {
     /// Delete a stored conversation and keep the highlight in range.
     /// Delete now, undo for a few seconds: a confirm on every delete taxes the
     /// common case, while losing a conversation with no recourse is the real
-    /// harm. The banner holds the only copy until it times out.
+    /// harm. The copy lasts as long as its banner would, whatever is shown since.
     func deleteConversation(_ convo: AIConversation) {
         ConversationStore.delete(id: convo.id)
         conversationCache = ConversationStore.load()
@@ -1680,10 +1606,19 @@ struct LauncherView: View {
             selectedConversationIndex = count == 0 ? -1 : min(selectedConversationIndex, count - 1)
         }
         deletedConversation = convo
-        showBanner(
-            "Deleted \u{201C}\(convo.displayTitle(limit: Self.bannerTitleLimit))\u{201D}  ·  ⌘Z undo",
-            duration: 6.0)
+        let message = LauncherMessage(
+            "Deleted \u{201C}\(convo.displayTitle(limit: Self.bannerTitleLimit))\u{201D}",
+            action: .init(title: undoTitle) { undoConversationDelete() })
+        showMessage(message)
+        deletedConversationExpiry?.cancel()
+        deletedConversationExpiry = Task {
+            try? await Task.sleep(for: .seconds(message.seconds ?? 0))
+            guard !Task.isCancelled else { return }
+            deletedConversation = nil
+        }
     }
+
+    var undoTitle: String { "Undo \(ShortcutBindings.shared.display(.aiUndo))" }
 
     /// Put back the just-deleted conversation (⌘Z while the banner is up).
     @discardableResult
@@ -2758,7 +2693,7 @@ struct LauncherView: View {
         // While floating the copyright moves into a card footer; on the empty-rest
         // screen it's hidden entirely; otherwise it stays in the panel's
         // bottom-right corner. Compact carries it in the search bar.
-        if !showsFloatingCards && !isCompactLayout && !restsAsBareBar && !isHideAppConfirmationVisible
+        if !showsFloatingCards && !isCompactLayout && !restsAsBareBar && pendingConfirm == nil
             && showsCopyright
         {
             copyrightLink
@@ -2775,74 +2710,35 @@ struct LauncherView: View {
     }
 
     @ViewBuilder
-    private var killConfirmationOverlay: some View {
-        if isCommandMode,
-            activeCommandID == AppConstants.Launcher.Command.kill,
-            let pendingKillCandidate
-        {
-            KillConfirmationBar(
-                candidate: pendingKillCandidate,
-                themeStore: themeStore,
-                onConfirm: {
-                    runKillCommand(candidate: pendingKillCandidate)
-                    self.pendingKillCandidate = nil
-                },
-                onCancel: {
-                    self.pendingKillCandidate = nil
-                }
-            )
-            .padding(.horizontal, 14)
-            .padding(.bottom, 24)
-        }
-    }
-
-    @ViewBuilder
-    private var deleteConfirmationOverlay: some View {
-        if !isCommandMode, let pendingEmptyTrashCount {
-            EmptyTrashConfirmationBar(
-                itemCount: pendingEmptyTrashCount,
-                themeStore: themeStore,
-                onConfirm: { confirmDeleteSelection() },
-                onCancel: { cancelDeleteSelection() }
-            )
-            .padding(.horizontal, 14)
-            .padding(.bottom, 24)
-        }
-    }
-
-    @ViewBuilder
-    private var hideAppConfirmationOverlay: some View {
-        if !isCommandMode, let pendingHideAppResult {
-            ConfirmActionBar(
-                icon: NSWorkspace.shared.icon(forFile: pendingHideAppResult.path),
-                title: "Hide \(pendingHideAppResult.title)?",
-                detail: "Add it to app_exclude_names in .look/config.",
-                themeStore: themeStore,
-                onConfirm: { confirmHideSelectedApp() },
-                onCancel: { cancelHideSelectedApp() }
-            )
-            .padding(.horizontal, 14)
-            .padding(.bottom, 24)
+    private var confirmOverlay: some View {
+        if let pendingConfirm {
+            ZStack(alignment: .bottom) {
+                // Nothing behind the question takes a click; one there cancels.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { self.pendingConfirm = nil }
+                ConfirmActionBar(
+                    request: pendingConfirm,
+                    themeStore: themeStore,
+                    onClose: { self.pendingConfirm = nil }
+                )
+                .padding(.horizontal, 14)
+                .padding(.bottom, 24)
+            }
         }
     }
 
 }
 
-private struct PanelDecorationsModifier<
-    TestHint: View, Copyright: View, KillBar: View, DeleteBar: View, HideAppBar: View
->: ViewModifier {
+private struct PanelDecorationsModifier<TestHint: View, Copyright: View, ConfirmBar: View>: ViewModifier {
     @ViewBuilder let testHint: () -> TestHint
     @ViewBuilder let copyright: () -> Copyright
-    @ViewBuilder let killBar: () -> KillBar
-    @ViewBuilder let deleteBar: () -> DeleteBar
-    @ViewBuilder let hideAppBar: () -> HideAppBar
+    @ViewBuilder let confirmBar: () -> ConfirmBar
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .topTrailing, content: testHint)
             .overlay(alignment: .bottomTrailing, content: copyright)
-            .overlay(alignment: .bottom, content: killBar)
-            .overlay(alignment: .bottom, content: deleteBar)
-            .overlay(alignment: .bottom, content: hideAppBar)
+            .overlay(alignment: .bottom, content: confirmBar)
     }
 }
