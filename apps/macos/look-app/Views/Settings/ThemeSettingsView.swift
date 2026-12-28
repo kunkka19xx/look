@@ -18,6 +18,7 @@ struct ThemeSettingsView: View {
     @ObservedObject var updateChecker = UpdateChecker.shared
     @Binding var settings: ThemeSettings
     @ObservedObject var barSlotService: BarSlotService
+    @Binding var pendingConfirm: ConfirmRequest?
     let showMessage: (LauncherMessage) -> Void
     @State var selectedTab = 0
     @State var fontSuggestions: [String] = []
@@ -30,7 +31,6 @@ struct ThemeSettingsView: View {
     @State var webSearchURLInput = ""
     @State var webSearchCustomPicked = false
     @State var extraScanDirectoryMessage: String?
-    @State var showFreshConfigConfirm = false
     @State var localKeyMonitor: Any?
     @FocusState var focusedField: Field?
 
@@ -79,14 +79,6 @@ struct ThemeSettingsView: View {
         }
         .onDisappear {
             removeLocalKeyMonitor()
-        }
-        .alert("Create fresh config file?", isPresented: $showFreshConfigConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Create Fresh Config", role: .destructive) {
-                runFreshConfigReset()
-            }
-        } message: {
-            Text("This will replace your current config file with default values.")
         }
     }
 
@@ -225,19 +217,13 @@ struct ThemeSettingsView: View {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if ShortcutCapture.isActive { return event }
+            if let pendingConfirm {
+                return pendingConfirm.handle(event) { self.pendingConfirm = nil }
+            }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
             if event.keyCode == 53 && flags.isEmpty {
                 closeSettingsPanel()
-                return nil
-            }
-
-            if showFreshConfigConfirm,
-                flags.isEmpty,
-                event.charactersIgnoringModifiers?.lowercased() == "y"
-            {
-                showFreshConfigConfirm = false
-                runFreshConfigReset()
                 return nil
             }
 

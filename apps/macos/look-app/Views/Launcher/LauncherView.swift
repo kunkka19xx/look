@@ -141,12 +141,7 @@ struct LauncherView: View {
     @State var bannerTask: Task<Void, Never>?
     @State var lookupPreviewTask: Task<Void, Never>?
     @State var selectedKillSuggestionIndex: Int?
-    @State var pendingKillCandidate: KillCommand.Candidate?
-    // nil == no empty-Trash confirmation pending; otherwise the item count to show.
-    // (Moving files/folders to Trash is recoverable, so it skips confirmation;
-    // only the permanent Empty Trash prompts.)
-    @State var pendingEmptyTrashCount: Int?
-    @State var pendingHideAppResult: LauncherResult?
+    @State var pendingConfirm: ConfirmRequest?
     // True while a trash/empty operation is running, to block re-triggering it.
     @State var isDeleteInFlight = false
     @State var trashIconRefreshTick: Int = 0
@@ -653,12 +648,12 @@ struct LauncherView: View {
     /// item wraps or truncates; the keys left out are still listed in
     /// Settings > Shortcuts.
     var hintItems: [String] {
-        if appUIState.showsThemeSettings {
-            return ["Cmd+Shift+; apply config", "Cmd+, close settings", "Cmd+H help"]
+        if pendingConfirm != nil {
+            return ["Y confirm", "N cancel", "Esc back"]
         }
 
-        if isHideAppConfirmationVisible {
-            return ["Y confirm", "N cancel", "Esc back"]
+        if appUIState.showsThemeSettings {
+            return ["Cmd+Shift+; apply config", "Cmd+, close settings", "Cmd+H help"]
         }
 
         // Inside a level the way out is the thing to say.
@@ -813,20 +808,6 @@ struct LauncherView: View {
         // /todo owns its own top search bar, like /pomo owns its header.
         if activeCommandID == AppConstants.Launcher.Command.todo { return false }
         return true
-    }
-
-    var isKillConfirmationVisible: Bool {
-        isCommandMode
-            && activeCommandID == AppConstants.Launcher.Command.kill
-            && pendingKillCandidate != nil
-    }
-
-    var isDeleteConfirmationVisible: Bool {
-        !isCommandMode && pendingEmptyTrashCount != nil
-    }
-
-    var isHideAppConfirmationVisible: Bool {
-        !isCommandMode && pendingHideAppResult != nil
     }
 
     var liveCommandPreview: String? {
@@ -1022,16 +1003,18 @@ struct LauncherView: View {
                         commandFeedback = ""
                     }
                     if activeCommandID == AppConstants.Launcher.Command.kill {
-                        if selectedKillSuggestionIndex != nil || pendingKillCandidate != nil {
+                        if selectedKillSuggestionIndex != nil || pendingConfirm != nil {
                             logUIEvent("kill input changed -> clear pending/select input='\(commandArgsPart)'")
                         }
-                        pendingKillCandidate = nil
+                        pendingConfirm = nil
                         selectedKillSuggestionIndex = nil
                     }
                     setInitialSelection()
                 }
             }
+            .onChange(of: isCommandMode) { _, _ in pendingConfirm = nil }
             .onChange(of: activeCommandID) { _, newID in
+                pendingConfirm = nil
                 if let newID { appUIState.lastCommandID = newID }
                 // /kill ranks the same cached snapshot; take a fresh one on entry.
                 if newID == AppConstants.Launcher.Command.kill {
@@ -1039,6 +1022,7 @@ struct LauncherView: View {
                 }
             }
             .onChange(of: appUIState.showsThemeSettings) { _, showsSettings in
+                pendingConfirm = nil
                 if showsSettings {
                     showsHelpScreen = false
                     keyboardMonitor.stop()
@@ -1191,14 +1175,8 @@ struct LauncherView: View {
         if clearedBySubmit, !isAIMode {
             return
         }
-        // Editing the query dismisses a pending Empty Trash confirmation,
-        // mirroring how the kill command clears its pending candidate.
-        if pendingEmptyTrashCount != nil {
-            pendingEmptyTrashCount = nil
-        }
-        if pendingHideAppResult != nil {
-            pendingHideAppResult = nil
-        }
+        // Editing the query withdraws whatever was being asked about it.
+        pendingConfirm = nil
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // `>` jumps into AI mode: the prefix is consumed once, and everything
         // typed after is AI input until Esc leaves the mode.
@@ -1343,9 +1321,7 @@ struct LauncherView: View {
             PanelDecorationsModifier(
                 testHint: { testHintOverlay },
                 copyright: { copyrightOverlay },
-                killBar: { killConfirmationOverlay },
-                deleteBar: { deleteConfirmationOverlay },
-                hideAppBar: { hideAppConfirmationOverlay }
+                confirmBar: { confirmOverlay }
             )
         )
         .layoutPriority(1)
@@ -1371,7 +1347,8 @@ struct LauncherView: View {
     private var panelContent: some View {
         if appUIState.showsThemeSettings {
             ThemeSettingsView(
-                settings: $themeStore.settings, barSlotService: barSlotService, showMessage: showMessage)
+                settings: $themeStore.settings, barSlotService: barSlotService, pendingConfirm: $pendingConfirm,
+                showMessage: showMessage)
         } else {
             if showsTopRowBar {
                 // The search field and running-apps icons always share one
@@ -1497,9 +1474,7 @@ struct LauncherView: View {
                 && !showsFloatingCards
                 && !isCompactLayout
                 && !restsAsBareBar
-                && !isKillConfirmationVisible
-                && !isDeleteConfirmationVisible
-                && !isHideAppConfirmationVisible
+                && pendingConfirm == nil
             {
                 HintBar(hint: panelHint, todo: todoQuickView, themeStore: themeStore)
                     // The panel's own inset already covers part of the clearance.
@@ -2709,7 +2684,7 @@ struct LauncherView: View {
         // While floating the copyright moves into a card footer; on the empty-rest
         // screen it's hidden entirely; otherwise it stays in the panel's
         // bottom-right corner. Compact carries it in the search bar.
-        if !showsFloatingCards && !isCompactLayout && !restsAsBareBar && !isHideAppConfirmationVisible
+        if !showsFloatingCards && !isCompactLayout && !restsAsBareBar && pendingConfirm == nil
             && showsCopyright
         {
             copyrightLink
@@ -2726,51 +2701,12 @@ struct LauncherView: View {
     }
 
     @ViewBuilder
-    private var killConfirmationOverlay: some View {
-        if isCommandMode,
-            activeCommandID == AppConstants.Launcher.Command.kill,
-            let pendingKillCandidate
-        {
-            KillConfirmationBar(
-                candidate: pendingKillCandidate,
-                themeStore: themeStore,
-                onConfirm: {
-                    runKillCommand(candidate: pendingKillCandidate)
-                    self.pendingKillCandidate = nil
-                },
-                onCancel: {
-                    self.pendingKillCandidate = nil
-                }
-            )
-            .padding(.horizontal, 14)
-            .padding(.bottom, 24)
-        }
-    }
-
-    @ViewBuilder
-    private var deleteConfirmationOverlay: some View {
-        if !isCommandMode, let pendingEmptyTrashCount {
-            EmptyTrashConfirmationBar(
-                itemCount: pendingEmptyTrashCount,
-                themeStore: themeStore,
-                onConfirm: { confirmDeleteSelection() },
-                onCancel: { cancelDeleteSelection() }
-            )
-            .padding(.horizontal, 14)
-            .padding(.bottom, 24)
-        }
-    }
-
-    @ViewBuilder
-    private var hideAppConfirmationOverlay: some View {
-        if !isCommandMode, let pendingHideAppResult {
+    private var confirmOverlay: some View {
+        if let pendingConfirm {
             ConfirmActionBar(
-                icon: NSWorkspace.shared.icon(forFile: pendingHideAppResult.path),
-                title: "Hide \(pendingHideAppResult.title)?",
-                detail: "Add it to app_exclude_names in .look/config.",
+                request: pendingConfirm,
                 themeStore: themeStore,
-                onConfirm: { confirmHideSelectedApp() },
-                onCancel: { cancelHideSelectedApp() }
+                onClose: { self.pendingConfirm = nil }
             )
             .padding(.horizontal, 14)
             .padding(.bottom, 24)
@@ -2779,21 +2715,15 @@ struct LauncherView: View {
 
 }
 
-private struct PanelDecorationsModifier<
-    TestHint: View, Copyright: View, KillBar: View, DeleteBar: View, HideAppBar: View
->: ViewModifier {
+private struct PanelDecorationsModifier<TestHint: View, Copyright: View, ConfirmBar: View>: ViewModifier {
     @ViewBuilder let testHint: () -> TestHint
     @ViewBuilder let copyright: () -> Copyright
-    @ViewBuilder let killBar: () -> KillBar
-    @ViewBuilder let deleteBar: () -> DeleteBar
-    @ViewBuilder let hideAppBar: () -> HideAppBar
+    @ViewBuilder let confirmBar: () -> ConfirmBar
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .topTrailing, content: testHint)
             .overlay(alignment: .bottomTrailing, content: copyright)
-            .overlay(alignment: .bottom, content: killBar)
-            .overlay(alignment: .bottom, content: deleteBar)
-            .overlay(alignment: .bottom, content: hideAppBar)
+            .overlay(alignment: .bottom, content: confirmBar)
     }
 }

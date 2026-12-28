@@ -1,6 +1,7 @@
 import AppKit
 import OSLog
 import SwiftUI
+import UniformTypeIdentifiers
 
 // `Logger` is Sendable; declare it nonisolated so AppKit's background open
 // completion handlers can log without a main-actor hop.
@@ -698,9 +699,9 @@ extension LauncherView {
             killSelectedProcess()
             return
         }
-        // Don't stack an Empty Trash confirmation, nor start work while a
+        // Don't stack a second question, nor start work while a
         // previous trash/empty is still running (recycle / Finder are async).
-        guard pendingEmptyTrashCount == nil, !isDeleteInFlight else { return }
+        guard pendingConfirm == nil, !isDeleteInFlight else { return }
 
         // Cmd+D on the pinned Trash folder empties it rather than trashing it.
         if pickedKeys.isEmpty,
@@ -722,7 +723,12 @@ extension LauncherView {
                 showBanner("Trash is already empty", style: .info)
                 return
             }
-            pendingEmptyTrashCount = count
+            pendingConfirm = ConfirmRequest(
+                icon: NSImage(named: NSImage.trashFullName) ?? NSWorkspace.shared.icon(for: .folder),
+                title: "Empty Trash?",
+                detail: DeleteTargetLogic.emptyTrashDetail(itemCount: count),
+                onConfirm: runEmptyTrash
+            )
             return
         }
 
@@ -733,17 +739,6 @@ extension LauncherView {
         }
         // Recoverable - trash straight away, no confirmation.
         runDeleteCommand(targets: targets)
-    }
-
-    /// Confirm/cancel only apply to the permanent Empty Trash prompt now.
-    func confirmDeleteSelection() {
-        guard pendingEmptyTrashCount != nil else { return }
-        pendingEmptyTrashCount = nil
-        runEmptyTrash()
-    }
-
-    func cancelDeleteSelection() {
-        pendingEmptyTrashCount = nil
     }
 
     private func runEmptyTrash() {
