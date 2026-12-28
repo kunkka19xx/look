@@ -3,5 +3,9 @@
 # attack surface). wayland-rs has no release or master commit on quick-xml
 # >=0.41 yet.
 # Drop these ignores once wayland-rs moves to quick-xml >=0.41.
+#
+# RUSTSEC-2026-0724 (zbus) is fixed in 6.9.0 and backported to 5.19.1, but the
+# advisory lists only >=6.9.0 as patched. Keep zbus 5 at >=5.19.1.
+# Drop this ignore once the advisory lists 5.19.1 or nothing uses zbus 5.
 [advisories]
-ignore = ["RUSTSEC-2026-0194", "RUSTSEC-2026-0195"]
+ignore = ["RUSTSEC-2026-0194", "RUSTSEC-2026-0195", "RUSTSEC-2026-0724"]
