@@ -22,6 +22,17 @@ impl Rgba {
         [self.r, self.g, self.b]
     }
 
+    /// This colour painted on a solid `base`, itself solid.
+    pub fn over(self, base: [f32; 3]) -> Self {
+        let mix = |top: f32, under: f32| top * self.a + under * (1.0 - self.a);
+        Self::new(
+            mix(self.r, base[0]),
+            mix(self.g, base[1]),
+            mix(self.b, base[2]),
+            1.0,
+        )
+    }
+
     pub fn with_alpha(self, a: f32) -> Self {
         Self { a, ..self }
     }

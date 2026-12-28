@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::layer::{self, Layer, ThemeFile};
-use crate::platform::{Appearance, CUSTOM, Platform};
+use crate::platform::{Appearance, CUSTOM, Platform, SURFACE, Surface};
 
 pub const THEME_KEY: &str = "ui_theme";
 pub const HIDDEN_THEMES_KEY: &str = "hidden_themes";
@@ -193,6 +193,8 @@ pub struct ThemeInfo {
     pub id: String,
     pub name: String,
     pub appearance: Appearance,
+    /// So a picker can mark one this system cannot draw.
+    pub surface: Surface,
     pub builtin: bool,
     /// Named in `hidden_themes`. A picker leaves it out unless it is active.
     pub hidden: bool,
@@ -238,6 +240,7 @@ pub fn list(entries: &HashMap<String, String>, platform: Platform, dir: &Path) -
                     }
                 }),
                 appearance: layer.appearance.unwrap_or_default(),
+                surface: layer.surface.unwrap_or(SURFACE),
                 builtin,
                 hidden: hidden.contains(&id),
                 active: id == active,

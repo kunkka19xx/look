@@ -48,6 +48,7 @@ pub struct Resolved {
     pub blur_opacity: f32,
     pub colors: Colors,
     pub syntax: Syntax,
+    pub message: Message,
     pub font: Font,
     pub shape: Shape,
     pub warnings: Vec<String>,
@@ -82,6 +83,16 @@ pub struct Syntax {
     pub number: Rgba,
 }
 
+/// What Look says or asks: the banner and the confirm bar. Each follows the
+/// theme's own colours until the theme names it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Message {
+    pub background: Rgba,
+    pub border: Rgba,
+    pub text: Rgba,
+    pub text_secondary: Rgba,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Font {
     pub family: String,
@@ -112,6 +123,7 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
     let defaults = platform.defaults();
 
     let colors = colors(&layer, defaults, config);
+    let message = message(&layer, &colors);
     let syntax_paint = |slot, fallback| paint_or(&layer, slot, OPAQUE, fallback);
     let [keyword, string, comment, number] = platform::SYNTAX;
     Resolved {
@@ -127,6 +139,7 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
             comment: syntax_paint(Slot::Comment, comment),
             number: syntax_paint(Slot::Number, number),
         },
+        message,
         font: Font {
             family: defaults
                 .fonts
@@ -199,6 +212,25 @@ fn colors(layer: &Layer, defaults: &Defaults, mut config: Config<'_>) -> Colors 
         success,
         warning,
         danger,
+    }
+}
+
+fn message(layer: &Layer, colors: &Colors) -> Message {
+    let own = |slot| layer.paints.get(&slot).copied();
+    let text = own(Slot::MessageText).map(|p| p.or_alpha(colors.text.a));
+    Message {
+        // Solid, so it reads over any content.
+        background: paint_or(
+            layer,
+            Slot::MessageBackground,
+            OPAQUE,
+            colors.control.over(colors.tint.rgb()),
+        ),
+        border: paint_or(layer, Slot::MessageBorder, OPAQUE, colors.border),
+        text_secondary: text.map_or(colors.text_secondary, |text| {
+            Rgba::from_rgb(dimmed(text.rgb(), SECONDARY_DIM), text.a)
+        }),
+        text: text.unwrap_or(colors.text),
     }
 }
 
@@ -333,6 +365,30 @@ mod tests {
         );
         assert_eq!(resolved.colors.text_secondary.a, 0.5);
         assert!((resolved.colors.text_muted.a - 0.5 * MUTED_ALPHA_SCALE).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_message_follows_the_theme_until_the_theme_names_its_colours() {
+        let dir = std::env::temp_dir().join(format!("look-themes-message-{}", std::process::id()));
+        let theme = |contents: &str| {
+            std::fs::create_dir_all(dir.join("mine")).expect("theme dir");
+            std::fs::write(dir.join("mine/theme.toml"), contents).expect("theme file");
+            resolve(&entries(&[(THEME_KEY, "mine")]), Platform::MacOs, &dir)
+        };
+        let plain = theme("[colors]\ntint = \"#00000080\"\ncontrol = \"#ffffff80\"\n");
+        let named = theme("[message]\nbackground = \"#102030\"\ntext = \"#ffffff\"\n");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let half = 128.0 / 255.0;
+        assert_eq!(plain.message.background, Rgba::new(half, half, half, 1.0));
+        assert_eq!(plain.message.text, plain.colors.text);
+        assert_eq!(plain.message.text_secondary, plain.colors.text_secondary);
+
+        assert!(named.warnings.is_empty(), "{:?}", named.warnings);
+        assert_eq!(named.message.background.b, 48.0 / 255.0);
+        assert_eq!(named.message.border, named.colors.border);
+        assert_eq!(named.message.text_secondary.r, SECONDARY_DIM);
+        assert_ne!(named.colors.text, named.message.text);
     }
 
     #[test]

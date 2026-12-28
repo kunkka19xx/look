@@ -394,13 +394,13 @@ Available themes (selected via Settings > Appearance):
 | Liquid      | Liquid Glass surface, translucent fills (macOS 26+) |
 | Custom      | Auto-derived semantic colors from tint              |
 
-Themes are defined in `Themes/` folder:
+Themes come from the core, not from Swift:
 
-- `BuiltinThemeStyle`: Base style with all color tokens
-- `BuiltinThemePreset`: Dropdown selection enum
-- Individual theme files: `CatppuccinTheme.swift`, `TokyoNightTheme.swift`, etc.
+- `core/themes/builtin/*.toml`: the built-in themes. Installed ones are read from `~/.look/themes/<id>/theme.toml`
+- `core/themes`: the format and the rules for deriving colors a theme leaves out, read over FFI
+- `ResolvedTheme`: what the core hands back, every token final
 
-A preset declares its `ThemeAppearance` (`.dark` or `.light`). It pins the NSVisualEffectView appearance, so a preset frosts the same way whether macOS is in Light or Dark mode, and it picks how the opaque command-mode surfaces and the pane scrims are mixed: dark themes darken, light themes lighten. A preset may also declare a `fontName`; presets that do not reset the font to the app default when applied.
+A preset declares its `ThemeAppearance` (`.dark` or `.light`). It pins the NSVisualEffectView appearance, so a preset frosts the same way whether macOS is in Light or Dark mode, and it picks how the opaque command-mode surfaces and the pane scrims are mixed: dark themes darken, light themes lighten. A theme may also name a font, size or shape; what it leaves at the default stays as the user has it.
 
 A preset also declares a `ThemeSurface` (`.classic` or `.liquid`), the second non-token axis alongside `ThemeAppearance`: it selects how surfaces are drawn rather than what colour they are, and scales every themed corner radius through `ThemeStore.surfaceCornerRadius(_:)`. Any new border or `clipShape` on a themed surface must go through that helper, or it desyncs from the fill behind it and draws a stray line across the corners.
 

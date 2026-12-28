@@ -31,6 +31,9 @@ pub(crate) enum Slot {
     String,
     Comment,
     Number,
+    MessageBackground,
+    MessageBorder,
+    MessageText,
 }
 
 impl Slot {
@@ -54,6 +57,11 @@ impl Slot {
         Slot::OnDanger,
     ];
     const SYNTAX: [Slot; 4] = [Slot::Keyword, Slot::String, Slot::Comment, Slot::Number];
+    const MESSAGE: [Slot; 3] = [
+        Slot::MessageBackground,
+        Slot::MessageBorder,
+        Slot::MessageText,
+    ];
 
     fn key(self) -> &'static str {
         match self {
@@ -78,6 +86,9 @@ impl Slot {
             Slot::String => "string",
             Slot::Comment => "comment",
             Slot::Number => "number",
+            Slot::MessageBackground => "background",
+            Slot::MessageBorder => "border",
+            Slot::MessageText => "text",
         }
     }
 }
@@ -144,6 +155,7 @@ const APPEARANCE: &str = "appearance";
 const SURFACE: &str = "surface";
 const COLORS: &str = "colors";
 const SYNTAX: &str = "syntax";
+const MESSAGE: &str = "message";
 const FONT: &str = "font";
 const SHAPE: &str = "shape";
 
@@ -222,6 +234,7 @@ fn read_layer(table: &Table, prefix: &str, warnings: &mut Vec<String>) -> Layer 
             ),
             COLORS => paints(value, &path, &Slot::COLORS, &mut layer, warnings),
             SYNTAX => paints(value, &path, &Slot::SYNTAX, &mut layer, warnings),
+            MESSAGE => paints(value, &path, &Slot::MESSAGE, &mut layer, warnings),
             FONT => section(
                 value,
                 &path,
