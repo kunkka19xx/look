@@ -179,8 +179,6 @@ extension ThemeStore {
         themes.filter { $0.id == current || ($0.isSupported && !$0.hidden) }
     }
 
-    /// Takes the theme's look. What it leaves at the default (Kindle alone names
-    /// a font) stays as the user has it.
     func applyTheme(_ id: String) {
         guard id != ThemeInfo.customID else {
             // Custom owns no palette: clearing the name is what makes the
@@ -189,29 +187,22 @@ extension ThemeStore {
             return
         }
         let theme = plainTheme(id)
-        let base = plainTheme(ThemeInfo.customID)
+        let current = plainTheme(settings.themeName)
+        // A reload moves the picker too, with the user's changes already applied.
+        guard theme.id != current.id else { return }
         var next = settings
         next.themeName = theme.id
-        next.tintRed = theme.colors.tint.r
-        next.tintGreen = theme.colors.tint.g
-        next.tintBlue = theme.colors.tint.b
-        next.tintOpacity = theme.colors.tint.a
-        next.blurMaterial = theme.surface.material
-        next.blurOpacity = theme.blurOpacity
-        next.fontRed = theme.colors.text.r
-        next.fontGreen = theme.colors.text.g
-        next.fontBlue = theme.colors.text.b
-        next.fontOpacity = theme.colors.text.a
-        next.borderRed = theme.colors.border.r
-        next.borderGreen = theme.colors.border.g
-        next.borderBlue = theme.colors.border.b
-        next.borderOpacity = theme.colors.border.a
-        if theme.font.family != base.font.family { next.fontName = theme.font.family }
-        if theme.font.size != base.font.size { next.fontSize = theme.font.size }
-        if theme.shape.radius != base.shape.radius { next.surfaceRadius = theme.shape.radius }
-        if theme.shape.borderWidth != base.shape.borderWidth { next.borderThickness = theme.shape.borderWidth }
-        if theme.shape.gap != base.shape.gap { next.innerGap = theme.shape.gap }
+        next.switchLook(from: current, to: theme, plain: plainTheme(ThemeInfo.customID))
         settings = next
+    }
+
+    /// Custom has nothing to go back to: its values are the user's own.
+    var canResetToTheme: Bool {
+        settings.uiTheme != ThemeInfo.customID && settings.changesLook(of: plainTheme(settings.uiTheme))
+    }
+
+    func resetToTheme() {
+        settings.takeLook(of: plainTheme(settings.uiTheme))
     }
 
     /// The theme the settings name, else the built-in whose look they match: a

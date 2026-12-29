@@ -17,6 +17,11 @@ extension ThemeSettingsView {
                     .onChange(of: settings.uiTheme) { _, newValue in
                         themeStore.applyTheme(newValue)
                     }
+                } trailing: {
+                    if themeStore.canResetToTheme {
+                        Button(Self.resetThemeLabel) { themeStore.resetToTheme() }
+                            .help(Self.resetThemeHelp)
+                    }
                 }
 
                 // Compact has no bar slot and no launchpad, so their rows are split only.
@@ -293,6 +298,8 @@ extension ThemeSettingsView {
 
     private static let launcherSection = "Launcher"
     private static let themeLabel = "Theme"
+    private static let resetThemeLabel = "Reset to theme"
+    private static let resetThemeHelp = "Drop your own colors, blur, font and shape and show the theme as it was made."
     private static let switchGap: CGFloat = 30
     private static let switchLabelGap: CGFloat = 10
     private static let superActionsSwitch = LauncherSwitch(

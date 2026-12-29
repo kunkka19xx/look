@@ -446,7 +446,7 @@ All settings are persisted to `.look/config`:
 
 **UI Theme:**
 
-- `ui_theme` - theme name, the base the individual `ui_*` keys below override. Picking a preset copies its values into those keys and records the name; the name stays as you tune. macOS spells the two-word names in camelCase and matches case-insensitively; linows hyphenates them and matches exactly.
+- `ui_theme` - theme name, the base the individual `ui_*` keys below override. On macOS a key is saved only when it differs from the theme, so the rest follows the theme file, and Reset to theme in Settings drops them all; core never seeds them. On linows picking a preset copies its values into those keys. The name stays as you tune. Two-word names are hyphenated; macOS still reads the old camelCase.
 - Empty or absent means Custom on macOS, where Save Config stores a tweaked theme as its literal values. On linows it means `kanagawa`, and picking Custom writes `custom`. linows defaults are constants in `apps/linows/gpui/src/theme.rs` and are not seeded into the config file.
 
 **Appearance:**
