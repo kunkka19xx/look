@@ -131,6 +131,8 @@ const DECORATIONS_KEY: &str = "christmas_decorations";
 pub const SNOW_AMOUNT_KEY: &str = "christmas_snow";
 /// The hint lines and the author link, on unless the user turned them off.
 const HINTS_KEY: &str = "hints_enabled";
+/// The search bar's magnifying glass, on unless the user turned it off.
+const SEARCH_ICON_KEY: &str = "search_icon";
 /// No fallback: the default text is written in the config file, so
 /// `search_placeholder=` or no line at all shows none.
 const PLACEHOLDER_KEY: &str = "search_placeholder";
@@ -537,6 +539,8 @@ pub struct Theme {
     pub animations: bool,
     /// `hints_enabled`: the hint lines and the author link.
     pub hints: bool,
+    /// `search_icon`: the magnifying glass at the start of the search bar.
+    pub search_icon: bool,
     /// `search_placeholder`: what the empty search field says.
     pub placeholder: SharedString,
     /// `christmas_decorations`: snow, bokeh, Santa and the snowman.
@@ -711,6 +715,7 @@ impl Theme {
             compositor_blur,
             animations: get(ANIMATIONS_KEY) != Some("false"),
             hints: get(HINTS_KEY) != Some("false"),
+            search_icon: get(SEARCH_ICON_KEY) != Some("false"),
             placeholder: get(PLACEHOLDER_KEY).unwrap_or_default().to_string().into(),
             decorations: get(DECORATIONS_KEY) == Some("true"),
             snow_amount: num(SNOW_AMOUNT_KEY, SNOW_AMOUNTS[0] as f32),
@@ -1005,6 +1010,13 @@ mod tests {
         assert!(theme(&[]).hints);
         assert!(theme(&[(HINTS_KEY, "true")]).hints);
         assert!(!theme(&[(HINTS_KEY, "false")]).hints);
+    }
+
+    #[test]
+    fn the_search_icon_stays_on_unless_turned_off() {
+        assert!(theme(&[]).search_icon);
+        assert!(theme(&[(SEARCH_ICON_KEY, "true")]).search_icon);
+        assert!(!theme(&[(SEARCH_ICON_KEY, "false")]).search_icon);
     }
 
     #[test]

@@ -656,6 +656,10 @@ translate_languages=vi,en,ja\n\
 # The hint line along the bottom and the author link. false hides both.\n\
 hints_enabled=true\n\
 \n\
+# The magnifying glass at the start of the search bar. false hides it; the\n\
+# command, assistant and drill-down icons still show.\n\
+search_icon=true\n\
+\n\
 # Search bar placeholder. Empty shows none.\n\
 search_placeholder=Type whatever you want\n\
 \n\
