@@ -28,13 +28,13 @@ enum BannerStyle: Int32 {
 }
 
 extension View {
-    /// The one surface for anything Look says or asks: the theme's own colour,
-    /// opaque so it reads over any content, edged in the tone.
-    func messageSurface(_ theme: ThemeStore, tone: Color) -> some View {
+    /// The one surface for anything Look says or asks.
+    func messageSurface(_ theme: ThemeStore) -> some View {
         let shape = RoundedRectangle(cornerRadius: theme.barRadius, style: .continuous)
+        let colors = theme.activeTheme.message
         return
-            background(theme.commandModePanelColor(), in: shape)
-            .overlay(shape.strokeBorder(tone.opacity(0.85), lineWidth: 1))
+            background(colors.background.color, in: shape)
+            .overlay(shape.strokeBorder(colors.border.color, lineWidth: theme.borderLineWidth()))
             .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
     }
 }
@@ -83,11 +83,11 @@ struct LauncherBannerView: View {
                 .foregroundStyle(message.style.tone(themeStore))
             Text(message.text)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
-                .foregroundStyle(themeStore.fontColor())
+                .foregroundStyle(themeStore.activeTheme.message.text.color)
                 .lineLimit(Self.lineLimit)
 
             if let action = message.action {
-                button(action.title) { onAction(action) }
+                button(action.title, isPrimary: true) { onAction(action) }
             }
             if let copyText = message.copyText {
                 button(copied ? "Copied" : "Copy") {
@@ -102,18 +102,20 @@ struct LauncherBannerView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .messageSurface(themeStore, tone: message.style.tone(themeStore))
+        .messageSurface(themeStore)
     }
 
-    private func button(_ title: String, action: @escaping () -> Void) -> some View {
+    private func button(_ title: String, isPrimary: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .semibold))
-                .foregroundStyle(themeStore.fontColor())
+                .foregroundStyle(
+                    isPrimary ? themeStore.onAccentColor() : themeStore.activeTheme.message.textSecondary.color
+                )
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(
-                    themeStore.controlFillColor(),
+                    isPrimary ? themeStore.accentColor() : themeStore.messageButtonFill(),
                     in: RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous))
         }
         .buttonStyle(.plain)

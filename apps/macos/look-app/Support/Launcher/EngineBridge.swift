@@ -376,6 +376,14 @@ nonisolated
         _ year: Int64, _ month: Int64, _ day: Int64, _ tz: Double
     ) -> UnsafeMutablePointer<CChar>?
 
+@_silgen_name("look_themes_json")
+nonisolated
+    private func look_themes_json(_ entriesJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_theme_resolve_json")
+nonisolated
+    private func look_theme_resolve_json(_ entriesJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
 @_silgen_name("look_message_seconds")
 nonisolated
     private func look_message_seconds(_ tone: Int32, _ hasAction: Bool) -> Double
@@ -866,6 +874,16 @@ final class EngineBridge: @unchecked Sendable {
         guard let ptr else { return nil }
         defer { look_free_cstring(ptr) }
         return try? JSONDecoder().decode(T.self, from: Data(String(cString: ptr).utf8))
+    }
+
+    nonisolated func themes(entries: [String: String]) -> ThemeListing {
+        encode(entries).flatMap { json in Self.decodeOwnedJSON(json.withCString { look_themes_json($0) }) }
+            ?? ThemeListing(themes: [], warnings: [])
+    }
+
+    func resolveTheme(entries: [String: String]) -> ResolvedTheme {
+        encode(entries).flatMap { json in Self.decodeOwnedJSON(json.withCString { look_theme_resolve_json($0) }) }
+            ?? .unavailable
     }
 
     nonisolated static let maxPinnedApps = look_bar_max_pinned()

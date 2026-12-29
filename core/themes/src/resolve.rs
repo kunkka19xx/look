@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::catalog;
-use crate::color::{Paint, Rgba, dimmed, ink_on};
+use crate::color::{Paint, Rgba, dimmed, ink_on, reads_on};
 use crate::layer::{Layer, Slot};
 use crate::platform::{
     self, Appearance, BLUR_OPACITY, Defaults, FONT_SIZE, GAP, GAP_MAX, LINOWS_SURFACE_KEY,
@@ -48,6 +48,7 @@ pub struct Resolved {
     pub blur_opacity: f32,
     pub colors: Colors,
     pub syntax: Syntax,
+    pub message: Message,
     pub font: Font,
     pub shape: Shape,
     pub warnings: Vec<String>,
@@ -82,6 +83,16 @@ pub struct Syntax {
     pub number: Rgba,
 }
 
+/// What Look says or asks: the banner and the confirm bar. Each follows the
+/// theme's own colours until the theme names it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Message {
+    pub background: Rgba,
+    pub border: Rgba,
+    pub text: Rgba,
+    pub text_secondary: Rgba,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Font {
     pub family: String,
@@ -112,6 +123,7 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
     let defaults = platform.defaults();
 
     let colors = colors(&layer, defaults, config);
+    let message = message(&layer, &colors);
     let syntax_paint = |slot, fallback| paint_or(&layer, slot, OPAQUE, fallback);
     let [keyword, string, comment, number] = platform::SYNTAX;
     Resolved {
@@ -127,6 +139,7 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
             comment: syntax_paint(Slot::Comment, comment),
             number: syntax_paint(Slot::Number, number),
         },
+        message,
         font: Font {
             family: defaults
                 .fonts
@@ -199,6 +212,35 @@ fn colors(layer: &Layer, defaults: &Defaults, mut config: Config<'_>) -> Colors 
         success,
         warning,
         danger,
+    }
+}
+
+/// Always readable, whatever the theme says: it carries warnings and what a
+/// confirm is about to do.
+fn message(layer: &Layer, colors: &Colors) -> Message {
+    let own = |slot| layer.paints.get(&slot).copied();
+    let background =
+        paint_or(layer, Slot::MessageBackground, OPAQUE, colors.control).over(colors.tint.rgb());
+    let readable = |color: Rgba, fallback: Rgba| {
+        if reads_on(color, background.rgb()) {
+            color
+        } else {
+            fallback
+        }
+    };
+    let named = own(Slot::MessageText).map(|p| p.or_alpha(colors.text.a));
+    let text = readable(
+        named.unwrap_or(colors.text),
+        ink_on(background.rgb()).with_alpha(OPAQUE),
+    );
+    let secondary = named.map_or(colors.text_secondary, |text| {
+        Rgba::from_rgb(dimmed(text.rgb(), SECONDARY_DIM), text.a)
+    });
+    Message {
+        background,
+        border: paint_or(layer, Slot::MessageBorder, OPAQUE, colors.border),
+        text,
+        text_secondary: readable(secondary, text),
     }
 }
 
@@ -333,6 +375,41 @@ mod tests {
         );
         assert_eq!(resolved.colors.text_secondary.a, 0.5);
         assert!((resolved.colors.text_muted.a - 0.5 * MUTED_ALPHA_SCALE).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_message_follows_the_theme_until_the_theme_names_its_colours() {
+        let dir = std::env::temp_dir().join(format!("look-themes-message-{}", std::process::id()));
+        let theme = |contents: &str| {
+            std::fs::create_dir_all(dir.join("mine")).expect("theme dir");
+            std::fs::write(dir.join("mine/theme.toml"), contents).expect("theme file");
+            resolve(&entries(&[(THEME_KEY, "mine")]), Platform::MacOs, &dir)
+        };
+        let plain = theme("[colors]\ntint = \"#00000080\"\ncontrol = \"#ffffff20\"\n");
+        let named = theme("[message]\nbackground = \"#102030\"\ntext = \"#ffffff\"\n");
+        let hidden = theme("[message]\nbackground = \"#ffffff00\"\ntext = \"#17191f\"\n");
+        let mid_grey = theme("[message]\nbackground = \"#767676\"\ntext = \"#767676ff\"\n");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(reads_on(
+            mid_grey.message.text,
+            mid_grey.message.background.rgb()
+        ));
+        assert_eq!(hidden.message.background.a, 1.0);
+        for text in [hidden.message.text, hidden.message.text_secondary] {
+            assert!(reads_on(text, hidden.message.background.rgb()));
+        }
+
+        let lift = 32.0 / 255.0;
+        assert_eq!(plain.message.background, Rgba::new(lift, lift, lift, 1.0));
+        assert_eq!(plain.message.text, plain.colors.text);
+        assert_eq!(plain.message.text_secondary, plain.colors.text_secondary);
+
+        assert!(named.warnings.is_empty(), "{:?}", named.warnings);
+        assert_eq!(named.message.background.b, 48.0 / 255.0);
+        assert_eq!(named.message.border, named.colors.border);
+        assert_eq!(named.message.text_secondary.r, SECONDARY_DIM);
+        assert_ne!(named.colors.text, named.message.text);
     }
 
     #[test]

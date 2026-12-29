@@ -93,9 +93,10 @@ enum ConfigFileLines {
 
     /// Rewrites `key` in place, or appends it when absent. Later duplicates are
     /// dropped: `keyValues` reads the last one, which would otherwise shadow the
-    /// rewritten line.
+    /// rewritten line. A line break in `value` becomes a space, so one setting
+    /// can never write another.
     static func upsert(_ lines: inout [String], key: String, value: String) {
-        let line = "\(key)\(keyValueSeparator)\(value)"
+        let line = "\(key)\(keyValueSeparator)\(value.split(whereSeparator: \.isNewline).joined(separator: " "))"
         guard let first = lines.firstIndex(where: { assignedKey($0) == key }) else {
             lines.append(line)
             return

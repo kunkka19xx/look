@@ -4,6 +4,33 @@ import Foundation
 import ServiceManagement
 import SwiftUI
 
+/// The settings a theme's derived colours depend on.
+struct LookChannels: Equatable {
+    private static let keys = ["ui_tint", "ui_font", "ui_border"].flatMap { prefix in
+        ["red", "green", "blue", "opacity"].map { "\(prefix)_\($0)" }
+    }
+
+    let themeName: String
+    let surface: LauncherBlurMaterial
+    let blurOpacity: Double
+    let values: [Double]
+
+    init(_ settings: ThemeSettings) {
+        themeName = settings.themeName
+        surface = settings.blurMaterial
+        blurOpacity = settings.blurOpacity
+        values = [
+            settings.tintRed, settings.tintGreen, settings.tintBlue, settings.tintOpacity,
+            settings.fontRed, settings.fontGreen, settings.fontBlue, settings.fontOpacity,
+            settings.borderRed, settings.borderGreen, settings.borderBlue, settings.borderOpacity,
+        ]
+    }
+
+    var entries: [String: String] {
+        Dictionary(uniqueKeysWithValues: zip(Self.keys, values.map { String($0) }))
+    }
+}
+
 final class ThemeStore: ObservableObject {
     // Shared instance so AppDelegate (which hosts ContentView in an
     // AppKit-owned window) and the App scene's `.commands` (zoom, theme)
@@ -17,6 +44,9 @@ final class ThemeStore: ObservableObject {
     @Published var settings: ThemeSettings {
         didSet {
             save()
+            if LookChannels(oldValue) != LookChannels(settings) {
+                resolved = nil
+            }
             if oldValue.layout != settings.layout {
                 sessionLayout = nil
             }
@@ -54,6 +84,39 @@ final class ThemeStore: ObservableObject {
     /// Written on each pin, not on Save Config, so kept outside `settings`.
     @Published private(set) var pinnedAppIDs: [String] = []
     @Published private(set) var barScript = ""
+
+    /// Every theme there is, as of the last config read.
+    @Published private(set) var themes: [ThemeInfo] = []
+    /// Themes without the user's own `ui_*` values, by id. Dropped on each
+    /// config read, so an edited theme file is picked up.
+    private var plainThemes: [String: ResolvedTheme] = [:]
+    /// Nil once a setting it was made from changes.
+    private var resolved: ResolvedTheme?
+
+    func plainTheme(_ id: String) -> ResolvedTheme {
+        if let known = plainThemes[id] { return known }
+        let theme = EngineBridge.shared.resolveTheme(entries: [Self.themeKey: id])
+        plainThemes[id] = theme
+        return theme
+    }
+
+    /// The theme on screen: the chosen one with the settings' own colours over it.
+    var activeTheme: ResolvedTheme {
+        if let resolved { return resolved }
+        var entries = LookChannels(settings).entries
+        entries[Self.themeKey] = detectTheme(for: settings)
+        let theme = EngineBridge.shared.resolveTheme(entries: entries)
+        resolved = theme
+        return theme
+    }
+
+    private static let themeKey = "ui_theme"
+
+    private func reloadThemes(entries: [String: String]) {
+        plainThemes = [:]
+        resolved = nil
+        themes = EngineBridge.shared.themes(entries: entries).themes
+    }
 
     enum AddExtraScanRootError: Error {
         case notDirectory
@@ -166,15 +229,11 @@ final class ThemeStore: ObservableObject {
                             warnings.append("background image not found: \(value)")
                         }
                     }
-                case "ui_theme":
-                    // Only validated here; applyThemeOverridesFromConfigFile applies it.
-                    if !value.isEmpty, BuiltinThemePreset.preset(forThemeName: value) == nil {
-                        warnings.append("theme '\(value)' not found")
-                    }
                 default:
                     break
                 }
             }
+            warnings += EngineBridge.shared.themes(entries: ConfigFileLines.keyValues(raw)).warnings
         }
 
         // Save original values before parsing
@@ -214,8 +273,8 @@ final class ThemeStore: ObservableObject {
 
         _ = applyLaunchAtLoginSetting()
 
-        let resultTheme = detectBuiltinTheme(for: settings)
-        return ConfigReloadResult(loadedTheme: resultTheme.title, warnings: warnings)
+        let loaded = themes.first { $0.id == settings.uiTheme }
+        return ConfigReloadResult(loadedTheme: loaded?.name ?? settings.uiTheme, warnings: warnings)
     }
 
     func saveCurrentConfigToFile() -> Bool {
@@ -508,7 +567,7 @@ final class ThemeStore: ObservableObject {
     }
 
     /// The theme the user chose, kept even once they tune values away from it.
-    /// Dropping it on divergence left `activeAppearanceStyle()` nil, so one
+    /// Dropping it on divergence left no active theme, so one
     /// slider silently re-derived the whole palette. Only Custom clears it.
     private func savedThemeName() -> String {
         settings.themeName
@@ -534,11 +593,10 @@ final class ThemeStore: ObservableObject {
         // Base, not override: the ui_* keys below win. Applied last, it threw
         // away tuned values on every load. Accepted cost: a hand-written
         // `ui_theme` no longer beats ui_* keys already in the file.
-        if let themeValue = ConfigFileLines.keyValues(raw)["ui_theme"],
-            let preset = BuiltinThemePreset.preset(forThemeName: themeValue)
-        {
-            applyBuiltinTheme(preset)
-        }
+        let entries = ConfigFileLines.keyValues(raw)
+        reloadThemes(entries: entries)
+        let chosen = plainTheme(entries[Self.themeKey] ?? "").id
+        if chosen != ThemeInfo.customID { applyTheme(chosen) }
 
         for line in raw.split(whereSeparator: \.isNewline) {
             let stripped = ConfigFileLines.stripComment(String(line)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -749,7 +807,7 @@ final class ThemeStore: ObservableObject {
         applyBarConfig(ConfigFileLines.keyValues(raw))
 
         // Keeps the Settings picker in step when the config file is what changed.
-        settings.uiTheme = detectBuiltinTheme(for: settings)
+        settings.uiTheme = detectTheme(for: settings)
     }
 
     private func applyBarConfig(_ entries: [String: String]) {

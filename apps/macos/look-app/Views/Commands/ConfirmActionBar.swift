@@ -52,10 +52,10 @@ struct ConfirmActionBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(request.title)
                     .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .semibold))
-                    .foregroundStyle(themeStore.fontColor())
+                    .foregroundStyle(themeStore.activeTheme.message.text.color)
                 Text(request.detail)
                     .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
-                    .foregroundStyle(themeStore.mutedTextColor())
+                    .foregroundStyle(themeStore.activeTheme.message.textSecondary.color)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -77,14 +77,14 @@ struct ConfirmActionBar: View {
             } label: {
                 Text("N / No")
                     .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .medium))
-                    .foregroundStyle(themeStore.fontColor())
+                    .foregroundStyle(themeStore.activeTheme.message.text.color)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(themeStore.controlFillColor(), in: buttonShape)
+                    .background(themeStore.messageButtonFill(), in: buttonShape)
             }
             .buttonStyle(.plain)
         }
         .padding(10)
-        .messageSurface(themeStore, tone: themeStore.dangerColor())
+        .messageSurface(themeStore)
     }
 }

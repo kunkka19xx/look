@@ -9,13 +9,13 @@ extension ThemeSettingsView {
 
                 settingRow(Self.themeLabel) {
                     Picker(Self.themeLabel, selection: $settings.uiTheme) {
-                        ForEach(BuiltinThemePreset.options(including: settings.uiTheme)) { preset in
-                            Text(preset.pickerTitle).tag(preset)
+                        ForEach(themeStore.themeOptions(including: settings.uiTheme)) { theme in
+                            Text(theme.pickerTitle).tag(theme.id)
                         }
                     }
                     .settingsMenuPicker()
                     .onChange(of: settings.uiTheme) { _, newValue in
-                        themeStore.applyBuiltinTheme(newValue)
+                        themeStore.applyTheme(newValue)
                     }
                 }
 

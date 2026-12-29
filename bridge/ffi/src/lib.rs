@@ -22,6 +22,7 @@ mod seed_api;
 mod snow_api;
 mod sources_api;
 mod state;
+mod themes_api;
 mod todo_api;
 mod tools_api;
 mod translate_api;
@@ -205,6 +206,26 @@ pub extern "C" fn look_modes_parse_json(argv_json: *const c_char) -> *mut c_char
 pub extern "C" fn look_lunar_date_json(year: i64, month: i64, day: i64, tz: f64) -> *mut c_char {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         lunar_api::look_lunar_date_json_impl(year, month, day, tz)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Every theme a picker lists, `{themes, warnings}`, from the config's key/value
+/// map (JSON object). Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_themes_json(entries_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        themes_api::look_themes_json_impl(entries_json)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// The theme those entries select with every token final, the `ui_*` keys among
+/// them applied. Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_theme_resolve_json(entries_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        themes_api::look_theme_resolve_json_impl(entries_json)
     }))
     .unwrap_or(std::ptr::null_mut())
 }

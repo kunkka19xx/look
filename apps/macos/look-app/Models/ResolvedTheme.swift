@@ -1,0 +1,161 @@
+import AppKit
+import SwiftUI
+
+nonisolated struct ThemeToken: Decodable, Equatable {
+    let r: Double
+    let g: Double
+    let b: Double
+    let a: Double
+
+    var color: Color { Color(red: r, green: g, blue: b, opacity: a) }
+}
+
+/// Surface a theme paints on. Drives the pinned window/blur appearance and the
+/// opaque command-mode colors, neither of which can be derived from the tokens.
+nonisolated enum ThemeAppearance: String, Decodable {
+    case dark
+    case light
+
+    var nsAppearanceName: NSAppearance.Name {
+        switch self {
+        case .dark: return .darkAqua
+        case .light: return .aqua
+        }
+    }
+}
+
+/// `look_themes::Surface`, and the material each one is drawn with here.
+nonisolated enum ThemeSurface: String, Decodable {
+    case highContrast = "high_contrast"
+    case balanced
+    case soft
+    case subtle
+    case glass
+
+    var material: LauncherBlurMaterial {
+        switch self {
+        case .highContrast: return .hudWindow
+        case .balanced: return .menu
+        case .soft: return .sidebar
+        case .subtle: return .underWindowBackground
+        case .glass: return .liquidGlass
+        }
+    }
+}
+
+/// A theme as the core resolved it: every token final.
+nonisolated struct ResolvedTheme: Decodable {
+    struct Colors: Decodable {
+        let tint: ThemeToken
+        let text: ThemeToken
+        let textSecondary: ThemeToken
+        let textMuted: ThemeToken
+        let border: ThemeToken
+        let divider: ThemeToken
+        let panel: ThemeToken
+        let control: ThemeToken
+        let selection: ThemeToken
+        let accent: ThemeToken
+        let onAccent: ThemeToken
+        let success: ThemeToken
+        let warning: ThemeToken
+        let danger: ThemeToken
+        let onSuccess: ThemeToken
+        let onWarning: ThemeToken
+        let onDanger: ThemeToken
+
+        enum CodingKeys: String, CodingKey {
+            case tint, text, border, divider, panel, control, selection, accent, success, warning, danger
+            case textSecondary = "text_secondary"
+            case textMuted = "text_muted"
+            case onAccent = "on_accent"
+            case onSuccess = "on_success"
+            case onWarning = "on_warning"
+            case onDanger = "on_danger"
+        }
+    }
+
+    /// The banner and the confirm bar.
+    struct Message: Decodable {
+        let background: ThemeToken
+        let border: ThemeToken
+        let text: ThemeToken
+        let textSecondary: ThemeToken
+
+        enum CodingKeys: String, CodingKey {
+            case background, border, text
+            case textSecondary = "text_secondary"
+        }
+    }
+
+    struct Font: Decodable {
+        let family: String
+        let size: Double
+    }
+
+    struct Shape: Decodable {
+        let radius: Double
+        let borderWidth: Double
+        let gap: Double
+
+        enum CodingKeys: String, CodingKey {
+            case radius, gap
+            case borderWidth = "border_width"
+        }
+    }
+
+    let id: String
+    let appearance: ThemeAppearance
+    let surface: ThemeSurface
+    let blurOpacity: Double
+    let colors: Colors
+    let message: Message
+    let font: Font
+    let shape: Shape
+
+    enum CodingKeys: String, CodingKey {
+        case id, appearance, surface, colors, message, font, shape
+        case blurOpacity = "blur_opacity"
+    }
+}
+
+/// One theme as the picker lists it.
+nonisolated struct ThemeInfo: Decodable, Identifiable {
+    static let customID = "custom"
+
+    let id: String
+    let name: String
+    let surface: ThemeSurface
+    let builtin: Bool
+    let hidden: Bool
+
+    @MainActor var isSupported: Bool { surface.material.isSupported }
+
+    /// Title in Settings, flagging a theme this OS cannot render.
+    @MainActor var pickerTitle: String {
+        isSupported ? name : "\(name) \(AppConstants.ThemeUI.unsupportedSuffix)"
+    }
+}
+
+nonisolated struct ThemeListing: Decodable {
+    let themes: [ThemeInfo]
+    let warnings: [String]
+}
+
+extension ResolvedTheme {
+    /// Readable, if plain, should the core ever fail to answer.
+    static let unavailable: ResolvedTheme = {
+        let ink = ThemeToken(r: 1, g: 1, b: 1, a: 1)
+        let fill = ThemeToken(r: 0.2, g: 0.2, b: 0.2, a: 1)
+        let settings = ThemeSettings.default
+        return ResolvedTheme(
+            id: ThemeInfo.customID, appearance: .dark, surface: .highContrast, blurOpacity: settings.blurOpacity,
+            colors: Colors(
+                tint: fill, text: ink, textSecondary: ink, textMuted: ink, border: ink, divider: ink, panel: fill,
+                control: fill, selection: fill, accent: ink, onAccent: fill, success: ink, warning: ink, danger: ink,
+                onSuccess: fill, onWarning: fill, onDanger: fill),
+            message: Message(background: fill, border: ink, text: ink, textSecondary: ink),
+            font: Font(family: settings.fontName, size: settings.fontSize),
+            shape: Shape(radius: settings.surfaceRadius, borderWidth: settings.borderThickness, gap: settings.innerGap))
+    }()
+}

@@ -31,6 +31,9 @@ pub(crate) enum Slot {
     String,
     Comment,
     Number,
+    MessageBackground,
+    MessageBorder,
+    MessageText,
 }
 
 impl Slot {
@@ -54,6 +57,11 @@ impl Slot {
         Slot::OnDanger,
     ];
     const SYNTAX: [Slot; 4] = [Slot::Keyword, Slot::String, Slot::Comment, Slot::Number];
+    const MESSAGE: [Slot; 3] = [
+        Slot::MessageBackground,
+        Slot::MessageBorder,
+        Slot::MessageText,
+    ];
 
     fn key(self) -> &'static str {
         match self {
@@ -78,6 +86,9 @@ impl Slot {
             Slot::String => "string",
             Slot::Comment => "comment",
             Slot::Number => "number",
+            Slot::MessageBackground => "background",
+            Slot::MessageBorder => "border",
+            Slot::MessageText => "text",
         }
     }
 }
@@ -144,6 +155,7 @@ const APPEARANCE: &str = "appearance";
 const SURFACE: &str = "surface";
 const COLORS: &str = "colors";
 const SYNTAX: &str = "syntax";
+const MESSAGE: &str = "message";
 const FONT: &str = "font";
 const SHAPE: &str = "shape";
 
@@ -222,6 +234,7 @@ fn read_layer(table: &Table, prefix: &str, warnings: &mut Vec<String>) -> Layer 
             ),
             COLORS => paints(value, &path, &Slot::COLORS, &mut layer, warnings),
             SYNTAX => paints(value, &path, &Slot::SYNTAX, &mut layer, warnings),
+            MESSAGE => paints(value, &path, &Slot::MESSAGE, &mut layer, warnings),
             FONT => section(
                 value,
                 &path,
@@ -317,11 +330,17 @@ fn joined(prefix: &str, key: &str) -> String {
     }
 }
 
+/// A shell saves theme text into the line-based config, where a break would
+/// start a setting of the theme's choosing.
+fn breaks_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+}
+
 fn text(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<String> {
     match value.as_str().map(str::trim) {
-        Some(text) if !text.is_empty() => Some(text.to_string()),
+        Some(text) if !text.is_empty() && !text.contains(breaks_line) => Some(text.to_string()),
         _ => {
-            warnings.push(format!("{path}: expected text"));
+            warnings.push(format!("{path}: expected one line of text"));
             None
         }
     }
@@ -369,6 +388,17 @@ fn non_negative(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_that_would_span_config_lines_is_refused() {
+        for escape in ["\\n", "\\r", "\\u2028"] {
+            let mut warnings = Vec::new();
+            let contents = format!("[font]\nfamily = \"Menlo{escape}ui_theme=x\"\n");
+            let file = parse(&contents, &mut warnings).expect("is TOML");
+            assert_eq!(file.shared.font_family, None, "{escape}");
+            assert_eq!(warnings.len(), 1, "{escape}");
+        }
+    }
 
     #[test]
     fn a_bad_value_is_a_warning_and_the_rest_still_reads() {
