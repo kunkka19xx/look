@@ -58,6 +58,7 @@ struct HighlightedTextView: NSViewRepresentable {
         {
             return
         }
+        let sameText = coordinator.applied?.string == attributed.string
         coordinator.applied = attributed
         coordinator.appliedFont = font
         coordinator.appliedColor = defaultColor
@@ -77,7 +78,7 @@ struct HighlightedTextView: NSViewRepresentable {
         }
         // New content starts at the top; a zoom or theme change keeps the
         // reader's place.
-        if !sameContent {
+        if !sameText {
             text.scroll(NSPoint(x: 0, y: 0))
         }
     }

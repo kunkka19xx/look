@@ -20,7 +20,7 @@ struct AnswerCopyButton: View {
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: CGFloat(themeStore.settings.fontSize - 3)))
-                .foregroundStyle(copied ? Color.green.opacity(0.85) : themeStore.mutedTextColor())
+                .foregroundStyle(copied ? themeStore.successColor() : themeStore.mutedTextColor())
         }
         .buttonStyle(.plain)
         .help(copied ? "Copied" : helpLabel)

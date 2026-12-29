@@ -2668,7 +2668,7 @@ struct LauncherView: View {
         if borderWidth > 0 && (!barFloatsFree || hasSudoWarning) {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(
-                    hasSudoWarning ? Color.orange.opacity(0.95) : themeStore.borderColor(),
+                    hasSudoWarning ? themeStore.warningColor() : themeStore.borderColor(),
                     lineWidth: borderWidth
                 )
         }

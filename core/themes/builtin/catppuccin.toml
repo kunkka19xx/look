@@ -17,10 +17,10 @@ warning = "#fab387"
 danger = "#f38ba8"
 
 [syntax]
-keyword = "#d17dc9"
-string = "#e8a86b"
-comment = "#737873"
-number = "#8cc7d6"
+keyword = "#cba6f7"
+string = "#a6e3a1"
+comment = "#9399b2"
+number = "#fab387"
 
 [macos.surface]
 blur_opacity = 0.94

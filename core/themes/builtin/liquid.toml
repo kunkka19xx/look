@@ -19,7 +19,7 @@ danger = "#ff7585"
 [syntax]
 keyword = "#d17dc9"
 string = "#e8a86b"
-comment = "#737873"
+comment = "#8b95a8"
 number = "#8cc7d6"
 
 [macos.surface]

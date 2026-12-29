@@ -292,24 +292,7 @@ final class ThemeStore: ObservableObject {
         var lines = ConfigFileLines.parse(raw)
 
         ConfigFileLines.upsert(&lines, key: "ui_theme", value: savedThemeName())
-        ConfigFileLines.upsert(&lines, key: "ui_tint_red", value: String(format: "%.2f", settings.tintRed))
-        ConfigFileLines.upsert(&lines, key: "ui_tint_green", value: String(format: "%.2f", settings.tintGreen))
-        ConfigFileLines.upsert(&lines, key: "ui_tint_blue", value: String(format: "%.2f", settings.tintBlue))
-        ConfigFileLines.upsert(&lines, key: "ui_tint_opacity", value: String(format: "%.2f", settings.tintOpacity))
-        ConfigFileLines.upsert(&lines, key: "ui_blur_material", value: settings.blurMaterial.rawValue)
-        ConfigFileLines.upsert(&lines, key: "ui_blur_opacity", value: String(format: "%.2f", settings.blurOpacity))
-        ConfigFileLines.upsert(&lines, key: "ui_font_name", value: settings.fontName)
-        ConfigFileLines.upsert(&lines, key: "ui_font_size", value: String(format: "%.0f", settings.fontSize))
-        ConfigFileLines.upsert(&lines, key: "ui_font_red", value: String(format: "%.2f", settings.fontRed))
-        ConfigFileLines.upsert(&lines, key: "ui_font_green", value: String(format: "%.2f", settings.fontGreen))
-        ConfigFileLines.upsert(&lines, key: "ui_font_blue", value: String(format: "%.2f", settings.fontBlue))
-        ConfigFileLines.upsert(&lines, key: "ui_font_opacity", value: String(format: "%.2f", settings.fontOpacity))
-        ConfigFileLines.upsert(
-            &lines, key: "ui_border_thickness", value: String(format: "%.2f", settings.borderThickness))
-        ConfigFileLines.upsert(&lines, key: "ui_border_red", value: String(format: "%.2f", settings.borderRed))
-        ConfigFileLines.upsert(&lines, key: "ui_border_green", value: String(format: "%.2f", settings.borderGreen))
-        ConfigFileLines.upsert(&lines, key: "ui_border_blue", value: String(format: "%.2f", settings.borderBlue))
-        ConfigFileLines.upsert(&lines, key: "ui_border_opacity", value: String(format: "%.2f", settings.borderOpacity))
+        settings.saveLook(to: &lines, over: plainTheme(settings.themeName))
         ConfigFileLines.upsert(&lines, key: "file_scan_depth", value: String(settings.fileScanDepth))
         ConfigFileLines.upsert(&lines, key: "file_scan_limit", value: String(settings.fileScanLimit))
         ConfigFileLines.upsert(
@@ -364,13 +347,7 @@ final class ThemeStore: ObservableObject {
             &lines, key: "settings_blur_multiplier", value: String(format: "%.2f", settings.settingsBlurMultiplier))
 
         ConfigFileLines.upsert(&lines, key: BarSlot.configKey, value: settings.barSlot.rawValue)
-        ConfigFileLines.upsert(&lines, key: "inner_gap", value: String(format: "%.0f", settings.innerGap))
         ConfigFileLines.upsert(&lines, key: "layout", value: settings.layout.rawValue)
-        ConfigFileLines.upsert(
-            &lines,
-            key: "ui_surface_radius",
-            value: String(format: "%.2f", settings.surfaceRadius)
-        )
 
         // Apple Intelligence / AI features
         ConfigFileLines.upsert(&lines, key: "ai_enabled", value: settings.aiEnabled ? "true" : "false")
@@ -595,8 +572,8 @@ final class ThemeStore: ObservableObject {
         // `ui_theme` no longer beats ui_* keys already in the file.
         let entries = ConfigFileLines.keyValues(raw)
         reloadThemes(entries: entries)
-        let chosen = plainTheme(entries[Self.themeKey] ?? "").id
-        if chosen != ThemeInfo.customID { applyTheme(chosen) }
+        settings.themeName = entries[Self.themeKey] ?? ""
+        settings.takeLook(of: plainTheme(settings.themeName))
 
         for line in raw.split(whereSeparator: \.isNewline) {
             let stripped = ConfigFileLines.stripComment(String(line)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -612,10 +589,6 @@ final class ThemeStore: ObservableObject {
             let value = stripped[stripped.index(after: splitPoint)...].trimmingCharacters(in: .whitespacesAndNewlines)
 
             switch key {
-            case "ui_theme":
-                // Empty is Custom, and must clear a preset the file no longer
-                // names - the ui_* keys below are then the whole theme.
-                settings.themeName = value
             case "ui_tint_red":
                 if let parsed = parseUnitDouble(value) {
                     settings.tintRed = parsed
@@ -641,9 +614,8 @@ final class ThemeStore: ObservableObject {
                     settings.blurOpacity = parsed
                 }
             case "ui_font_name":
-                if !value.isEmpty {
-                    settings.fontName = value
-                }
+                // Empty is the system font.
+                settings.fontName = value
             case "ui_font_size":
                 if let parsed = parsePositiveDouble(value) {
                     settings.fontSize = parsed
@@ -665,7 +637,8 @@ final class ThemeStore: ObservableObject {
                     settings.fontOpacity = parsed
                 }
             case "ui_border_thickness":
-                if let parsed = parsePositiveDouble(value) {
+                // 0 is no border.
+                if let parsed = Double(value), parsed >= 0 {
                     settings.borderThickness = parsed
                 }
             case "ui_border_red":
@@ -1079,28 +1052,11 @@ final class ThemeStore: ObservableObject {
         skip_dir_names=node_modules,target,build,dist,library,applications,old firefox data,deriveddata,pods,vendor,out,coverage,tmp,cache,venv
 
         # UI theme
-        # Preset: catppuccin, tokyoNight, rosePine, gruvbox, dracula, kanagawa, kindle,
-        # liquid (liquid needs macOS 26; it falls back to the classic surface below that).
-        # A preset supplies base values; the ui_* keys below override it. The name stays
-        # recorded as you tune, until you pick Custom. Empty = only the keys below.
+        # A built-in (catppuccin, tokyo-night, rose-pine, gruvbox, dracula, kanagawa,
+        # kindle, or liquid on macOS 26) or one from ~/.look/themes. Empty = Custom.
+        # The look comes from the theme. Settings writes a ui_* key here only for
+        # what you change over it.
         ui_theme=
-        ui_tint_red=0.08
-        ui_tint_green=0.10
-        ui_tint_blue=0.12
-        ui_tint_opacity=0.55
-        ui_blur_material=hudWindow
-        ui_blur_opacity=0.95
-        ui_font_name=SF Pro Text
-        ui_font_size=14
-        ui_font_red=0.96
-        ui_font_green=0.96
-        ui_font_blue=0.98
-        ui_font_opacity=0.96
-        ui_border_thickness=1.0
-        ui_border_red=1.0
-        ui_border_green=1.0
-        ui_border_blue=1.0
-        ui_border_opacity=0.12
 
         # Right end of the search bar: running, pinned, todo, script, none
         bar_slot=running
@@ -1109,10 +1065,6 @@ final class ThemeStore: ObservableObject {
         # With bar_slot=script: a command, or the path of a script, whose first
         # output line the bar shows
         bar_script=
-
-        # Inner gap (points, 0-24) between the three home panes; 0 = classic flat layout
-        inner_gap=7
-        ui_surface_radius=1.50
 
         # Window layout: split (results + preview) or compact (smaller, results only)
         layout=split

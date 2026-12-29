@@ -1,17 +1,18 @@
 import AppKit
 import SwiftUI
 
-nonisolated struct ThemeToken: Decodable, Equatable {
+nonisolated struct ThemeToken: Decodable, Hashable {
     let r: Double
     let g: Double
     let b: Double
     let a: Double
 
     var color: Color { Color(red: r, green: g, blue: b, opacity: a) }
+    var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
 }
 
 /// Surface a theme paints on. Drives the pinned window/blur appearance and the
-/// opaque command-mode colors, neither of which can be derived from the tokens.
+/// pane scrims, neither of which can be derived from the tokens.
 nonisolated enum ThemeAppearance: String, Decodable {
     case dark
     case light
@@ -75,6 +76,19 @@ nonisolated struct ResolvedTheme: Decodable {
         }
     }
 
+    struct Syntax: Decodable, Hashable {
+        let keyword: ThemeToken
+        let string: ThemeToken
+        let comment: ThemeToken
+        let number: ThemeToken
+    }
+
+    /// The solid surfaces of the command screens.
+    struct Command: Decodable {
+        let background: ThemeToken
+        let panel: ThemeToken
+    }
+
     /// The banner and the confirm bar.
     struct Message: Decodable {
         let background: ThemeToken
@@ -109,12 +123,14 @@ nonisolated struct ResolvedTheme: Decodable {
     let surface: ThemeSurface
     let blurOpacity: Double
     let colors: Colors
+    let syntax: Syntax
     let message: Message
+    let command: Command
     let font: Font
     let shape: Shape
 
     enum CodingKeys: String, CodingKey {
-        case id, appearance, surface, colors, message, font, shape
+        case id, appearance, surface, colors, syntax, message, command, font, shape
         case blurOpacity = "blur_opacity"
     }
 }
@@ -154,7 +170,9 @@ extension ResolvedTheme {
                 tint: fill, text: ink, textSecondary: ink, textMuted: ink, border: ink, divider: ink, panel: fill,
                 control: fill, selection: fill, accent: ink, onAccent: fill, success: ink, warning: ink, danger: ink,
                 onSuccess: fill, onWarning: fill, onDanger: fill),
+            syntax: Syntax(keyword: ink, string: ink, comment: ink, number: ink),
             message: Message(background: fill, border: ink, text: ink, textSecondary: ink),
+            command: Command(background: fill, panel: fill),
             font: Font(family: settings.fontName, size: settings.fontSize),
             shape: Shape(radius: settings.surfaceRadius, borderWidth: settings.borderThickness, gap: settings.innerGap))
     }()

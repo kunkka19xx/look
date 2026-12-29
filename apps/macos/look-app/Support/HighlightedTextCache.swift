@@ -19,10 +19,10 @@ nonisolated enum HighlightedTextCache {
         return c
     }()
 
-    static func key(path: String, mtime: Date, size: Int64) -> String {
+    static func key(path: String, mtime: Date, size: Int64, syntax: ResolvedTheme.Syntax) -> String {
         // Use full sub-second precision; truncating to Int seconds
         // collides on rapid save/resave + same byte size.
-        "\(path)|\(mtime.timeIntervalSince1970)|\(size)"
+        "\(path)|\(mtime.timeIntervalSince1970)|\(size)|\(syntax.hashValue)"
     }
 
     static func get(_ key: String) -> NSAttributedString? {
