@@ -617,9 +617,8 @@ final class ThemeStore: ObservableObject {
                     settings.blurOpacity = parsed
                 }
             case "ui_font_name":
-                if !value.isEmpty {
-                    settings.fontName = value
-                }
+                // Empty is the system font.
+                settings.fontName = value
             case "ui_font_size":
                 if let parsed = parsePositiveDouble(value) {
                     settings.fontSize = parsed
@@ -641,7 +640,8 @@ final class ThemeStore: ObservableObject {
                     settings.fontOpacity = parsed
                 }
             case "ui_border_thickness":
-                if let parsed = parsePositiveDouble(value) {
+                // 0 is no border.
+                if let parsed = Double(value), parsed >= 0 {
                     settings.borderThickness = parsed
                 }
             case "ui_border_red":

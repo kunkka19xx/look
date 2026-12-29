@@ -33,6 +33,7 @@ struct TextFilePreview: View {
     }
 
     @State private var content: NSAttributedString = TextFilePreview.empty
+    @State private var contentPath: String?
 
     private var displayFont: NSFont {
         themeStore.monoNSFont(size: CGFloat(themeStore.settings.fontSize - 2))
@@ -61,10 +62,12 @@ struct TextFilePreview: View {
                 )
             {
                 content = cached
+                contentPath = p
                 return
             }
 
-            content = Self.empty
+            // A recolor keeps the old text up, so the reader's place survives.
+            if contentPath != p { content = Self.empty }
             try? await Task.sleep(nanoseconds: 150_000_000)
             if Task.isCancelled { return }
 
@@ -84,6 +87,7 @@ struct TextFilePreview: View {
             }.value
             if Task.isCancelled { return }
             content = result.attr
+            contentPath = p
             if let keyStr = result.key {
                 HighlightedTextCache.set(keyStr, result.attr)
             }

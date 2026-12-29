@@ -175,7 +175,9 @@ extension ThemeStore {
     }
 
     func resetToTheme() {
-        settings.takeLook(of: plainTheme(settings.uiTheme))
+        let theme = plainTheme(settings.uiTheme)
+        settings.themeName = theme.id
+        settings.takeLook(of: theme)
     }
 
     /// The theme the settings name, else the built-in whose look they match: a
