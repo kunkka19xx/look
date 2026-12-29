@@ -2737,6 +2737,7 @@ impl Launcher {
     /// the screen on click. Hidden when today has no tasks.
     fn footer(&self, hint: SharedString, th: &Theme, cx: &mut Context<Self>) -> Div {
         let base = div()
+            .min_w_0()
             .px(px(theme::ROW_PADDING_X))
             .pt(px(theme::HINT_INSET))
             .pb(px(theme::HINT_INSET_BOTTOM))
@@ -2747,7 +2748,7 @@ impl Launcher {
             (done, total, open.to_vec())
         };
         if !home_context || total == 0 {
-            return base.child(muted_text(hint, th));
+            return base.child(muted_text(hint, th).truncate().min_w_0());
         }
         let lead = hint.rfind(HINT_SEP).map_or(hint.as_ref(), |at| &hint[..at]);
         let bubble = (self.todo_hovered && !open.is_empty()).then(|| {
@@ -2789,9 +2790,11 @@ impl Launcher {
         let widget = div()
             .id("todo-hint")
             .relative()
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(TODO_HINT_GAP))
+            .whitespace_nowrap()
             .text_size(px(th.font_size - 1.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(th.accent)
@@ -2811,11 +2814,13 @@ impl Launcher {
             .children(bubble);
         base.flex()
             .items_center()
-            // The separator's trailing space otherwise wraps to a phantom
-            // second line, making the hint taller and centring Todo lower.
+            // Truncate rather than wrap: the separator's trailing space would
+            // otherwise wrap to a phantom second line, and a large font or
+            // long rebound key would push Todo past the card or over copyright.
             .child(
                 muted_text(format!("{lead}{HINT_SEP}"), th)
-                    .whitespace_nowrap()
+                    .truncate()
+                    .min_w_0()
                     .pr(px(TODO_HINT_SEP_PAD_RIGHT)),
             )
             .child(widget)
@@ -3933,6 +3938,8 @@ fn hint_line_height(th: &Theme) -> f32 {
 fn copyright(th: &Theme, cx: &mut Context<Launcher>) -> Stateful<Div> {
     div()
         .id("copyright")
+        .flex_shrink_0()
+        .whitespace_nowrap()
         .text_size(px(COPYRIGHT_SIZE))
         .text_color(th.text_muted)
         .opacity(COPYRIGHT_OPACITY)
