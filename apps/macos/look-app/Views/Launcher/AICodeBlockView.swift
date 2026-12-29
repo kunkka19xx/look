@@ -17,7 +17,7 @@ struct AICodeBlockView: View {
     private var highlighted: AttributedString {
         guard let language else { return AttributedString(code) }
         return AttributedString(
-            SyntaxHighlighter.highlight(code, language: .from(token: language)))
+            SyntaxHighlighter.highlight(code, language: .from(token: language), colors: themeStore.activeTheme.syntax))
     }
 
     private var codeText: some View {
@@ -69,7 +69,7 @@ struct AICodeBlockView: View {
                 // Scaled with the panel material: a flat darkening plate at full
                 // weight muddies Liquid Glass (see ThemeStore.surfaceFill).
                 .background(
-                    Color.black.opacity(themeStore.surfaceOpacity(0.18)),
+                    themeStore.scrimColor(opacity: themeStore.surfaceOpacity(0.18)),
                     in: RoundedRectangle(cornerRadius: themeStore.controlRadius, style: .continuous))
 
             AnswerCopyButton(text: code, themeStore: themeStore, helpLabel: "Copy code")

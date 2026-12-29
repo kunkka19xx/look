@@ -27,6 +27,11 @@ struct TextFilePreview: View {
         }
     }
 
+    private struct Shown: Hashable {
+        let path: String
+        let syntax: ResolvedTheme.Syntax
+    }
+
     @State private var content: NSAttributedString = TextFilePreview.empty
 
     private var displayFont: NSFont {
@@ -44,14 +49,15 @@ struct TextFilePreview: View {
             themeStore.controlFillColor(),
             in: RoundedRectangle(cornerRadius: themeStore.controlRadius, style: .continuous)
         )
-        .task(id: path) {
+        .task(id: Shown(path: path, syntax: themeStore.activeTheme.syntax)) {
             let p = path
+            let syntax = themeStore.activeTheme.syntax
             // Cache hit → paint immediately, no debounce / no I/O.
             if let attrs = try? FileManager.default.attributesOfItem(atPath: p),
                 let mtime = attrs[.modificationDate] as? Date,
                 let size = attrs[.size] as? Int64,
                 let cached = HighlightedTextCache.get(
-                    HighlightedTextCache.key(path: p, mtime: mtime, size: size)
+                    HighlightedTextCache.key(path: p, mtime: mtime, size: size, syntax: syntax)
                 )
             {
                 content = cached
@@ -66,13 +72,13 @@ struct TextFilePreview: View {
                 guard let text = QuickLookPreviewService.head(ofFile: p) else {
                     return HighlightResult(Self.empty, nil)
                 }
-                let highlighted = SyntaxHighlighter.highlight(text, path: p)
+                let highlighted = SyntaxHighlighter.highlight(text, path: p, colors: syntax)
                 let attrs = try? FileManager.default.attributesOfItem(atPath: p)
                 let mtime = attrs?[.modificationDate] as? Date
                 let size = attrs?[.size] as? Int64
                 let keyStr: String? =
                     (mtime != nil && size != nil)
-                    ? HighlightedTextCache.key(path: p, mtime: mtime!, size: size!)
+                    ? HighlightedTextCache.key(path: p, mtime: mtime!, size: size!, syntax: syntax)
                     : nil
                 return HighlightResult(highlighted, keyStr)
             }.value

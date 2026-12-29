@@ -53,7 +53,7 @@ struct OllamaHostField: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Color.green.opacity(0.8))
+                                    .foregroundStyle(themeStore.successColor())
                                 Text(suggestion)
                                 Spacer(minLength: 0)
                             }

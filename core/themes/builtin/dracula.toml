@@ -17,10 +17,10 @@ warning = "#fab387"
 danger = "#f38ba8"
 
 [syntax]
-keyword = "#d17dc9"
-string = "#e8a86b"
-comment = "#737873"
-number = "#8cc7d6"
+keyword = "#ff79c6"
+string = "#f1fa8c"
+comment = "#7282b4"
+number = "#bd93f9"
 
 [macos.surface]
 style = "balanced"

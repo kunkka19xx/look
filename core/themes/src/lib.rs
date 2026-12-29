@@ -13,4 +13,6 @@ pub use catalog::{
 };
 pub use color::Rgba;
 pub use platform::{Appearance, CUSTOM, Platform, Surface};
-pub use resolve::{Colors, Font, Message, Resolved, Shape, Syntax, default_theme, resolve};
+pub use resolve::{
+    Colors, Command, Font, Message, Resolved, Shape, Syntax, default_theme, resolve,
+};

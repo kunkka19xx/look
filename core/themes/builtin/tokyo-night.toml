@@ -17,10 +17,10 @@ warning = "#fab387"
 danger = "#f38ba8"
 
 [syntax]
-keyword = "#d17dc9"
-string = "#e8a86b"
-comment = "#737873"
-number = "#8cc7d6"
+keyword = "#bb9af7"
+string = "#9ece6a"
+comment = "#737aa2"
+number = "#ff9e64"
 
 [macos.colors]
 tint = "#0d142994"

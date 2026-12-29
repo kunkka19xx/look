@@ -49,6 +49,7 @@ pub struct Resolved {
     pub colors: Colors,
     pub syntax: Syntax,
     pub message: Message,
+    pub command: Command,
     pub font: Font,
     pub shape: Shape,
     pub warnings: Vec<String>,
@@ -81,6 +82,14 @@ pub struct Syntax {
     pub string: Rgba,
     pub comment: Rgba,
     pub number: Rgba,
+}
+
+/// The solid surfaces of the command screens, which cover the window's blur.
+#[derive(Clone, Debug, Serialize)]
+pub struct Command {
+    pub background: Rgba,
+    /// A card on that background.
+    pub panel: Rgba,
 }
 
 /// What Look says or asks: the banner and the confirm bar. Each follows the
@@ -132,7 +141,6 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
         appearance: layer.appearance.unwrap_or_default(),
         surface: layer.surface.unwrap_or(SURFACE),
         blur_opacity: layer.blur_opacity.unwrap_or(BLUR_OPACITY),
-        colors,
         syntax: Syntax {
             keyword: syntax_paint(Slot::Keyword, keyword),
             string: syntax_paint(Slot::String, string),
@@ -140,6 +148,11 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
             number: syntax_paint(Slot::Number, number),
         },
         message,
+        command: Command {
+            background: colors.control.over(colors.tint.rgb()),
+            panel: colors.tint.with_alpha(OPAQUE),
+        },
+        colors,
         font: Font {
             family: defaults
                 .fonts
@@ -402,6 +415,8 @@ mod tests {
 
         let lift = 32.0 / 255.0;
         assert_eq!(plain.message.background, Rgba::new(lift, lift, lift, 1.0));
+        assert_eq!(plain.command.background, plain.message.background);
+        assert_eq!(plain.command.panel, Rgba::new(0.0, 0.0, 0.0, 1.0));
         assert_eq!(plain.message.text, plain.colors.text);
         assert_eq!(plain.message.text_secondary, plain.colors.text_secondary);
 

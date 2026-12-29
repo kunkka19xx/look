@@ -3,16 +3,6 @@ import SwiftUI
 extension ThemeStore {
     /// Bases for the opaque command-mode surfaces. Dark adds the tint to a
     /// near-black base; on paper that would clip past white, so light mixes.
-    private enum CommandSurface {
-        static let darkBackgroundBase = 0.18
-        static let darkBackgroundBlueBase = 0.20
-        static let darkPanelBase = 0.13
-        static let darkPanelBlueBase = 0.15
-        static let lightBackgroundBase = 0.94
-        static let lightPanelBase = 0.87
-        static let tintWeight = 0.25
-    }
-
     // MARK: - Appearance Tokens
 
     func fontColor(opacityMultiplier: Double = 1.0) -> Color {
@@ -81,27 +71,10 @@ extension ThemeStore {
 
     private static let messageButtonOpacity = 0.12
 
-    // Command-mode panels render against an opaque backdrop (no
-    // visualEffect blur, no bg image) so we need solid theme-derived
-    // colors. Both the outer backdrop and the inner card colors share
-    // the same tint contribution so they read as one continuous surface
-    // - the card is just a few points darker, like a subtle recess.
+    /// Command screens are solid: they cover the window's blur.
+    func commandModeBackgroundColor() -> Color { activeTheme.command.background.color }
 
-    func commandModeBackgroundColor() -> Color {
-        commandSurfaceColor(
-            darkBase: CommandSurface.darkBackgroundBase,
-            darkBlueBase: CommandSurface.darkBackgroundBlueBase,
-            lightBase: CommandSurface.lightBackgroundBase
-        )
-    }
-
-    func commandModePanelColor() -> Color {
-        commandSurfaceColor(
-            darkBase: CommandSurface.darkPanelBase,
-            darkBlueBase: CommandSurface.darkPanelBlueBase,
-            lightBase: CommandSurface.lightPanelBase
-        )
-    }
+    func commandModePanelColor() -> Color { activeTheme.command.panel.color }
 
     /// Wash that seats a pane on the backdrop: darkens on dark, lightens on paper.
     func scrimColor(opacity: Double) -> Color {
@@ -223,30 +196,5 @@ extension ThemeStore {
         return settings.blurMaterial == theme.surface.material
             && abs(settings.blurOpacity - theme.blurOpacity) <= tolerance
             && zip(own, look.values).allSatisfy { abs($0 - $1) <= tolerance }
-    }
-
-    private func commandSurfaceColor(darkBase: Double, darkBlueBase: Double, lightBase: Double) -> Color {
-        switch themeAppearance() {
-        case .dark:
-            return Color(
-                .sRGB,
-                red: darkBase + settings.tintRed * CommandSurface.tintWeight,
-                green: darkBase + settings.tintGreen * CommandSurface.tintWeight,
-                blue: darkBlueBase + settings.tintBlue * CommandSurface.tintWeight,
-                opacity: 1.0
-            )
-        case .light:
-            return Color(
-                .sRGB,
-                red: mixedWithTint(lightBase, settings.tintRed),
-                green: mixedWithTint(lightBase, settings.tintGreen),
-                blue: mixedWithTint(lightBase, settings.tintBlue),
-                opacity: 1.0
-            )
-        }
-    }
-
-    private func mixedWithTint(_ base: Double, _ tint: Double) -> Double {
-        base * (1 - CommandSurface.tintWeight) + tint * CommandSurface.tintWeight
     }
 }

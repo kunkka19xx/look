@@ -400,7 +400,7 @@ Themes come from the core, not from Swift:
 - `core/themes`: the format and the rules for deriving colors a theme leaves out, read over FFI
 - `ResolvedTheme`: what the core hands back, every token final
 
-A preset declares its `ThemeAppearance` (`.dark` or `.light`). It pins the NSVisualEffectView appearance, so a preset frosts the same way whether macOS is in Light or Dark mode, and it picks how the opaque command-mode surfaces and the pane scrims are mixed: dark themes darken, light themes lighten. A theme may also name a font, size or shape; what it leaves at the default stays as the user has it.
+A preset declares its `ThemeAppearance` (`.dark` or `.light`). It pins the NSVisualEffectView appearance, so a preset frosts the same way whether macOS is in Light or Dark mode, and it picks how the pane scrims are mixed: dark themes darken, light themes lighten. The solid command screens come from the core (`command`): the tint with `control` over it, and cards in the plain tint. A theme may also name a font, size or shape; what it leaves at the default stays as the user has it.
 
 A preset also declares a `ThemeSurface` (`.classic` or `.liquid`), the second non-token axis alongside `ThemeAppearance`: it selects how surfaces are drawn rather than what colour they are, and scales every themed corner radius through `ThemeStore.surfaceCornerRadius(_:)`. Any new border or `clipShape` on a themed surface must go through that helper, or it desyncs from the fill behind it and draws a stray line across the corners.
 

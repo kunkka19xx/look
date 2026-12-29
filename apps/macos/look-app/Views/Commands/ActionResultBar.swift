@@ -13,7 +13,7 @@ struct ActionResultBar: View {
         HStack(spacing: 12) {
             Image(systemName: canUndo ? "checkmark.circle.fill" : "info.circle")
                 .font(.system(size: CGFloat(themeStore.settings.fontSize + 2)))
-                .foregroundStyle(canUndo ? Color.green.opacity(0.85) : themeStore.mutedTextColor())
+                .foregroundStyle(canUndo ? themeStore.successColor() : themeStore.mutedTextColor())
             Text(message)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .medium))
                 .foregroundStyle(themeStore.fontColor())
