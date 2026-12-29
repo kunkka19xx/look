@@ -229,7 +229,10 @@ fn message(layer: &Layer, colors: &Colors) -> Message {
         }
     };
     let named = own(Slot::MessageText).map(|p| p.or_alpha(colors.text.a));
-    let text = readable(named.unwrap_or(colors.text), ink_on(background.rgb()));
+    let text = readable(
+        named.unwrap_or(colors.text),
+        ink_on(background.rgb()).with_alpha(OPAQUE),
+    );
     let secondary = named.map_or(colors.text_secondary, |text| {
         Rgba::from_rgb(dimmed(text.rgb(), SECONDARY_DIM), text.a)
     });
@@ -385,8 +388,13 @@ mod tests {
         let plain = theme("[colors]\ntint = \"#00000080\"\ncontrol = \"#ffffff20\"\n");
         let named = theme("[message]\nbackground = \"#102030\"\ntext = \"#ffffff\"\n");
         let hidden = theme("[message]\nbackground = \"#ffffff00\"\ntext = \"#17191f\"\n");
+        let mid_grey = theme("[message]\nbackground = \"#767676\"\ntext = \"#767676ff\"\n");
         let _ = std::fs::remove_dir_all(&dir);
 
+        assert!(reads_on(
+            mid_grey.message.text,
+            mid_grey.message.background.rgb()
+        ));
         assert_eq!(hidden.message.background.a, 1.0);
         for text in [hidden.message.text, hidden.message.text_secondary] {
             assert!(reads_on(text, hidden.message.background.rgb()));
