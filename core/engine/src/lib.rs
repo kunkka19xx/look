@@ -89,7 +89,6 @@ struct IndexedCandidate {
     keywords_search: Option<String>,
 }
 
-#[derive(Default)]
 pub struct QueryEngine {
     candidates: Vec<IndexedCandidate>,
     search_aliases: HashMap<String, Vec<String>>,
@@ -105,6 +104,21 @@ pub struct QueryEngine {
     /// Block id for each word that scopes a search, keyed by every single-word
     /// name or alias of a block that declared `scope`.
     scope_blocks: HashMap<String, String>,
+    /// Whether Han titles are indexed and matched by pinyin.
+    pinyin_search_enabled: bool,
+}
+
+impl Default for QueryEngine {
+    fn default() -> Self {
+        Self {
+            candidates: Vec::new(),
+            search_aliases: HashMap::new(),
+            source_biases: HashMap::new(),
+            arg_rows: HashMap::new(),
+            scope_blocks: HashMap::new(),
+            pinyin_search_enabled: true,
+        }
+    }
 }
 
 impl QueryEngine {
@@ -120,9 +134,10 @@ impl QueryEngine {
             .map(|block| (block.id.as_str(), block.name.as_str()))
             .collect();
         // Build an in-memory search index up front (hot path reads only).
+        let pinyin_search_enabled = config.pinyin_search_enabled;
         let candidates: Vec<IndexedCandidate> = candidates
             .into_iter()
-            .map(|candidate| IndexedCandidate::new(candidate, &block_names))
+            .map(|candidate| IndexedCandidate::new(candidate, &block_names, pinyin_search_enabled))
             .collect();
         let mut search_aliases = config.search_aliases.clone();
         // A block's `aliases` are extra words that should find its rows. They
@@ -174,6 +189,7 @@ impl QueryEngine {
             source_biases,
             arg_rows,
             scope_blocks,
+            pinyin_search_enabled,
         }
     }
 
@@ -469,10 +485,16 @@ impl QueryEngine {
 }
 
 impl IndexedCandidate {
-    fn new(candidate: Candidate, block_names: &HashMap<&str, &str>) -> Self {
+    fn new(
+        candidate: Candidate,
+        block_names: &HashMap<&str, &str>,
+        pinyin_search_enabled: bool,
+    ) -> Self {
         // Normalize once; reuse for fuzzy/contains/path scoring.
         let title_search = normalize_for_search(&candidate.title);
-        let title_pinyin = PinyinTitle::from_text(&title_search);
+        let title_pinyin = pinyin_search_enabled
+            .then(|| PinyinTitle::from_text(&title_search))
+            .flatten();
         let subtitle_search = candidate
             .subtitle
             .as_ref()

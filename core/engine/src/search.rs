@@ -355,7 +355,10 @@ impl QueryEngine {
         let prepared_query = prepare_query(normalized_query);
         // Pinyin matching is only for pure ASCII-letter queries; anything with
         // Han, digits, regex or path characters stays out of this path.
-        let pinyin_query = prepare_pinyin_query(normalized_query);
+        let pinyin_query = self
+            .pinyin_search_enabled
+            .then(|| prepare_pinyin_query(normalized_query))
+            .flatten();
         let mut top = BinaryHeap::new();
         let has_path_hint = normalized_query.contains('/');
         // Query-level flag reused across all candidates in this search pass.
@@ -866,6 +869,38 @@ mod tests {
             .map(|(candidate, _)| candidate.id.to_string())
             .collect();
         assert!(ids.contains(&"app:tengxun".to_string()), "{ids:?}");
+    }
+
+    #[test]
+    fn pinyin_search_enabled_false_disables_pinyin_but_keeps_han_matches() {
+        let mut config = crate::RuntimeConfig::default();
+        config.pinyin_search_enabled = false;
+        let disabled_engine = QueryEngine::new_with_config(
+            vec![
+                Candidate::new("app:a", CandidateKind::App, "微信", "/apps/a"),
+                Candidate::new("app:b", CandidateKind::App, "腾讯会议", "/apps/b"),
+            ],
+            &config,
+        );
+        for query in ["weixin", "wx", "txhy"] {
+            assert!(
+                disabled_engine.search_scored(query, 10).is_empty(),
+                "pinyin query {query} should not match when pinyin_search_enabled=false"
+            );
+        }
+        assert!(
+            disabled_engine
+                .candidates
+                .iter()
+                .all(|c| c.title_pinyin.is_none()),
+            "pinyin index should not be computed when pinyin_search_enabled=false"
+        );
+        for query in ["微信", "信", "腾讯"] {
+            assert!(
+                !disabled_engine.search_scored(query, 10).is_empty(),
+                "Han query {query} should still match when pinyin_search_enabled=false"
+            );
+        }
     }
 
     #[test]
