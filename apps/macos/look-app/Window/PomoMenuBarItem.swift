@@ -24,17 +24,15 @@ final class PomoMenuBarItem {
     // observer - repeat ticks compound into N refreshes per second and
     // the SF Symbol re-rasterization saturates the main thread.
     private var refreshScheduled = false
-    private var timerImage: NSImage?
 
     func install() {
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let image = NSImage(systemSymbolName: "timer", accessibilityDescription: "Pomodoro")
         image?.isTemplate = true
-        timerImage = image
-        item.button?.image = nil
+        item.button?.image = image
         item.button?.imagePosition = .imageLeft
-        item.button?.title = ""
+        item.isVisible = false
         item.button?.target = self
         item.button?.action = #selector(handleClick)
         statusItem = item
@@ -75,7 +73,7 @@ final class PomoMenuBarItem {
     }
 
     private func showPopoverMessage(title: String, subtitle: String?) {
-        guard let button = statusItem?.button else { return }
+        guard let statusItem, statusItem.isVisible, let button = statusItem.button else { return }
         let popover = ensurePopover()
         let host = NSHostingController(rootView: PomoMenuBarMessageView(title: title, subtitle: subtitle))
         host.view.frame = NSRect(x: 0, y: 0, width: 260, height: subtitle == nil ? 50 : 70)
@@ -108,20 +106,20 @@ final class PomoMenuBarItem {
     private func refresh() {
         refreshScheduled = false
         let state = PomoSharedState.shared
-        guard let button = statusItem?.button else { return }
+        guard let statusItem else { return }
 
         // Reading inside withObservationTracking re-fires onChange when
         // any read property next mutates. onChange fires at most once per
         // installed tracker, so we install exactly one per refresh and
         // gate re-entry through `refreshScheduled` to keep the count flat.
         withObservationTracking {
-            if state.activeIndex != nil {
-                button.title = " " + PomoCommand.formattedRemaining(state.secondsLeft)
-                if button.image !== timerImage { button.image = timerImage }
+            let isActive = state.activeIndex != nil
+            if isActive {
+                statusItem.button?.title = " " + PomoCommand.formattedRemaining(state.secondsLeft)
             } else {
-                button.title = ""
-                if button.image != nil { button.image = nil }
+                popover?.performClose(nil)
             }
+            if statusItem.isVisible != isActive { statusItem.isVisible = isActive }
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.scheduleRefresh() }
         }
