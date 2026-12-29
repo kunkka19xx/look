@@ -68,6 +68,15 @@ final class ConfigFileLinesTests: XCTestCase {
         XCTAssertEqual(ConfigFileLines.render(lines), "layout=split\n")
     }
 
+    func testUpsertKeepsAValueWithLineBreaksOnOneLine() {
+        var lines = ConfigFileLines.parse("layout=split\n")
+        ConfigFileLines.upsert(&lines, key: "ui_font_name", value: "Menlo\nlayout=compact\r\nx=1")
+
+        let read = ConfigFileLines.keyValues(ConfigFileLines.render(lines))
+        XCTAssertEqual(read["layout"], "split")
+        XCTAssertNil(read["x"])
+    }
+
     func testUpsertDoesNotMatchAKeyThatOnlySharesAPrefix() {
         var lines = ConfigFileLines.parse("layout_extra=1\n")
         ConfigFileLines.upsert(&lines, key: "layout", value: "split")

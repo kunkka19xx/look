@@ -73,6 +73,14 @@ extension ThemeStore {
 
     func onDangerColor() -> Color { activeTheme.colors.onDanger.color }
 
+    /// A neutral button on a message: a wash of the message's own text, so the
+    /// label reads whatever the theme picks for either.
+    func messageButtonFill() -> Color {
+        activeTheme.message.text.color.opacity(Self.messageButtonOpacity)
+    }
+
+    private static let messageButtonOpacity = 0.12
+
     // Command-mode panels render against an opaque backdrop (no
     // visualEffect blur, no bg image) so we need solid theme-derived
     // colors. Both the outer backdrop and the inner card colors share

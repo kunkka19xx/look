@@ -115,7 +115,7 @@ struct LauncherBannerView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(
-                    isPrimary ? themeStore.accentColor() : themeStore.controlFillColor(),
+                    isPrimary ? themeStore.accentColor() : themeStore.messageButtonFill(),
                     in: RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous))
         }
         .buttonStyle(.plain)

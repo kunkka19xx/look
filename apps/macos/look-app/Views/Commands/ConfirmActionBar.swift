@@ -80,7 +80,7 @@ struct ConfirmActionBar: View {
                     .foregroundStyle(themeStore.activeTheme.message.text.color)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(themeStore.controlFillColor(), in: buttonShape)
+                    .background(themeStore.messageButtonFill(), in: buttonShape)
             }
             .buttonStyle(.plain)
         }

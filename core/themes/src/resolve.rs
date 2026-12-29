@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::catalog;
-use crate::color::{Paint, Rgba, dimmed, ink_on};
+use crate::color::{Paint, Rgba, dimmed, ink_on, reads_on};
 use crate::layer::{Layer, Slot};
 use crate::platform::{
     self, Appearance, BLUR_OPACITY, Defaults, FONT_SIZE, GAP, GAP_MAX, LINOWS_SURFACE_KEY,
@@ -215,22 +215,29 @@ fn colors(layer: &Layer, defaults: &Defaults, mut config: Config<'_>) -> Colors 
     }
 }
 
+/// Always readable, whatever the theme says: it carries warnings and what a
+/// confirm is about to do.
 fn message(layer: &Layer, colors: &Colors) -> Message {
     let own = |slot| layer.paints.get(&slot).copied();
-    let text = own(Slot::MessageText).map(|p| p.or_alpha(colors.text.a));
+    let background =
+        paint_or(layer, Slot::MessageBackground, OPAQUE, colors.control).over(colors.tint.rgb());
+    let readable = |color: Rgba, fallback: Rgba| {
+        if reads_on(color, background.rgb()) {
+            color
+        } else {
+            fallback
+        }
+    };
+    let named = own(Slot::MessageText).map(|p| p.or_alpha(colors.text.a));
+    let text = readable(named.unwrap_or(colors.text), ink_on(background.rgb()));
+    let secondary = named.map_or(colors.text_secondary, |text| {
+        Rgba::from_rgb(dimmed(text.rgb(), SECONDARY_DIM), text.a)
+    });
     Message {
-        // Solid, so it reads over any content.
-        background: paint_or(
-            layer,
-            Slot::MessageBackground,
-            OPAQUE,
-            colors.control.over(colors.tint.rgb()),
-        ),
+        background,
         border: paint_or(layer, Slot::MessageBorder, OPAQUE, colors.border),
-        text_secondary: text.map_or(colors.text_secondary, |text| {
-            Rgba::from_rgb(dimmed(text.rgb(), SECONDARY_DIM), text.a)
-        }),
-        text: text.unwrap_or(colors.text),
+        text,
+        text_secondary: readable(secondary, text),
     }
 }
 
@@ -375,12 +382,18 @@ mod tests {
             std::fs::write(dir.join("mine/theme.toml"), contents).expect("theme file");
             resolve(&entries(&[(THEME_KEY, "mine")]), Platform::MacOs, &dir)
         };
-        let plain = theme("[colors]\ntint = \"#00000080\"\ncontrol = \"#ffffff80\"\n");
+        let plain = theme("[colors]\ntint = \"#00000080\"\ncontrol = \"#ffffff20\"\n");
         let named = theme("[message]\nbackground = \"#102030\"\ntext = \"#ffffff\"\n");
+        let hidden = theme("[message]\nbackground = \"#ffffff00\"\ntext = \"#17191f\"\n");
         let _ = std::fs::remove_dir_all(&dir);
 
-        let half = 128.0 / 255.0;
-        assert_eq!(plain.message.background, Rgba::new(half, half, half, 1.0));
+        assert_eq!(hidden.message.background.a, 1.0);
+        for text in [hidden.message.text, hidden.message.text_secondary] {
+            assert!(reads_on(text, hidden.message.background.rgb()));
+        }
+
+        let lift = 32.0 / 255.0;
+        assert_eq!(plain.message.background, Rgba::new(lift, lift, lift, 1.0));
         assert_eq!(plain.message.text, plain.colors.text);
         assert_eq!(plain.message.text_secondary, plain.colors.text_secondary);
 

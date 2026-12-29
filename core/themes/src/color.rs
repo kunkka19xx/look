@@ -106,8 +106,7 @@ const BLACK_INK_LUMINANCE: f32 = 0.179;
 const BLACK_INK: Rgba = Rgba::new(0.0, 0.0, 0.0, 0.90);
 const WHITE_INK: Rgba = Rgba::new(1.0, 1.0, 1.0, 1.0);
 
-/// Black or white, whichever reads on a solid `fill`.
-pub(crate) fn ink_on(fill: [f32; 3]) -> Rgba {
+fn luminance(rgb: [f32; 3]) -> f32 {
     let linear = |channel: f32| {
         if channel <= SRGB_LINEAR_CUTOFF {
             channel / SRGB_LINEAR_SLOPE
@@ -115,7 +114,22 @@ pub(crate) fn ink_on(fill: [f32; 3]) -> Rgba {
             ((channel + SRGB_OFFSET) / (1.0 + SRGB_OFFSET)).powf(SRGB_GAMMA)
         }
     };
-    if luma(fill.map(linear)) > BLACK_INK_LUMINANCE {
+    luma(rgb.map(linear))
+}
+
+/// WCAG's contrast floor for body text, and the flare term in its ratio.
+const READABLE_CONTRAST: f32 = 4.5;
+const CONTRAST_FLARE: f32 = 0.05;
+
+/// Whether `text` can be read on a solid `fill`.
+pub(crate) fn reads_on(text: Rgba, fill: [f32; 3]) -> bool {
+    let (a, b) = (luminance(text.over(fill).rgb()), luminance(fill));
+    (a.max(b) + CONTRAST_FLARE) / (a.min(b) + CONTRAST_FLARE) >= READABLE_CONTRAST
+}
+
+/// Black or white, whichever reads on a solid `fill`.
+pub(crate) fn ink_on(fill: [f32; 3]) -> Rgba {
+    if luminance(fill) > BLACK_INK_LUMINANCE {
         BLACK_INK
     } else {
         WHITE_INK
