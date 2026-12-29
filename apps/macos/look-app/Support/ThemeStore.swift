@@ -572,7 +572,8 @@ final class ThemeStore: ObservableObject {
         // `ui_theme` no longer beats ui_* keys already in the file.
         let entries = ConfigFileLines.keyValues(raw)
         reloadThemes(entries: entries)
-        settings.takeLook(of: plainTheme(entries[Self.themeKey] ?? ""))
+        settings.themeName = entries[Self.themeKey] ?? ""
+        settings.takeLook(of: plainTheme(settings.themeName))
 
         for line in raw.split(whereSeparator: \.isNewline) {
             let stripped = ConfigFileLines.stripComment(String(line)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -588,10 +589,6 @@ final class ThemeStore: ObservableObject {
             let value = stripped[stripped.index(after: splitPoint)...].trimmingCharacters(in: .whitespacesAndNewlines)
 
             switch key {
-            case "ui_theme":
-                // Empty is Custom, and must clear a preset the file no longer
-                // names - the ui_* keys below are then the whole theme.
-                settings.themeName = value
             case "ui_tint_red":
                 if let parsed = parseUnitDouble(value) {
                     settings.tintRed = parsed
