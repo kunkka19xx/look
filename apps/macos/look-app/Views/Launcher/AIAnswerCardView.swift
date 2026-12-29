@@ -69,9 +69,8 @@ struct AIAnswerCardView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Image(systemName: "sparkles")
-                .font(.system(size: fontSize, weight: .semibold))
-                .foregroundStyle(themeStore.accentColor())
+            ThemeIconView(icon: .ai, themeStore: themeStore, size: fontSize, weight: .semibold)
+                .foregroundStyle(themeStore.iconColor(or: themeStore.accentColor()))
 
             Text(controller.question.isEmpty ? "Apple Intelligence" : controller.question)
                 .font(themeStore.uiFont(size: fontSize, weight: .semibold))

@@ -112,8 +112,40 @@ final class ThemeStore: ObservableObject {
 
     private static let themeKey = "ui_theme"
 
+    /// Kept so a redraw hands SwiftUI the same image, as `RowIconCache` does.
+    /// Dropped on each config read, so an edited image is picked up.
+    private var themeImages: [ThemeImageKey: NSImage] = [:]
+
+    private struct ThemeImageKey: Hashable {
+        let source: ResolvedTheme.Icons.Source
+        let weight: ResolvedTheme.Icons.Weight?
+    }
+
+    /// The point size only fixes a symbol's proportions: every view resizes it.
+    private static let symbolPointSize: CGFloat = 22
+
+    /// Nil when macOS cannot draw `source`.
+    func themeImage(_ source: ResolvedTheme.Icons.Source) -> NSImage? {
+        let key = ThemeImageKey(source: source, weight: activeTheme.icons.weight)
+        if let known = themeImages[key] { return known }
+        let image: NSImage?
+        switch source {
+        case .image(let path):
+            image = SourceBlockIcons.downsampled(atPath: path)
+        case .symbol(let name):
+            let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+            image =
+                key.weight.flatMap {
+                    symbol?.withSymbolConfiguration(.init(pointSize: Self.symbolPointSize, weight: $0.symbol))
+                } ?? symbol
+        }
+        themeImages[key] = image
+        return image
+    }
+
     private func reloadThemes(entries: [String: String]) {
         plainThemes = [:]
+        themeImages = [:]
         resolved = nil
         themes = EngineBridge.shared.themes(entries: entries).themes
     }
@@ -272,6 +304,7 @@ final class ThemeStore: ObservableObject {
         }
 
         _ = applyLaunchAtLoginSetting()
+        warnings += iconWarnings()
 
         let loaded = themes.first { $0.id == settings.uiTheme }
         return ConfigReloadResult(loadedTheme: loaded?.name ?? settings.uiTheme, warnings: warnings)

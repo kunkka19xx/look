@@ -167,9 +167,10 @@ private struct LaunchpadToggleTile: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 8) {
-                Image(systemName: iconName)
-                    .font(.system(size: Const.tileIconFontSize, weight: .medium))
-                    .foregroundColor(isOn ? themeStore.accentColor() : themeStore.mutedTextColor())
+                ThemeIconView(icon: icon, themeStore: themeStore, size: Const.tileIconFontSize, weight: .medium)
+                    .foregroundColor(
+                        isOn ? themeStore.iconColor(or: themeStore.accentColor()) : themeStore.mutedTextColor()
+                    )
                     // Theme and Keep Awake swap glyph on flip.
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: isOn)
@@ -207,13 +208,13 @@ private struct LaunchpadToggleTile: View {
         return model.offLabel ?? "Off"
     }
 
-    private var iconName: String {
+    private var icon: ThemeIcon {
         switch model.actionId {
-        case LaunchpadActionID.bluetooth: return "antenna.radiowaves.left.and.right"
-        case LaunchpadActionID.wifi: return "wifi"
-        case LaunchpadActionID.theme: return isOn ? "moon.fill" : "sun.max.fill"
-        case LaunchpadActionID.keepAwake: return isOn ? "cup.and.saucer.fill" : "cup.and.saucer"
-        default: return "circle"
+        case LaunchpadActionID.bluetooth: return .bluetooth
+        case LaunchpadActionID.wifi: return .wifi
+        case LaunchpadActionID.theme: return isOn ? .darkMode : .lightMode
+        case LaunchpadActionID.keepAwake: return isOn ? .awake : .awakeOff
+        default: return .action
         }
     }
 }
@@ -234,9 +235,9 @@ private struct LaunchpadInfoTile: View {
 
     private typealias Const = AppConstants.Launcher.Launchpad
 
-    private var iconName: String {
-        if showsUptime { return Const.uptimeIconName }
-        return charging ? Const.batteryChargingIconName : Const.batteryIconName
+    private var icon: ThemeIcon {
+        if showsUptime { return .uptime }
+        return charging ? .batteryCharging : .battery
     }
 
     private var label: String {
@@ -249,9 +250,8 @@ private struct LaunchpadInfoTile: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: iconName)
-                .font(.system(size: Const.tileIconFontSize, weight: .medium))
-                .foregroundColor(themeStore.accentColor())
+            ThemeIconView(icon: icon, themeStore: themeStore, size: Const.tileIconFontSize, weight: .medium)
+                .foregroundColor(themeStore.iconColor(or: themeStore.accentColor()))
                 // The glyph gains and loses its bolt as charging changes.
                 .contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 1) {
@@ -316,7 +316,8 @@ private struct LaunchpadCustomTile: View {
         VStack(spacing: 6) {
             Image(systemName: value?.icon ?? model.icon ?? Const.customTileFallbackIcon)
                 .font(.system(size: Const.tileIconFontSize, weight: .medium))
-                .foregroundColor(confirming ? themeStore.dangerColor() : themeStore.accentColor())
+                .foregroundColor(
+                    confirming ? themeStore.dangerColor() : themeStore.iconColor(or: themeStore.accentColor()))
             mnemonicText(
                 confirming ? (model.confirm ?? "Confirm?") : model.title,
                 mnemonic: confirming ? nil : model.mnemonic,
@@ -345,7 +346,7 @@ private struct LaunchpadCustomTile: View {
             if let icon = (value?.icon ?? model.icon), !icon.isEmpty {
                 Image(systemName: icon)
                     .font(.system(size: Const.tileIconFontSize, weight: .medium))
-                    .foregroundColor(themeStore.accentColor())
+                    .foregroundColor(themeStore.iconColor(or: themeStore.accentColor()))
                     .contentTransition(.symbolEffect(.replace))
             }
 
@@ -430,7 +431,7 @@ private struct LaunchpadWeatherTile: View {
         VStack(spacing: 5) {
             Image(systemName: weather?.symbolName ?? "cloud.sun.fill")
                 .font(.system(size: 20, weight: .medium))
-                .foregroundColor(themeStore.accentColor())
+                .foregroundColor(themeStore.iconColor(or: themeStore.accentColor()))
                 .contentTransition(.symbolEffect(.replace))
             Text(weather?.temperature ?? Const.weatherPlaceholderValue)
                 .font(themeStore.uiFont(size: Const.valueFontSize - 4, weight: .bold))
@@ -487,6 +488,8 @@ private struct LaunchpadActionTile: View {
         model.actionId == LaunchpadActionID.restart || model.actionId == LaunchpadActionID.shutdown
     }
 
+    private var showsState: Bool { confirming || micMuted || isDanger }
+
     private var tint: Color {
         if confirming { return themeStore.dangerColor() }
         if micMuted { return themeStore.warningColor() }
@@ -497,9 +500,8 @@ private struct LaunchpadActionTile: View {
     var body: some View {
         Button(action: onTap) {
             VStack(spacing: 6) {
-                Image(systemName: iconName)
-                    .font(.system(size: Const.tileIconFontSize, weight: .medium))
-                    .foregroundColor(tint)
+                ThemeIconView(icon: icon, themeStore: themeStore, size: Const.tileIconFontSize, weight: .medium)
+                    .foregroundColor(showsState ? tint : themeStore.iconColor(or: tint))
                 mnemonicText(
                     confirming ? (model.confirm ?? "Confirm?") : model.title,
                     mnemonic: confirming ? nil : model.mnemonic,
@@ -540,13 +542,13 @@ private struct LaunchpadActionTile: View {
         }
     }
 
-    private var iconName: String {
+    private var icon: ThemeIcon {
         switch model.actionId {
-        case LaunchpadActionID.mic: return micMuted ? "mic.slash.fill" : "mic.fill"
-        case LaunchpadActionID.restart: return "arrow.clockwise"
-        case LaunchpadActionID.shutdown: return "power"
-        case LaunchpadActionID.screensaver: return "display"
-        default: return "circle"
+        case LaunchpadActionID.mic: return micMuted ? .micMuted : .mic
+        case LaunchpadActionID.restart: return .restart
+        case LaunchpadActionID.shutdown: return .shutdown
+        case LaunchpadActionID.screensaver: return .screensaver
+        default: return .action
         }
     }
 }
@@ -577,9 +579,8 @@ private struct LaunchpadMediaTile: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "music.note")
-                .font(.system(size: Const.tileIconFontSize, weight: .medium))
-                .foregroundColor(themeStore.accentColor())
+            ThemeIconView(icon: .music, themeStore: themeStore, size: Const.tileIconFontSize, weight: .medium)
+                .foregroundColor(themeStore.iconColor(or: themeStore.accentColor()))
             VStack(alignment: .leading, spacing: 1) {
                 Text(trackTitle)
                     .font(themeStore.uiFont(size: Const.titleFontSize, weight: .bold))
@@ -603,12 +604,11 @@ private struct LaunchpadMediaTile: View {
 
     private var transport: some View {
         HStack(spacing: 10) {
-            transportButton("backward.fill", action: onPrevious)
+            transportButton(.previous, action: onPrevious)
             Button(action: onToggle) {
                 VStack(spacing: 2) {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(themeStore.fontColor())
+                    ThemeIconView(icon: isPlaying ? .pause : .play, themeStore: themeStore, size: 15, weight: .semibold)
+                        .foregroundColor(themeStore.iconColor(or: themeStore.fontColor()))
                     mnemonicText(
                         isPlaying ? "Pause" : "Play",
                         mnemonic: model.mnemonic,
@@ -623,15 +623,14 @@ private struct LaunchpadMediaTile: View {
                 .clipShape(RoundedRectangle(cornerRadius: themeStore.controlRadius, style: .continuous))
             }
             .buttonStyle(PressableSurfaceStyle())
-            transportButton("forward.fill", action: onNext)
+            transportButton(.next, action: onNext)
         }
     }
 
-    private func transportButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+    private func transportButton(_ icon: ThemeIcon, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(themeStore.secondaryTextColor())
+            ThemeIconView(icon: icon, themeStore: themeStore, size: 13, weight: .semibold)
+                .foregroundColor(themeStore.iconColor(or: themeStore.secondaryTextColor()))
                 .padding(6)
         }
         .buttonStyle(PressableSurfaceStyle())

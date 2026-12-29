@@ -3,13 +3,14 @@
 //! then the user's `ui_*` keys. Colours no layer names are derived last, so a
 //! user's text colour still feeds the tones made from it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde::Serialize;
 
 use crate::catalog;
 use crate::color::{Paint, Rgba, dimmed, ink_on, reads_on};
+use crate::icons::{Icon, IconWeight};
 use crate::layer::{Layer, Slot};
 use crate::platform::{
     self, Appearance, BLUR_OPACITY, Defaults, FONT_SIZE, GAP, GAP_MAX, LINOWS_SURFACE_KEY,
@@ -52,6 +53,7 @@ pub struct Resolved {
     pub command: Command,
     pub font: Font,
     pub shape: Shape,
+    pub icons: Icons,
     pub warnings: Vec<String>,
 }
 
@@ -118,6 +120,15 @@ pub struct Shape {
     pub gap: f32,
 }
 
+/// Only what the theme names. The shell keeps its own icon, colour and weight
+/// for the rest.
+#[derive(Clone, Debug, Serialize)]
+pub struct Icons {
+    pub color: Option<Rgba>,
+    pub weight: Option<IconWeight>,
+    pub named: BTreeMap<&'static str, Icon>,
+}
+
 /// The theme `entries` (a config's keys) select, as `platform` draws it.
 /// Installed themes are read from `dir`.
 pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path) -> Resolved {
@@ -166,6 +177,14 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
             radius: layer.radius.unwrap_or(RADIUS),
             border_width: layer.border_width.unwrap_or(defaults.border_width),
             gap: layer.gap.unwrap_or(GAP),
+        },
+        icons: Icons {
+            color: layer
+                .paints
+                .get(&Slot::IconColor)
+                .map(|paint| paint.or_alpha(OPAQUE)),
+            weight: layer.icon_weight,
+            named: layer.icons,
         },
         warnings,
     }

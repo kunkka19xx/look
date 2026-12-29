@@ -69,33 +69,18 @@ struct LauncherRowView: View, Equatable {
     private var rowIcon: NSImage {
         switch syntheticRow {
         case .commandSuggestion:
-            return RowIconCache.image(key: "symbol:terminal") {
-                NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.command)
         case .calc:
-            return RowIconCache.image(key: "feature:calc") { LauncherCalcFeature.icon() }
+            return themeStore.namedIcon(.calculator)
+                ?? RowIconCache.image(key: "feature:calc") { LauncherCalcFeature.icon() }
         case .webURL:
-            return RowIconCache.image(key: "symbol:globe") {
-                NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.web)
         case .meeting:
-            return RowIconCache.image(key: "symbol:video") {
-                NSImage(systemSymbolName: "video.fill", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.video)
         case .call(let url):
-            let symbol = LinkRowAppearance.symbol(forURL: url)
-            return RowIconCache.image(key: "symbol:\(symbol)") {
-                NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(LinkRowAppearance.icon(forURL: url))
         case .prefixSuggestion, .webSuggestion:
-            return RowIconCache.image(key: "symbol:magnifyingglass") {
-                NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.search)
         case .aiAction(let toolID):
             // Keyed per tool: each one has its own symbol.
             return RowIconCache.image(key: "aiaction:\(toolID)") {
@@ -113,11 +98,7 @@ struct LauncherRowView: View, Equatable {
             {
                 return thumbnail
             }
-            return RowIconCache.image(key: "symbol:doc.on.clipboard") {
-                NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
-                    ?? NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.clipboard)
         }
 
         // What the block declared wins: the author chose it for these rows.
@@ -132,10 +113,7 @@ struct LauncherRowView: View, Equatable {
             if rowIsItsPath {
                 return RowIconCache.icon(forFile: result.path)
             }
-            return RowIconCache.image(key: "symbol:bolt") {
-                NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.action)
         }
 
         // Not cached: a process icon is keyed to a live pid, and pids are reused.
@@ -319,6 +297,7 @@ private struct RowIcon: View {
     var body: some View {
         Image(nsImage: image)
             .resizable()
+            .foregroundStyle(themeStore.iconColor(or: .primary))
             .frame(
                 width: isDeclared ? Tile.size - Tile.inset * 2 : Tile.size,
                 height: isDeclared ? Tile.size - Tile.inset * 2 : Tile.size

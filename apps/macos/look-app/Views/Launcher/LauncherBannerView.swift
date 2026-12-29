@@ -17,12 +17,12 @@ enum BannerStyle: Int32 {
         }
     }
 
-    var symbol: String {
+    var icon: ThemeIcon {
         switch self {
-        case .success: return "checkmark.circle.fill"
-        case .info: return "info.circle.fill"
-        case .warning: return "exclamationmark.triangle.fill"
-        case .error: return "xmark.octagon.fill"
+        case .success: return .success
+        case .info: return .info
+        case .warning: return .warning
+        case .error: return .error
         }
     }
 }
@@ -79,7 +79,7 @@ struct LauncherBannerView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: message.style.symbol)
+            ThemeIconView(icon: message.style.icon, themeStore: themeStore)
                 .foregroundStyle(message.style.tone(themeStore))
             Text(message.text)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))

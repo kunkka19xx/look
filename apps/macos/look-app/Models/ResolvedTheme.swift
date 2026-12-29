@@ -118,6 +118,58 @@ nonisolated struct ResolvedTheme: Decodable {
         }
     }
 
+    /// Only what the theme names; Look's own icon stands for the rest.
+    struct Icons: Decodable {
+        enum Source: Decodable, Hashable {
+            case symbol(String)
+            /// A file the core found inside the theme's folder.
+            case image(path: String)
+
+            private enum CodingKeys: String, CodingKey {
+                case symbol, image
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                if let symbol = try container.decodeIfPresent(String.self, forKey: .symbol) {
+                    self = .symbol(symbol)
+                } else {
+                    self = .image(path: try container.decode(String.self, forKey: .image))
+                }
+            }
+        }
+
+        enum Weight: String, Decodable {
+            case thin, light, regular, medium, semibold, bold
+
+            var font: SwiftUI.Font.Weight {
+                switch self {
+                case .thin: return .thin
+                case .light: return .light
+                case .regular: return .regular
+                case .medium: return .medium
+                case .semibold: return .semibold
+                case .bold: return .bold
+                }
+            }
+
+            var symbol: NSFont.Weight {
+                switch self {
+                case .thin: return .thin
+                case .light: return .light
+                case .regular: return .regular
+                case .medium: return .medium
+                case .semibold: return .semibold
+                case .bold: return .bold
+                }
+            }
+        }
+
+        let color: ThemeToken?
+        let weight: Weight?
+        let named: [String: Source]
+    }
+
     let id: String
     let appearance: ThemeAppearance
     let surface: ThemeSurface
@@ -128,9 +180,10 @@ nonisolated struct ResolvedTheme: Decodable {
     let command: Command
     let font: Font
     let shape: Shape
+    let icons: Icons
 
     enum CodingKeys: String, CodingKey {
-        case id, appearance, surface, colors, syntax, message, command, font, shape
+        case id, appearance, surface, colors, syntax, message, command, font, shape, icons
         case blurOpacity = "blur_opacity"
     }
 }
@@ -174,6 +227,7 @@ extension ResolvedTheme {
             message: Message(background: fill, border: ink, text: ink, textSecondary: ink),
             command: Command(background: fill, panel: fill),
             font: Font(family: settings.fontName, size: settings.fontSize),
-            shape: Shape(radius: settings.surfaceRadius, borderWidth: settings.borderThickness, gap: settings.innerGap))
+            shape: Shape(radius: settings.surfaceRadius, borderWidth: settings.borderThickness, gap: settings.innerGap),
+            icons: Icons(color: nil, weight: nil, named: [:]))
     }()
 }

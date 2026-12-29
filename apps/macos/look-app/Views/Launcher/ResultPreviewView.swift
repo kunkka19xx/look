@@ -160,11 +160,7 @@ struct ResultPreviewView: View {
         return formatter
     }()
 
-    private var clipboardIcon: NSImage {
-        NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
-            ?? NSWorkspace.shared.icon(for: .plainText)
-    }
+    private var clipboardIcon: NSImage { themeStore.iconImage(.clipboard) }
 
     /// The synthesized calculator row - no file/bundle behind it, so it gets
     /// its own branch like clipboard rows do.
@@ -173,7 +169,7 @@ struct ResultPreviewView: View {
         return false
     }
 
-    private var calcIcon: NSImage { LauncherCalcFeature.icon() }
+    private var calcIcon: NSImage { themeStore.namedIcon(.calculator) ?? LauncherCalcFeature.icon() }
 
     /// The planner-proposed action row: no file behind it, so it gets its own
     /// hero panel - icon, the plan (the point of the row), a type badge, and
@@ -230,9 +226,7 @@ struct ResultPreviewView: View {
     }
 
     private func linkIcon(_ url: String) -> NSImage {
-        NSImage(
-            systemSymbolName: LinkRowAppearance.symbol(forURL: url), accessibilityDescription: nil)
-            ?? NSWorkspace.shared.icon(for: .plainText)
+        themeStore.iconImage(LinkRowAppearance.icon(forURL: url))
     }
 
     /// "Teams  ·  14:30  ·  in 4 min", or "FaceTime audio  ·  mobile  ·  +1 …",
@@ -250,7 +244,7 @@ struct ResultPreviewView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 52, height: 52)
-                .foregroundStyle(themeStore.accentColor())
+                .foregroundStyle(themeStore.iconColor(or: themeStore.accentColor()))
 
             Text(result.title)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize + 5), weight: .bold))

@@ -177,7 +177,7 @@ enum SourceBlockIcons {
     /// to 64MB to be drawn 20pt wide. ImageIO scales during decode, so the
     /// oversized bitmap never exists. Nil when the file is not an image the
     /// system can read, which leaves the caller its other fallbacks.
-    private static func downsampled(atPath path: String) -> NSImage? {
+    static func downsampled(atPath path: String) -> NSImage? {
         let url = URL(fileURLWithPath: path) as CFURL
         guard let source = CGImageSourceCreateWithURL(url, nil) else { return nil }
         let options: [CFString: Any] = [
