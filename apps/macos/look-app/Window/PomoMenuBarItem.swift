@@ -68,7 +68,7 @@ final class PomoMenuBarItem {
         messageObserver = nil
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
-        popover?.performClose(nil)
+        popover?.close()
         popover = nil
     }
 
@@ -84,7 +84,7 @@ final class PomoMenuBarItem {
         // first so a fresh message resets the clock instead of being
         // closed early by the previous one.
         dismissWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.popover?.performClose(nil) }
+        let work = DispatchWorkItem { [weak self] in self?.popover?.close() }
         dismissWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: work)
     }
@@ -93,6 +93,8 @@ final class PomoMenuBarItem {
         if let popover { return popover }
         let p = NSPopover()
         p.behavior = .transient
+        // An animated close is orphaned on screen when the status item hides under it.
+        p.animates = false
         popover = p
         return p
     }
@@ -117,7 +119,7 @@ final class PomoMenuBarItem {
             if isActive {
                 statusItem.button?.title = " " + PomoCommand.formattedRemaining(state.secondsLeft)
             } else {
-                popover?.performClose(nil)
+                popover?.close()
             }
             if statusItem.isVisible != isActive { statusItem.isVisible = isActive }
         } onChange: { [weak self] in
