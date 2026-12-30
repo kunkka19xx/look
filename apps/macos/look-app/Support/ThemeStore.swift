@@ -114,7 +114,8 @@ final class ThemeStore: ObservableObject {
 
     /// Kept so a redraw hands SwiftUI the same image, as `RowIconCache` does.
     /// Dropped on each config read, so an edited image is picked up.
-    private var themeImages: [ThemeImageKey: NSImage] = [:]
+    /// Nil marks one macOS cannot draw, so it is not tried again.
+    private var themeImages: [ThemeImageKey: NSImage?] = [:]
 
     private struct ThemeImageKey: Hashable {
         let source: ResolvedTheme.Icons.Source
@@ -139,7 +140,7 @@ final class ThemeStore: ObservableObject {
                     symbol?.withSymbolConfiguration(.init(pointSize: Self.symbolPointSize, weight: $0.symbol))
                 } ?? symbol
         }
-        themeImages[key] = image
+        themeImages.updateValue(image, forKey: key)
         return image
     }
 

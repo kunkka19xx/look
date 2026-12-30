@@ -168,9 +168,7 @@ private struct LaunchpadToggleTile: View {
         Button(action: onTap) {
             HStack(spacing: 8) {
                 ThemeIconView(icon: icon, themeStore: themeStore, size: Const.tileIconFontSize, weight: .medium)
-                    .foregroundColor(
-                        isOn ? themeStore.iconColor(or: themeStore.accentColor()) : themeStore.mutedTextColor()
-                    )
+                    .foregroundColor(isOn ? themeStore.accentColor() : themeStore.mutedTextColor())
                     // Theme and Keep Awake swap glyph on flip.
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: isOn)

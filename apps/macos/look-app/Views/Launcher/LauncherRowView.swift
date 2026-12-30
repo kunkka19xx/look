@@ -297,6 +297,7 @@ private struct RowIcon: View {
     var body: some View {
         Image(nsImage: image)
             .resizable()
+            .scaledToFit()
             .foregroundStyle(themeStore.iconColor(or: .primary))
             .frame(
                 width: isDeclared ? Tile.size - Tile.inset * 2 : Tile.size,

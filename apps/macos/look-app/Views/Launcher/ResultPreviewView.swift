@@ -324,6 +324,7 @@ struct ResultPreviewView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 56, height: 56)
+                .foregroundStyle(themeStore.iconColor(or: .primary))
 
             Text(result.title)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize + 14), weight: .bold))
@@ -799,7 +800,7 @@ struct ResultPreviewView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 34, height: 34)
-                .foregroundStyle(themeStore.accentColor())
+                .foregroundStyle(themeStore.iconColor(or: themeStore.accentColor()))
             Text(title)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize + 1), weight: .semibold))
                 .foregroundStyle(themeStore.fontColor())
