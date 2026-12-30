@@ -170,6 +170,18 @@ enum ConfigFileLines {
             .joined(separator: String(listSeparator))
     }
 
+    /// Same spellings as `look_engine::config::parse_bool`.
+    static func parseBool(_ value: String) -> Bool? {
+        switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "1", "true", "yes", "on":
+            return true
+        case "0", "false", "no", "off":
+            return false
+        default:
+            return nil
+        }
+    }
+
     static func keyValues(_ raw: String) -> [String: String] {
         var values: [String: String] = [:]
         for line in parse(raw) {

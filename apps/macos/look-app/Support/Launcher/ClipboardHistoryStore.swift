@@ -123,8 +123,9 @@ final class ClipboardHistoryStore: ObservableObject {
     /// shape. The storage underneath is one table.
     @Published private(set) var imageEntries: [ClipboardImageEntry] = []
 
-    private var maxEntries = ClipboardHistoryStore.resolveMaxEntries()
-    private var maxImageEntries = ClipboardHistoryStore.resolveMaxImageEntries()
+    @Published private(set) var historyEnabled = false
+    private var maxEntries = AppConstants.Launcher.Clipboard.maxEntries
+    private var maxImageEntries = AppConstants.Launcher.ClipboardImage.maxEntries
     /// Bumped by `clearHistory`, so a capture that raced ahead of the clear can
     /// tell that the list it was joining is gone.
     private var historyGeneration = 0
@@ -143,6 +144,24 @@ final class ClipboardHistoryStore: ObservableObject {
         let values = ClipboardHistoryStore.loadConfigValues()
         applyMaxEntries(ClipboardHistoryStore.resolveMaxEntries(from: values))
         applyMaxImageEntries(ClipboardHistoryStore.resolveMaxImageEntries(from: values))
+
+        // Match Linux and Windows: only an explicit opt-out deletes stored history.
+        let key = AppConstants.Launcher.Clipboard.historyEnabledConfigKey
+        let enabled = values[key].flatMap(ConfigFileLines.parseBool) ?? true
+        guard enabled != historyEnabled else { return }
+        historyEnabled = enabled
+        if enabled {
+            // Don't import the last copy made while recording was off.
+            lastChangeCount = NSPasteboard.general.changeCount
+            startMonitoring()
+            loadPersistedHistory()
+        } else {
+            timer?.invalidate()
+            timer = nil
+            burstTimer?.invalidate()
+            burstTimer = nil
+            clearHistory()
+        }
     }
 
     private func applyMaxEntries(_ newValue: Int) {
@@ -162,7 +181,9 @@ final class ClipboardHistoryStore: ObservableObject {
         rows.removeLast(rows.count - limit)
     }
 
-    private func enqueueWrite(_ work: @escaping @Sendable () async -> Void) {
+    // Keep the generation check and the corresponding UI update in one main
+    // actor turn. ClipboardWriter still does the I/O on its own actor.
+    private func enqueueWrite(_ work: @escaping @MainActor () async -> Void) {
         let previous = writeChain
         writeChain = Task {
             await previous?.value
@@ -180,10 +201,6 @@ final class ClipboardHistoryStore: ObservableObject {
         return ConfigFileLines.keyValues(raw)
     }
 
-    private static func resolveMaxEntries() -> Int {
-        resolveMaxEntries(from: loadConfigValues())
-    }
-
     /// Resolves `clipboard_history_limit` from already-parsed config values, falling back to
     /// the default (10) when the key is missing, unparseable, or outside the accepted
     /// [10, 100] range.
@@ -194,10 +211,6 @@ final class ClipboardHistoryStore: ObservableObject {
             key: Clipboard.historyLimitConfigKey,
             range: Clipboard.minEntries...Clipboard.maxEntriesLimit,
             fallback: Clipboard.maxEntries)
-    }
-
-    private static func resolveMaxImageEntries() -> Int {
-        resolveMaxImageEntries(from: loadConfigValues())
     }
 
     /// Capped separately from text, and far lower: megabytes, not characters.
@@ -228,12 +241,13 @@ final class ClipboardHistoryStore: ObservableObject {
     nonisolated(unsafe) private var timer: Timer?
     nonisolated(unsafe) private var burstTimer: Timer?
     private var remainingBurstSamples = 0
-    private var lastChangeCount: Int
+    private var lastChangeCount = 0
 
     init() {
-        lastChangeCount = NSPasteboard.general.changeCount
-        startMonitoring()
-        loadPersistedHistory()
+        reloadFromConfig()
+        // The file may have changed while Look was closed. There was no
+        // on-to-off transition in this process to clear the old database rows.
+        if !historyEnabled { clearHistory() }
     }
 
     /// History outlives the app now: the in-memory list is seeded from the
@@ -242,7 +256,11 @@ final class ClipboardHistoryStore: ObservableObject {
         let limit = maxEntries
         let imageLimit = maxImageEntries
         let generation = historyGeneration
+        let previous = writeChain
         Task { [weak self] in
+            // A rapid off/on must not restore clips ahead of a queued clear.
+            await previous?.value
+            guard self?.historyGeneration == generation else { return }
             let stored = await Task.detached(priority: .utility) {
                 (
                     text: EngineBridge.shared.clipboardEntries(limit: limit),
@@ -295,7 +313,7 @@ final class ClipboardHistoryStore: ObservableObject {
         enqueueWrite { [weak self] in
             let storeID = await ClipboardWriter.shared.record(content: content, appBundleID: app)
             guard let self, let storeID else { return }
-            await self.attachStoreID(storeID, to: entryID)
+            self.attachStoreID(storeID, to: entryID)
         }
     }
 
@@ -357,6 +375,7 @@ final class ClipboardHistoryStore: ObservableObject {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(payload, forType: .string)
+        guard historyEnabled else { return }
         lastChangeCount = pasteboard.changeCount
 
         entries.removeAll { $0.content == display }
@@ -378,6 +397,7 @@ final class ClipboardHistoryStore: ObservableObject {
     }
 
     private func startMonitoring() {
+        guard historyEnabled else { return }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: monitoringMode.interval, repeats: true) { [weak self] _ in
             // Timer fires on RunLoop.main; assumeIsolated avoids a needless
@@ -392,6 +412,7 @@ final class ClipboardHistoryStore: ObservableObject {
     }
 
     private func captureLatestClipboardIfNeeded() {
+        guard historyEnabled else { return }
         let pasteboard = NSPasteboard.general
         guard pasteboard.changeCount != lastChangeCount else { return }
         lastChangeCount = pasteboard.changeCount
@@ -463,13 +484,13 @@ final class ClipboardHistoryStore: ObservableObject {
             let recorded = await ClipboardWriter.shared.recordImage(
                 data: candidate.data, label: label, appBundleID: appBundleID)
             guard let self, let recorded else { return }
-            guard await generation == self.historyGeneration else {
+            guard generation == self.historyGeneration else {
                 // Cleared while in flight: forget it on disk too, or the clip
                 // the user erased comes back with its file.
                 await ClipboardWriter.shared.delete(id: recorded.storeID)
                 return
             }
-            await self.prependImage(
+            self.prependImage(
                 ClipboardImageEntry(
                     label: label,
                     hash: recorded.stored.hash,

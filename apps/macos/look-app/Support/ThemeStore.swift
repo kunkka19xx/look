@@ -725,7 +725,7 @@ final class ThemeStore: ObservableObject {
                     settings.fileScanLimit = parsed
                 }
             case "lazy_indexing_enabled":
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     settings.lazyIndexingEnabled = parsed
                 }
             case "file_exclude_paths":
@@ -742,11 +742,11 @@ final class ThemeStore: ObservableObject {
                     settings.backendLogLevel = parsed
                 }
             case "launch_at_login":
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     settings.launchAtLogin = parsed
                 }
             case "ai_enabled":
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     settings.aiEnabled = parsed
                 }
             case "web_search_engine":
@@ -765,23 +765,23 @@ final class ThemeStore: ObservableObject {
                     settings.ollamaModel = value
                 }
             case "ai_allow_remote_context":
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     settings.aiAllowRemoteContext = parsed
                 }
             case "super_actions_enabled":
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     settings.superActionsEnabled = parsed
                 }
             case "animations_enabled":
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     settings.animationsEnabled = parsed
                 }
             case AppConstants.Launcher.ResultRowDigits.configKey:
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     settings.rowDigits = parsed
                 }
             case "christmas_decorations":
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     settings.christmasDecorations = parsed
                 }
             case "christmas_snow":
@@ -789,7 +789,7 @@ final class ThemeStore: ObservableObject {
                     settings.christmasSnowAmount = parsed
                 }
             case "hints_enabled":
-                if let parsed = parseBool(value) {
+                if let parsed = ConfigFileLines.parseBool(value) {
                     hintsEnabled = parsed
                 }
             case "search_placeholder":
@@ -923,17 +923,6 @@ final class ThemeStore: ObservableObject {
             return nil
         }
         return parsed
-    }
-
-    private func parseBool(_ value: String) -> Bool? {
-        switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "1", "true", "yes", "on":
-            return true
-        case "0", "false", "no", "off":
-            return false
-        default:
-            return nil
-        }
     }
 
     private func parseBackendLogLevel(_ value: String) -> BackendLogLevel? {
@@ -1097,6 +1086,9 @@ final class ThemeStore: ObservableObject {
         backend_log_level=error
         launch_at_login=true
         skip_dir_names=node_modules,target,build,dist,library,applications,old firefox data,deriveddata,pods,vendor,out,coverage,tmp,cache,venv
+
+        # Set to false to stop recording copies and delete saved text and image history.
+        clipboard_history_enabled=true
 
         # UI theme
         # A built-in (catppuccin, tokyo-night, rose-pine, gruvbox, dracula, kanagawa,

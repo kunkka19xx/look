@@ -32,6 +32,10 @@ To open a link, type an address such as `localhost:3000?next=/home` or `example.
 
 Every chord, and how to rebind them: [Keyboard Shortcuts](https://noah-code.com/docs/look#keyboard-shortcuts).
 
+## Turn off clipboard history
+
+Set `clipboard_history_enabled=false` in your config and reload it with `Cmd+Shift+;` or restart Look. **This deletes Look’s saved text and image history.** It leaves the system clipboard alone. You can still copy calculator results and other items. Set the key back to `true` and reload to record new copies.
+
 ## Where to read more
 
 | You want to                                                  | Read                                                                                                                                 |

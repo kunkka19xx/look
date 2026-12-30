@@ -1411,7 +1411,8 @@ struct LauncherView: View {
                 // The empty clipboard screen is naturally two columns (history /
                 // how-to), so float it as the same two-card grid as the results.
                 // Compact has one column, so the two stack in a single card.
-                let copy: ClipboardEmptyStateCopy = isClipboardImageQuery ? .images : .text
+                let copy: ClipboardEmptyStateCopy =
+                    clipboardStore.historyEnabled ? (isClipboardImageQuery ? .images : .text) : .disabled
                 if isCompactLayout {
                     floatingPanel { ClipboardEmptyStateView(themeStore: themeStore, copy: copy, stacked: true) }
                 } else if showsFloatingCards {

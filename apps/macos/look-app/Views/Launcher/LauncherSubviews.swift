@@ -576,6 +576,14 @@ struct ClipboardEmptyStateCopy {
     let detail: String
     let tips: String
 
+    static let disabled = ClipboardEmptyStateCopy(
+        symbol: "doc.on.clipboard",
+        title: "Clipboard History",
+        headline: "Clipboard history is off",
+        detail: "Look isn’t recording copied text or images.",
+        tips: "Set clipboard_history_enabled=true in your config and reload it to record new copies."
+    )
+
     static let text = ClipboardEmptyStateCopy(
         symbol: "doc.on.clipboard",
         title: "Clipboard History",

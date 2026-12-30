@@ -3,6 +3,19 @@ import XCTest
 @testable import LauncherLogic
 
 final class ConfigFileLinesTests: XCTestCase {
+    func testClipboardOptOutUsesLastAssignmentAndSharedBooleanSpellings() {
+        let key = AppConstants.Launcher.Clipboard.historyEnabledConfigKey
+        for spelling in ["0", "false", "NO", "Off"] {
+            let values = ConfigFileLines.keyValues(
+                "clipboard_history_enabled=true\nclipboard_history_enabled = \(spelling) # private\n")
+            XCTAssertEqual(values[key].flatMap(ConfigFileLines.parseBool), false, spelling)
+        }
+        for spelling in ["1", "True", "yes", "ON"] {
+            XCTAssertEqual(ConfigFileLines.parseBool(spelling), true, spelling)
+        }
+        XCTAssertNil(ConfigFileLines.parseBool("maybe"))
+    }
+
     // ── A write touches only the keys it was asked to touch ─────────────
 
     func testWritingAKeyLeavesEveryOtherLineUntouched() {
