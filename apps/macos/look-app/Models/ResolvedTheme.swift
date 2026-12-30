@@ -168,6 +168,10 @@ nonisolated struct ResolvedTheme: Decodable {
         let color: ThemeToken?
         let weight: Weight?
         let named: [String: Source]
+        /// By bundle identifier, lowercased.
+        let apps: [String: Source]
+        /// By extension, or `folder` and `file`, lowercased.
+        let files: [String: Source]
     }
 
     let id: String
@@ -228,6 +232,6 @@ extension ResolvedTheme {
             command: Command(background: fill, panel: fill),
             font: Font(family: settings.fontName, size: settings.fontSize),
             shape: Shape(radius: settings.surfaceRadius, borderWidth: settings.borderThickness, gap: settings.innerGap),
-            icons: Icons(color: nil, weight: nil, named: [:]))
+            icons: Icons(color: nil, weight: nil, named: [:], apps: [:], files: [:]))
     }()
 }

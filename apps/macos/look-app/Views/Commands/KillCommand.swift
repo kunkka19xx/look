@@ -113,6 +113,11 @@ struct KillCommandView: View {
 
     let onSelect: (KillCommand.Candidate) -> Void
 
+    private func icon(of candidate: KillCommand.Candidate) -> NSImage {
+        themeStore.namedProcessIcon(forPID: candidate.pid) ?? candidate.icon
+            ?? NSWorkspace.shared.icon(for: .application)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
@@ -121,8 +126,10 @@ struct KillCommandView: View {
                         onSelect(candidate)
                     } label: {
                         HStack(spacing: 10) {
-                            Image(nsImage: candidate.icon ?? NSWorkspace.shared.icon(for: .application))
+                            Image(nsImage: icon(of: candidate))
                                 .resizable()
+                                .scaledToFit()
+                                .foregroundStyle(themeStore.iconColor(or: .primary))
                                 .frame(width: 20, height: 20)
                             Text(candidate.displayName)
                                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .medium))

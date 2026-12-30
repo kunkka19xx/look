@@ -77,7 +77,68 @@ extension AppCommand {
     }
 }
 
+/// What a theme looks a path's icon up by.
+enum ThemeFileKind {
+    case app(bundleID: String)
+    case folder
+    case file(pathExtension: String)
+    /// Keeps the icon macOS gives it.
+    case system
+
+    static let folderKey = "folder"
+    static let otherFileKey = "file"
+
+    private static let appExtension = "app"
+
+    init(path: String) {
+        let url = URL(fileURLWithPath: path)
+        let pathExtension = url.pathExtension.lowercased()
+        let about = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        if pathExtension == Self.appExtension {
+            self = Bundle(url: url)?.bundleIdentifier.map { .app(bundleID: $0) } ?? .system
+        } else if DeleteTargetLogic.isTrashPath(path, homeDirectory: NSHomeDirectory()) {
+            self = .system
+        } else if about?.isDirectory == true, about?.isPackage != true {
+            self = .folder
+        } else {
+            self = .file(pathExtension: pathExtension)
+        }
+    }
+}
+
 extension ThemeStore {
+    /// The icon of the app, file or folder at `path`.
+    func fileIcon(forPath path: String) -> NSImage {
+        themedFileIcon(forPath: path) ?? RowIconCache.icon(forFile: path)
+    }
+
+    private func themedFileIcon(forPath path: String) -> NSImage? {
+        let icons = activeTheme.icons
+        guard !path.isEmpty, !(icons.apps.isEmpty && icons.files.isEmpty) else { return nil }
+        switch fileKind(ofPath: path) {
+        case .app(let bundleID): return namedAppIcon(bundleID)
+        case .folder: return icons.files[ThemeFileKind.folderKey].flatMap(themeImage)
+        case .file(let pathExtension):
+            return (icons.files[pathExtension] ?? icons.files[ThemeFileKind.otherFileKey]).flatMap(themeImage)
+        case .system: return nil
+        }
+    }
+
+    /// The theme's own icon for an app; nil leaves it to macOS.
+    func namedAppIcon(_ bundleID: String?) -> NSImage? {
+        guard let bundleID else { return nil }
+        return activeTheme.icons.apps[bundleID.lowercased()].flatMap(themeImage)
+    }
+
+    func processIcon(forPID pid: Int32) -> NSImage {
+        namedProcessIcon(forPID: pid) ?? LauncherProcessFeature.icon(forPID: pid)
+    }
+
+    func namedProcessIcon(forPID pid: Int32) -> NSImage? {
+        guard !activeTheme.icons.apps.isEmpty else { return nil }
+        return namedAppIcon(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier)
+    }
+
     /// The theme's own image or symbol for `icon`; nil leaves it to Look.
     func namedIcon(_ icon: ThemeIcon) -> NSImage? {
         guard let source = activeTheme.icons.named[icon.rawValue] else { return nil }
@@ -98,7 +159,12 @@ extension ThemeStore {
     /// What the theme on screen names and macOS cannot draw.
     func iconWarnings() -> [String] {
         let theme = activeTheme
-        return theme.icons.named.sorted { $0.key < $1.key }.compactMap { name, source in
+        let icons = theme.icons
+        let everyIcon =
+            icons.named.map { ($0.key, $0.value) }
+            + icons.apps.map { ("apps.\($0.key)", $0.value) }
+            + icons.files.map { ("files.\($0.key)", $0.value) }
+        return everyIcon.sorted { $0.0 < $1.0 }.compactMap { name, source in
             guard themeImage(source) == nil else { return nil }
             switch source {
             case .symbol(let symbol): return "\(theme.id): icons.\(name): macOS has no symbol '\(symbol)'"

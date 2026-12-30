@@ -41,14 +41,15 @@ extension LauncherView {
     private var runningAppTiles: [AppStripTile] {
         runningAppsService.items.map { app in
             AppStripTile(
-                id: String(app.id), name: app.name, icon: app.icon,
+                id: String(app.id), name: app.name,
+                icon: themeStore.namedAppIcon(app.bundleIdentifier) ?? app.icon,
                 isActive: runningAppsService.activePID == app.id)
         }
     }
 
     private var pinnedAppTiles: [AppStripTile] {
         barSlotService.shownPins.map { pin in
-            AppStripTile(id: pin.id, name: pin.title ?? pin.id, icon: pin.path.map(RowIconCache.icon(forFile:)))
+            AppStripTile(id: pin.id, name: pin.title ?? pin.id, icon: pin.path.map(themeStore.fileIcon))
         }
     }
 

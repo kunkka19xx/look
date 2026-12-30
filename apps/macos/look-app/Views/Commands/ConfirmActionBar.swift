@@ -48,6 +48,8 @@ struct ConfirmActionBar: View {
         HStack(spacing: 12) {
             Image(nsImage: request.icon)
                 .resizable()
+                .scaledToFit()
+                .foregroundStyle(themeStore.iconColor(or: .primary))
                 .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(request.title)

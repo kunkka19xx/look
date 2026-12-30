@@ -320,7 +320,8 @@ extension LauncherView {
         askToKill(
             pid: candidate.pid,
             name: candidate.displayName,
-            icon: candidate.icon ?? NSWorkspace.shared.icon(for: .application),
+            icon: themeStore.namedProcessIcon(forPID: candidate.pid) ?? candidate.icon
+                ?? NSWorkspace.shared.icon(for: .application),
             detail: candidate.detail,
             kill: { runKillCommand(candidate: candidate) }
         )

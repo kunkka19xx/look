@@ -76,7 +76,7 @@ extension LauncherView {
         askToKill(
             pid: pid,
             name: selected.title,
-            icon: LauncherProcessFeature.icon(forPID: pid),
+            icon: themeStore.processIcon(forPID: pid),
             detail: LauncherProcessFeature.pidLabel(pid: pid, ports: selected.processPorts ?? []),
             kill: { killProcess(pid: pid, name: selected.title) }
         )
