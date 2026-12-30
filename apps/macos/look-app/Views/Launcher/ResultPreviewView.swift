@@ -350,12 +350,12 @@ struct ResultPreviewView: View {
         if result.isSettingsRow {
             let settingsPath = "/System/Applications/System Settings.app"
             if FileManager.default.fileExists(atPath: settingsPath) {
-                return NSWorkspace.shared.icon(forFile: settingsPath)
+                return themeStore.fileIcon(forPath: settingsPath)
             }
             let legacyPath = "/System/Applications/System Preferences.app"
-            return NSWorkspace.shared.icon(forFile: legacyPath)
+            return themeStore.fileIcon(forPath: legacyPath)
         }
-        return NSWorkspace.shared.icon(forFile: result.path)
+        return themeStore.fileIcon(forPath: result.path)
     }
 
     /// The bundle behind an app or System Settings row, nil for anything else.
@@ -428,6 +428,8 @@ struct ResultPreviewView: View {
                 HStack(spacing: 12) {
                     Image(nsImage: largeIcon)
                         .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(themeStore.iconColor(or: .primary))
                         .frame(width: 48, height: 48)
                         .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)
 
@@ -591,7 +593,7 @@ struct ResultPreviewView: View {
                 Spacer()
             }
 
-            let appIcons = SourceBlockIcons.appIcons(forSteps: blockSteps, limit: 8)
+            let appIcons = SourceBlockIcons.appIcons(forSteps: blockSteps, limit: 8, themeStore: themeStore)
             if !appIcons.isEmpty {
                 // What the steps will actually bring up. Only steps that name an
                 // app contribute, so the strip never implies more than the block
@@ -600,6 +602,8 @@ struct ResultPreviewView: View {
                     ForEach(Array(appIcons.enumerated()), id: \.offset) { _, icon in
                         Image(nsImage: icon)
                             .resizable()
+                            .scaledToFit()
+                            .foregroundStyle(themeStore.iconColor(or: .primary))
                             .frame(width: 24, height: 24)
                     }
                 }
@@ -925,7 +929,7 @@ struct ResultPreviewView: View {
     // MARK: - Process preview
 
     private var processIcon: NSImage {
-        result.processPID.map(LauncherProcessFeature.icon) ?? NSWorkspace.shared.icon(for: .unixExecutable)
+        result.processPID.map(themeStore.processIcon) ?? NSWorkspace.shared.icon(for: .unixExecutable)
     }
 
     private func formattedStart(_ epoch: UInt64) -> String {
@@ -949,6 +953,8 @@ struct ResultPreviewView: View {
             HStack(spacing: 12) {
                 Image(nsImage: processIcon)
                     .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(themeStore.iconColor(or: .primary))
                     .frame(width: 40, height: 40)
 
                 VStack(alignment: .leading, spacing: 4) {

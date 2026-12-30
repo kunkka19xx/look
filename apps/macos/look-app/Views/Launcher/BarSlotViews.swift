@@ -130,6 +130,8 @@ private struct AppStripIconItem: View {
             Image(nsImage: icon)
                 .resizable()
                 .interpolation(.high)
+                .scaledToFit()
+                .foregroundStyle(themeStore.iconColor(or: .primary))
                 .frame(width: iconSize, height: iconSize)
                 .clipShape(RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous))
         } else {

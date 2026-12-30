@@ -111,6 +111,10 @@ pub(crate) struct Layer {
     pub gap: Option<f32>,
     pub icons: BTreeMap<&'static str, Icon>,
     pub icon_weight: Option<IconWeight>,
+    /// By the platform's own app id, lowercased.
+    pub app_icons: BTreeMap<String, Icon>,
+    /// By extension, or `folder` and `file`, lowercased.
+    pub file_icons: BTreeMap<String, Icon>,
 }
 
 impl Layer {
@@ -133,6 +137,8 @@ impl Layer {
         take(&mut self.icon_weight, &top.icon_weight);
         self.icons
             .extend(top.icons.iter().map(|(name, icon)| (*name, icon.clone())));
+        self.app_icons.extend(top.app_icons.clone());
+        self.file_icons.extend(top.file_icons.clone());
         self.paints
             .extend(top.paints.iter().map(|(slot, paint)| (*slot, *paint)));
     }
@@ -169,6 +175,8 @@ const FONT: &str = "font";
 const SHAPE: &str = "shape";
 const ICONS_KEY: &str = "icons";
 const ICON_WEIGHT: &str = "weight";
+const APP_ICONS: &str = "apps";
+const FILE_ICONS: &str = "files";
 
 /// `Err` only when the text is not TOML. A value that does not fit is a
 /// warning and is left out, so one typo never takes the theme down. `folder`
@@ -371,19 +379,53 @@ fn icons(
             }
             return true;
         }
+        if key == APP_ICONS {
+            keyed_icons(value, path, folder, &mut layer.app_icons, warnings);
+            return true;
+        }
+        if key == FILE_ICONS {
+            keyed_icons(value, path, folder, &mut layer.file_icons, warnings);
+            return true;
+        }
         let Some(name) = ICONS.iter().find(|name| **name == key) else {
             return false;
         };
-        if let Some(raw) = text(path, value, warnings) {
-            match Icon::parse(&raw, folder) {
-                Ok(icon) => {
-                    layer.icons.insert(name, icon);
-                }
-                Err(problem) => warnings.push(format!("{path}: {problem}")),
-            }
+        if let Some(icon) = icon(value, path, folder, warnings) {
+            layer.icons.insert(name, icon);
         }
         true
     });
+}
+
+/// Icons under names only the shell can know, such as an app's id.
+fn keyed_icons(
+    value: &Value,
+    path: &str,
+    folder: Option<&Path>,
+    icons: &mut BTreeMap<String, Icon>,
+    warnings: &mut Vec<String>,
+) {
+    section(value, path, warnings, |key, value, path, warnings| {
+        // TOML reads an unquoted com.apple.Safari as tables in tables.
+        if value.is_table() {
+            warnings.push(format!("{path}: a name with dots needs quotes"));
+        } else if let Some(icon) = icon(value, path, folder, warnings) {
+            icons.insert(key.trim_start_matches('.').to_lowercase(), icon);
+        }
+        true
+    });
+}
+
+fn icon(
+    value: &Value,
+    path: &str,
+    folder: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Option<Icon> {
+    let raw = text(path, value, warnings)?;
+    Icon::parse(&raw, folder)
+        .map_err(|problem| warnings.push(format!("{path}: {problem}")))
+        .ok()
 }
 
 fn joined(prefix: &str, key: &str) -> String {
@@ -481,6 +523,26 @@ mod tests {
         let text = |platform| file.layer_for(platform).paints[&Slot::Text].rgb;
         assert_eq!(text(Platform::Linux), [1.0; 3]);
         assert_eq!(text(Platform::MacOs), [0.0; 3]);
+    }
+
+    #[test]
+    fn app_and_file_icons_are_keyed_by_id_and_extension() {
+        let mut warnings = Vec::new();
+        let file = parse(
+            "[icons.apps]\n\"com.apple.Safari\" = \"safari\"\ncom.apple.Mail = \"envelope\"\n\n[icons.files]\n\".PDF\" = \"doc\"\nfolder = \"folder\"\n\n[linux.icons.files]\nfolder = \"inode\"\n",
+            None,
+            &mut warnings,
+        )
+        .expect("toml");
+        assert_eq!(warnings, ["icons.apps.com: a name with dots needs quotes"]);
+        let symbol = |name: &str| Icon::Symbol(name.to_string());
+        let mac = file.layer_for(Platform::MacOs);
+        assert_eq!(mac.app_icons["com.apple.safari"], symbol("safari"));
+        assert_eq!(mac.file_icons["pdf"], symbol("doc"));
+        assert_eq!(mac.file_icons["folder"], symbol("folder"));
+        let linux = file.layer_for(Platform::Linux);
+        assert_eq!(linux.file_icons["folder"], symbol("inode"));
+        assert_eq!(linux.file_icons["pdf"], symbol("doc"));
     }
 
     #[test]

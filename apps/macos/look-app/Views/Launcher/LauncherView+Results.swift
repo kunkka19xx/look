@@ -682,7 +682,7 @@ extension LauncherView {
                     displayName: result.title,
                     path: result.path,
                     kind: result.kind,
-                    icon: NSWorkspace.shared.icon(forFile: result.path)
+                    icon: themeStore.fileIcon(forPath: result.path)
                 )
             }
     }

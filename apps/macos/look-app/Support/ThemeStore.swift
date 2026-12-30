@@ -144,9 +144,22 @@ final class ThemeStore: ObservableObject {
         return image
     }
 
+    /// Reading an app's identifier opens its bundle, too slow for each redraw.
+    private var fileKinds: [String: ThemeFileKind] = [:]
+    private static let fileKindLimit = 256
+
+    func fileKind(ofPath path: String) -> ThemeFileKind {
+        if let known = fileKinds[path] { return known }
+        if fileKinds.count >= Self.fileKindLimit { fileKinds = [:] }
+        let kind = ThemeFileKind(path: path)
+        fileKinds[path] = kind
+        return kind
+    }
+
     private func reloadThemes(entries: [String: String]) {
         plainThemes = [:]
         themeImages = [:]
+        fileKinds = [:]
         resolved = nil
         themes = EngineBridge.shared.themes(entries: entries).themes
     }

@@ -224,7 +224,8 @@ enum SourceBlockIcons {
     /// The app icons a bundle's steps will bring up, deduplicated and in step
     /// order. Steps that name no app contribute nothing, so the strip never
     /// implies more than the block does.
-    static func appIcons(forSteps steps: [String], limit: Int) -> [NSImage] {
+    @MainActor
+    static func appIcons(forSteps steps: [String], limit: Int, themeStore: ThemeStore) -> [NSImage] {
         var seen = Set<String>()
         var icons: [NSImage] = []
         for step in steps {
@@ -233,7 +234,7 @@ enum SourceBlockIcons {
                 seen.insert(name.lowercased()).inserted,
                 let path = bundlePath(forAppNamed: name)
             else { continue }
-            icons.append(RowIconCache.icon(forFile: path))
+            icons.append(themeStore.fileIcon(forPath: path))
         }
         return icons
     }

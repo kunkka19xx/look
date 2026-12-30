@@ -127,6 +127,10 @@ pub struct Icons {
     pub color: Option<Rgba>,
     pub weight: Option<IconWeight>,
     pub named: BTreeMap<&'static str, Icon>,
+    /// By the platform's own app id, lowercased.
+    pub apps: BTreeMap<String, Icon>,
+    /// By extension, or `folder` and `file` (any other file), lowercased.
+    pub files: BTreeMap<String, Icon>,
 }
 
 /// The theme `entries` (a config's keys) select, as `platform` draws it.
@@ -185,6 +189,8 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
                 .map(|paint| paint.or_alpha(OPAQUE)),
             weight: layer.icon_weight,
             named: layer.icons,
+            apps: layer.app_icons,
+            files: layer.file_icons,
         },
         warnings,
     }

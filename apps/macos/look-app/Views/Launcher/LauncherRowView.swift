@@ -111,25 +111,25 @@ struct LauncherRowView: View, Equatable {
                 return declared
             }
             if rowIsItsPath {
-                return RowIconCache.icon(forFile: result.path)
+                return themeStore.fileIcon(forPath: result.path)
             }
             return themeStore.iconImage(.action)
         }
 
         // Not cached: a process icon is keyed to a live pid, and pids are reused.
         if result.kind == .process, let pid = result.processPID {
-            return LauncherProcessFeature.icon(forPID: pid)
+            return themeStore.processIcon(forPID: pid)
         }
 
         if result.isSettingsRow {
             let settingsPath = "/System/Applications/System Settings.app"
             if FileManager.default.fileExists(atPath: settingsPath) {
-                return RowIconCache.icon(forFile: settingsPath)
+                return themeStore.fileIcon(forPath: settingsPath)
             }
             let legacyPath = "/System/Applications/System Preferences.app"
-            return RowIconCache.icon(forFile: legacyPath)
+            return themeStore.fileIcon(forPath: legacyPath)
         }
-        return RowIconCache.icon(forFile: result.path)
+        return themeStore.fileIcon(forPath: result.path)
     }
 
     private var pathInfo: String {

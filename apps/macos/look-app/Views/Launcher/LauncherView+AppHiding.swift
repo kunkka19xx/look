@@ -19,7 +19,7 @@ extension LauncherView {
         }
 
         pendingConfirm = ConfirmRequest(
-            icon: NSWorkspace.shared.icon(forFile: selected.path),
+            icon: themeStore.fileIcon(forPath: selected.path),
             title: "Hide \(selected.title)?",
             detail: "Add it to app_exclude_names in .look/config.",
             onConfirm: { confirmHideApp(selected) }
