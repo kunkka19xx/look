@@ -6,27 +6,6 @@ struct AppCommand: Identifiable {
     let title: String
     let detail: String
     let placeholder: String
-
-    var symbolName: String {
-        switch id {
-        case AppConstants.Launcher.Command.shell:
-            return "terminal"
-        case AppConstants.Launcher.Command.calc:
-            return "function"
-        case AppConstants.Launcher.Command.kill:
-            return "xmark.circle"
-        case AppConstants.Launcher.Command.sys:
-            return "info.circle"
-        case AppConstants.Launcher.Command.pomo:
-            return "timer"
-        case AppConstants.Launcher.Command.todo:
-            return "checklist"
-        case AppConstants.Launcher.Command.speed:
-            return "speedometer"
-        default:
-            return "terminal"
-        }
-    }
 }
 
 struct QuickFolderDefinition {
@@ -678,15 +657,9 @@ enum AppConstants {
             /// Caption when today falls in the intercalary (leap) lunar month.
             static let lunarLeapLabel = "Lunar leap"
 
-            /// SF Symbol for the Battery info tile, and its label when a battery
-            /// is present.
-            static let batteryIconName = "battery.100"
-            /// SF Symbol shown in place of `batteryIconName` while charging.
-            static let batteryChargingIconName = "battery.100.bolt"
             /// On a machine with no battery (e.g. a Mac mini), the Battery tile
-            /// shows system uptime instead, with this label and icon.
+            /// shows system uptime instead, with this label.
             static let uptimeLabel = "Uptime"
-            static let uptimeIconName = "clock.arrow.circlepath"
         }
 
         /// Catalog order is the whole shortcut mapping: ⌘N selects the Nth entry

@@ -2,10 +2,12 @@
 //! it says for one. Every value is optional; resolving decides the rest.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use toml::{Table, Value};
 
 use crate::color::Paint;
+use crate::icons::{ICONS, Icon, IconWeight};
 use crate::platform::{Appearance, GAP_MAX, Platform, RADIUS_MAX, Surface};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,6 +36,7 @@ pub(crate) enum Slot {
     MessageBackground,
     MessageBorder,
     MessageText,
+    IconColor,
 }
 
 impl Slot {
@@ -89,6 +92,7 @@ impl Slot {
             Slot::MessageBackground => "background",
             Slot::MessageBorder => "border",
             Slot::MessageText => "text",
+            Slot::IconColor => "color",
         }
     }
 }
@@ -105,6 +109,8 @@ pub(crate) struct Layer {
     pub radius: Option<f32>,
     pub border_width: Option<f32>,
     pub gap: Option<f32>,
+    pub icons: BTreeMap<&'static str, Icon>,
+    pub icon_weight: Option<IconWeight>,
 }
 
 impl Layer {
@@ -124,6 +130,9 @@ impl Layer {
         take(&mut self.radius, &top.radius);
         take(&mut self.border_width, &top.border_width);
         take(&mut self.gap, &top.gap);
+        take(&mut self.icon_weight, &top.icon_weight);
+        self.icons
+            .extend(top.icons.iter().map(|(name, icon)| (*name, icon.clone())));
         self.paints
             .extend(top.paints.iter().map(|(slot, paint)| (*slot, *paint)));
     }
@@ -158,10 +167,17 @@ const SYNTAX: &str = "syntax";
 const MESSAGE: &str = "message";
 const FONT: &str = "font";
 const SHAPE: &str = "shape";
+const ICONS_KEY: &str = "icons";
+const ICON_WEIGHT: &str = "weight";
 
 /// `Err` only when the text is not TOML. A value that does not fit is a
-/// warning and is left out, so one typo never takes the theme down.
-pub(crate) fn parse(contents: &str, warnings: &mut Vec<String>) -> Result<ThemeFile, String> {
+/// warning and is left out, so one typo never takes the theme down. `folder`
+/// holds the images the theme names.
+pub(crate) fn parse(
+    contents: &str,
+    folder: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Result<ThemeFile, String> {
     let table: Table = toml::from_str(contents).map_err(|err| err.to_string())?;
     let mut file = ThemeFile {
         name: None,
@@ -179,7 +195,7 @@ pub(crate) fn parse(contents: &str, warnings: &mut Vec<String>) -> Result<ThemeF
                 Some(platform) => match value {
                     Value::Table(own) => {
                         file.platforms
-                            .push((platform, read_layer(&own, &key, warnings)));
+                            .push((platform, read_layer(&own, &key, folder, warnings)));
                     }
                     _ => warnings.push(format!("{key}: expected a table")),
                 },
@@ -189,11 +205,16 @@ pub(crate) fn parse(contents: &str, warnings: &mut Vec<String>) -> Result<ThemeF
             },
         }
     }
-    file.shared = read_layer(&layer_table, "", warnings);
+    file.shared = read_layer(&layer_table, "", folder, warnings);
     Ok(file)
 }
 
-fn read_layer(table: &Table, prefix: &str, warnings: &mut Vec<String>) -> Layer {
+fn read_layer(
+    table: &Table,
+    prefix: &str,
+    folder: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Layer {
     let mut layer = Layer::default();
     for (key, value) in table {
         let path = joined(prefix, key);
@@ -275,6 +296,7 @@ fn read_layer(table: &Table, prefix: &str, warnings: &mut Vec<String>) -> Layer 
                     _ => false,
                 },
             ),
+            ICONS_KEY => icons(value, &path, folder, &mut layer, warnings),
             _ => warnings.push(format!("{path}: unknown key")),
         }
     }
@@ -312,11 +334,53 @@ fn paints(
         let Some(slot) = slots.iter().find(|slot| slot.key() == key) else {
             return false;
         };
-        match value.as_str().and_then(Paint::parse) {
-            Some(paint) => {
-                layer.paints.insert(*slot, paint);
+        paint(value, path, *slot, layer, warnings);
+        true
+    });
+}
+
+fn paint(value: &Value, path: &str, slot: Slot, layer: &mut Layer, warnings: &mut Vec<String>) {
+    match value.as_str().and_then(Paint::parse) {
+        Some(paint) => {
+            layer.paints.insert(slot, paint);
+        }
+        None => warnings.push(format!("{path}: expected #rrggbb or #rrggbbaa")),
+    }
+}
+
+fn icons(
+    value: &Value,
+    path: &str,
+    folder: Option<&Path>,
+    layer: &mut Layer,
+    warnings: &mut Vec<String>,
+) {
+    section(value, path, warnings, |key, value, path, warnings| {
+        if key == Slot::IconColor.key() {
+            paint(value, path, Slot::IconColor, layer, warnings);
+            return true;
+        }
+        if key == ICON_WEIGHT {
+            let weight = value.as_str().map(str::trim);
+            layer.icon_weight = IconWeight::ALL
+                .into_iter()
+                .find(|w| Some(w.key()) == weight);
+            if layer.icon_weight.is_none() {
+                let weights = IconWeight::ALL.map(IconWeight::key).join(", ");
+                warnings.push(format!("{path}: expected one of {weights}"));
             }
-            None => warnings.push(format!("{path}: expected #rrggbb or #rrggbbaa")),
+            return true;
+        }
+        let Some(name) = ICONS.iter().find(|name| **name == key) else {
+            return false;
+        };
+        if let Some(raw) = text(path, value, warnings) {
+            match Icon::parse(&raw, folder) {
+                Ok(icon) => {
+                    layer.icons.insert(name, icon);
+                }
+                Err(problem) => warnings.push(format!("{path}: {problem}")),
+            }
         }
         true
     });
@@ -394,7 +458,7 @@ mod tests {
         for escape in ["\\n", "\\r", "\\u2028"] {
             let mut warnings = Vec::new();
             let contents = format!("[font]\nfamily = \"Menlo{escape}ui_theme=x\"\n");
-            let file = parse(&contents, &mut warnings).expect("is TOML");
+            let file = parse(&contents, None, &mut warnings).expect("is TOML");
             assert_eq!(file.shared.font_family, None, "{escape}");
             assert_eq!(warnings.len(), 1, "{escape}");
         }
@@ -405,6 +469,7 @@ mod tests {
         let mut warnings = Vec::new();
         let file = parse(
             "name = \"Mine\"\nshine = 1\n[colors]\ntext = \"#ffffff\"\naccent = \"blue\"\n\n[macos.colors]\ntext = \"#000000\"\n",
+            None,
             &mut warnings,
         )
         .expect("is TOML");
@@ -416,5 +481,24 @@ mod tests {
         let text = |platform| file.layer_for(platform).paints[&Slot::Text].rgb;
         assert_eq!(text(Platform::Linux), [1.0; 3]);
         assert_eq!(text(Platform::MacOs), [0.0; 3]);
+    }
+
+    #[test]
+    fn a_platform_table_replaces_one_icon_and_keeps_the_rest() {
+        let mut warnings = Vec::new();
+        let file = parse(
+            "[icons]\nweight = \"light\"\nsearch = \"find\"\nweb = \"net\"\nshine = \"x\"\n\n[macos.icons]\nweb = \"globe\"\n",
+            None,
+            &mut warnings,
+        )
+        .expect("is TOML");
+
+        assert_eq!(warnings, ["icons.shine: unknown key"]);
+        let mac = file.layer_for(Platform::MacOs);
+        assert_eq!(mac.icons["web"], Icon::Symbol("globe".to_string()));
+        assert_eq!(mac.icons["search"], Icon::Symbol("find".to_string()));
+        assert_eq!(mac.icon_weight, Some(IconWeight::Light));
+        let linux = file.layer_for(Platform::Linux);
+        assert_eq!(linux.icons["web"], Icon::Symbol("net".to_string()));
     }
 }

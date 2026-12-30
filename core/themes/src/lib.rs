@@ -4,6 +4,7 @@
 
 mod catalog;
 mod color;
+mod icons;
 mod layer;
 mod platform;
 mod resolve;
@@ -12,7 +13,8 @@ pub use catalog::{
     HIDDEN_THEMES_KEY, Listing, THEME_KEY, ThemeInfo, canonical_id, list, themes_dir,
 };
 pub use color::Rgba;
+pub use icons::{ICONS, Icon, IconWeight};
 pub use platform::{Appearance, CUSTOM, Platform, Surface};
 pub use resolve::{
-    Colors, Command, Font, Message, Resolved, Shape, Syntax, default_theme, resolve,
+    Colors, Command, Font, Icons, Message, Resolved, Shape, Syntax, default_theme, resolve,
 };

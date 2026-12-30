@@ -66,7 +66,7 @@ private struct LaunchpadTodoTile: View {
     }
 
     var body: some View {
-        LaunchpadSlotCard(themeStore: themeStore, iconName: "checklist", showsClock: true) {
+        LaunchpadSlotCard(themeStore: themeStore, icon: .todo, showsClock: true) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("\(stat.done)/\(stat.total)")
@@ -114,7 +114,7 @@ private struct LaunchpadPomoTile: View {
     private var state: PomoState { PomoSharedState.shared }
 
     var body: some View {
-        LaunchpadSlotCard(themeStore: themeStore, iconName: "timer", showsClock: true) {
+        LaunchpadSlotCard(themeStore: themeStore, icon: .pomo, showsClock: true) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(PomoCommand.formattedRemaining(state.secondsLeft))
                     .font(themeStore.uiFont(size: 30, weight: .bold))
@@ -159,7 +159,7 @@ private struct LaunchpadClockTile: View {
     var body: some View {
         LaunchpadSlotCard(
             themeStore: themeStore,
-            iconName: "clock",
+            icon: .clock,
             headerTrailing: lunar.map { AnyView(LunarBadge(lunar: $0, themeStore: themeStore)) }
         ) {
             VStack(alignment: .leading, spacing: 6) {
@@ -284,7 +284,7 @@ private let slotBorderOpacity = 0.4
 
 private struct LaunchpadSlotCard<Content: View>: View {
     var themeStore: ThemeStore
-    let iconName: String
+    let icon: ThemeIcon
     var showsClock: Bool = false
     /// Optional readout pinned to the header's top-right (e.g. the clock tile's
     /// lunar date). Stays inside this card, beside the icon.
@@ -299,9 +299,8 @@ private struct LaunchpadSlotCard<Content: View>: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: themeStore.tileRadius, style: .continuous)
                         .fill(themeStore.selectionFillColor())
-                    Image(systemName: iconName)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundColor(themeStore.accentColor())
+                    ThemeIconView(icon: icon, themeStore: themeStore, size: 20, weight: .medium)
+                        .foregroundColor(themeStore.iconColor(or: themeStore.accentColor()))
                 }
                 .frame(width: 40, height: 40)
                 Spacer(minLength: 0)

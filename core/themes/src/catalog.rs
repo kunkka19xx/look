@@ -97,11 +97,12 @@ fn exists(id: &str, dir: &Path) -> bool {
 /// The file behind `id`, read. None for Custom, which has no file, and for a
 /// theme that is not there, or unreadable or not TOML (with a warning).
 fn load(id: &str, dir: &Path, warnings: &mut Vec<String>) -> Option<ThemeFile> {
-    let contents = match BUILTIN.iter().find(|(builtin, _)| *builtin == id) {
-        Some((_, contents)) => contents.to_string(),
+    let folder = dir.join(id);
+    let (contents, folder) = match BUILTIN.iter().find(|(builtin, _)| *builtin == id) {
+        Some((_, contents)) => (contents.to_string(), None),
         None if id == CUSTOM || !plain_id(id) => return None,
-        None => match fs::read_to_string(dir.join(id).join(THEME_FILE_NAME)) {
-            Ok(contents) => contents,
+        None => match fs::read_to_string(folder.join(THEME_FILE_NAME)) {
+            Ok(contents) => (contents, Some(folder.as_path())),
             Err(err) => {
                 if err.kind() != ErrorKind::NotFound {
                     warnings.push(format!("{id}: {err}"));
@@ -111,7 +112,7 @@ fn load(id: &str, dir: &Path, warnings: &mut Vec<String>) -> Option<ThemeFile> {
         },
     };
     let mut found = Vec::new();
-    let parsed = layer::parse(&contents, &mut found);
+    let parsed = layer::parse(&contents, folder, &mut found);
     warnings.extend(found.into_iter().map(|warning| format!("{id}: {warning}")));
     match parsed {
         Ok(file) => Some(file),
