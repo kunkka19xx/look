@@ -35,7 +35,7 @@ extension LauncherView {
         }
 
         if isCommandMode {
-            pendingKillCandidate = nil
+            pendingConfirm = nil
             if activeCommandAcceptsInput {
                 focusActiveInput(recoveryDelays: [0.0, 0.04], activateApp: false)
             } else {
@@ -354,9 +354,8 @@ extension LauncherView {
         }
         focusRequestToken &+= 1
         isQueryFocused = false
-        // Don't leave a stale Empty Trash confirmation to reappear on next show.
-        pendingEmptyTrashCount = nil
-        pendingHideAppResult = nil
+        // Don't leave a stale question to reappear on next show.
+        pendingConfirm = nil
         // Levels do not survive a hide (§2.10). Their rows were produced live
         // from a row that may not even exist by the next open, and coming back
         // to a list with no visible way in would be worse than starting fresh.

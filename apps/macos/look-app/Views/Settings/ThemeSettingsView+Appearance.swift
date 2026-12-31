@@ -9,13 +9,18 @@ extension ThemeSettingsView {
 
                 settingRow(Self.themeLabel) {
                     Picker(Self.themeLabel, selection: $settings.uiTheme) {
-                        ForEach(BuiltinThemePreset.options(including: settings.uiTheme)) { preset in
-                            Text(preset.pickerTitle).tag(preset)
+                        ForEach(themeStore.themeOptions(including: settings.uiTheme)) { theme in
+                            Text(theme.pickerTitle).tag(theme.id)
                         }
                     }
                     .settingsMenuPicker()
                     .onChange(of: settings.uiTheme) { _, newValue in
-                        themeStore.applyBuiltinTheme(newValue)
+                        themeStore.applyTheme(newValue)
+                    }
+                } trailing: {
+                    if themeStore.canResetToTheme {
+                        Button(Self.resetThemeLabel) { themeStore.resetToTheme() }
+                            .help(Self.resetThemeHelp)
                     }
                 }
 
@@ -293,6 +298,8 @@ extension ThemeSettingsView {
 
     private static let launcherSection = "Launcher"
     private static let themeLabel = "Theme"
+    private static let resetThemeLabel = "Reset to theme"
+    private static let resetThemeHelp = "Drop your own colors, blur, font and shape and show the theme as it was made."
     private static let switchGap: CGFloat = 30
     private static let switchLabelGap: CGFloat = 10
     private static let superActionsSwitch = LauncherSwitch(

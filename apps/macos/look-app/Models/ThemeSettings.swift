@@ -237,9 +237,9 @@ struct ThemeSettings: Codable, Equatable {
 
     var themeName: String = ""
 
-    /// Preset shown in the Settings picker. Custom by default because the values
-    /// above are no preset's; `ThemeStore` re-detects it whenever config is read.
-    var uiTheme: BuiltinThemePreset = .custom
+    /// Theme id shown in the Settings picker. Custom by default because the values
+    /// above are no theme's; `ThemeStore` re-detects it whenever config is read.
+    var uiTheme: String = ThemeInfo.customID
 
     // Background image
     var backgroundImagePath: String?

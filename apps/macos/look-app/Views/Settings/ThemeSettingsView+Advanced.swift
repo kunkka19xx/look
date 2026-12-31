@@ -251,14 +251,7 @@ extension ThemeSettingsView {
                             hint: "Regenerate a fresh default config file. Your current file will be replaced."
                         ) {
                             Button("Create Fresh Config") {
-                                showFreshConfigConfirm = true
-                                freshConfigMessage = nil
-                            }
-                        } trailing: {
-                            if let freshConfigMessage {
-                                Text(freshConfigMessage)
-                                    .font(themeStore.uiFont(size: CGFloat(settings.fontSize - 2), weight: .regular))
-                                    .foregroundStyle(themeStore.mutedTextColor())
+                                askForFreshConfig()
                             }
                         }
 
@@ -430,16 +423,19 @@ extension ThemeSettingsView {
         fileScanLimitInput = String(settings.fileScanLimit)
     }
 
-    func runFreshConfigReset() {
+    private func askForFreshConfig() {
+        pendingConfirm = ConfirmRequest(
+            icon: NSWorkspace.shared.icon(for: .plainText),
+            title: "Create fresh config file?",
+            detail: "This will replace your current config file with default values.",
+            onConfirm: runFreshConfigReset
+        )
+    }
+
+    private func runFreshConfigReset() {
         let ok = themeStore.regenerateFreshConfigFile()
         syncIndexingInputsFromSettings()
-        freshConfigMessage = ok ? "Fresh config created" : "Failed to recreate config"
-        if ok {
-            NotificationCenter.default.post(name: .lookReloadConfigRequested, object: nil)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            freshConfigMessage = nil
-        }
+        reloadAfterWrite(ok, saved: "Fresh config created", failed: "Failed to recreate config")
         NotificationCenter.default.post(name: .lookFocusSettingsInputRequested, object: nil)
     }
 

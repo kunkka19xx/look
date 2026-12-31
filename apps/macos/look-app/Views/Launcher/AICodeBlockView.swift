@@ -17,12 +17,12 @@ struct AICodeBlockView: View {
     private var highlighted: AttributedString {
         guard let language else { return AttributedString(code) }
         return AttributedString(
-            SyntaxHighlighter.highlight(code, language: .from(token: language)))
+            SyntaxHighlighter.highlight(code, language: .from(token: language), colors: themeStore.activeTheme.syntax))
     }
 
     private var codeText: some View {
         Text(highlighted)
-            .font(.system(size: CGFloat(themeStore.settings.fontSize - 2), design: .monospaced))
+            .font(themeStore.monoFont())
             .foregroundStyle(themeStore.fontColor())
             .textSelection(.enabled)
     }
@@ -30,8 +30,7 @@ struct AICodeBlockView: View {
     /// One line of the block's own font, measured rather than guessed: the size
     /// follows the user's font-size setting.
     private var lineHeight: CGFloat {
-        let font = NSFont.monospacedSystemFont(
-            ofSize: CGFloat(themeStore.settings.fontSize - 2), weight: .regular)
+        let font = themeStore.monoNSFont()
         return ceil(font.ascender - font.descender + font.leading)
     }
 
@@ -69,7 +68,7 @@ struct AICodeBlockView: View {
                 // Scaled with the panel material: a flat darkening plate at full
                 // weight muddies Liquid Glass (see ThemeStore.surfaceFill).
                 .background(
-                    Color.black.opacity(themeStore.surfaceOpacity(0.18)),
+                    themeStore.scrimColor(opacity: themeStore.surfaceOpacity(0.18)),
                     in: RoundedRectangle(cornerRadius: themeStore.controlRadius, style: .continuous))
 
             AnswerCopyButton(text: code, themeStore: themeStore, helpLabel: "Copy code")

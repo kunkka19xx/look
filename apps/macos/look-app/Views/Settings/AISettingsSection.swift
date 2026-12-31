@@ -112,7 +112,7 @@ struct AISettingsSection: View {
             .font(.system(size: CGFloat(settings.fontSize)))
             .foregroundStyle(
                 availability.isAvailable
-                    ? Color.green.opacity(0.85)
+                    ? themeStore.successColor()
                     : themeStore.secondaryTextColor()
             )
             .contentShape(Rectangle())

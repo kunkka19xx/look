@@ -68,9 +68,10 @@ pub fn classify_url(query: &str) -> Option<UrlMatch> {
         });
     }
 
-    // Split authority (host[:port]) from an optional path.
-    let (authority, has_path) = match q.find('/') {
-        Some(i) => (&q[..i], true),
+    // A query or fragment can follow the host directly. A slash inside either
+    // one isn't a path and must not promote a bare host above local results.
+    let (authority, has_path) = match q.find(['/', '?', '#']) {
+        Some(i) => (&q[..i], q.as_bytes()[i] == b'/'),
         None => (q, false),
     };
     let (host, port) = match authority.split_once(':') {
@@ -207,6 +208,28 @@ mod tests {
             url("example.com:8443"),
             Some(("https://example.com:8443".into(), UrlTier::Structural))
         );
+    }
+
+    #[test]
+    fn query_and_fragment_can_follow_the_authority_without_a_path() {
+        for (query, scheme, tier) in [
+            ("localhost:3000?next=/home", "http", UrlTier::Structural),
+            ("127.0.0.1#status", "http", UrlTier::Structural),
+            ("example.com:8443#settings", "https", UrlTier::Structural),
+            ("github.com?tab=stars#top", "https", UrlTier::BareHost),
+            ("example.org#/inbox", "https", UrlTier::BareHost),
+            ("example.org/docs?q=a/b", "https", UrlTier::Structural),
+        ] {
+            assert_eq!(url(query), Some((format!("{scheme}://{query}"), tier)));
+        }
+        for query in [
+            "main.rs#L42",
+            "readme.md?next=/",
+            "localhost:bad?q=1",
+            "3.14#x",
+        ] {
+            assert_eq!(url(query), None, "{query}");
+        }
     }
 
     #[test]

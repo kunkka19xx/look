@@ -23,7 +23,7 @@ struct FolderPreviewView: View {
 
     private func icon(for entry: FolderEntry) -> NSImage {
         let childPath = (path as NSString).appendingPathComponent(entry.name)
-        return NSWorkspace.shared.icon(forFile: childPath)
+        return themeStore.fileIcon(forPath: childPath)
     }
 
     private func open(_ entry: FolderEntry) {
@@ -79,9 +79,7 @@ struct FolderPreviewView: View {
     @ViewBuilder
     private func row(_ entry: FolderEntry) -> some View {
         HStack(spacing: 8) {
-            Image(nsImage: icon(for: entry))
-                .resizable()
-                .frame(width: 16, height: 16)
+            ThemedImage(image: icon(for: entry), size: 16, themeStore: themeStore)
 
             Text(entry.name)
                 .font(rowFont)

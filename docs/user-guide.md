@@ -12,6 +12,8 @@ On Windows and Linux, read `Cmd` as `Ctrl`. The launcher toggle there is `Alt+Sp
 
 The first launch indexes your apps and files in the background. Results fill in as it goes.
 
+To open a link, type an address such as `localhost:3000?next=/home` or `example.org#contact` and select **Open in browser**. You don't need to add a slash before `?` or `#`.
+
 ## Keys to learn first
 
 | Key                            | What it does                               |

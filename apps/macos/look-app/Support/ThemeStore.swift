@@ -4,6 +4,33 @@ import Foundation
 import ServiceManagement
 import SwiftUI
 
+/// The settings a theme's derived colours depend on.
+struct LookChannels: Equatable {
+    private static let keys = ["ui_tint", "ui_font", "ui_border"].flatMap { prefix in
+        ["red", "green", "blue", "opacity"].map { "\(prefix)_\($0)" }
+    }
+
+    let themeName: String
+    let surface: LauncherBlurMaterial
+    let blurOpacity: Double
+    let values: [Double]
+
+    init(_ settings: ThemeSettings) {
+        themeName = settings.themeName
+        surface = settings.blurMaterial
+        blurOpacity = settings.blurOpacity
+        values = [
+            settings.tintRed, settings.tintGreen, settings.tintBlue, settings.tintOpacity,
+            settings.fontRed, settings.fontGreen, settings.fontBlue, settings.fontOpacity,
+            settings.borderRed, settings.borderGreen, settings.borderBlue, settings.borderOpacity,
+        ]
+    }
+
+    var entries: [String: String] {
+        Dictionary(uniqueKeysWithValues: zip(Self.keys, values.map { String($0) }))
+    }
+}
+
 final class ThemeStore: ObservableObject {
     // Shared instance so AppDelegate (which hosts ContentView in an
     // AppKit-owned window) and the App scene's `.commands` (zoom, theme)
@@ -17,6 +44,9 @@ final class ThemeStore: ObservableObject {
     @Published var settings: ThemeSettings {
         didSet {
             save()
+            if LookChannels(oldValue) != LookChannels(settings) {
+                resolved = nil
+            }
             if oldValue.layout != settings.layout {
                 sessionLayout = nil
             }
@@ -54,6 +84,85 @@ final class ThemeStore: ObservableObject {
     /// Written on each pin, not on Save Config, so kept outside `settings`.
     @Published private(set) var pinnedAppIDs: [String] = []
     @Published private(set) var barScript = ""
+
+    /// Every theme there is, as of the last config read.
+    @Published private(set) var themes: [ThemeInfo] = []
+    /// Themes without the user's own `ui_*` values, by id. Dropped on each
+    /// config read, so an edited theme file is picked up.
+    private var plainThemes: [String: ResolvedTheme] = [:]
+    /// Nil once a setting it was made from changes.
+    private var resolved: ResolvedTheme?
+
+    func plainTheme(_ id: String) -> ResolvedTheme {
+        if let known = plainThemes[id] { return known }
+        let theme = EngineBridge.shared.resolveTheme(entries: [Self.themeKey: id])
+        plainThemes[id] = theme
+        return theme
+    }
+
+    /// The theme on screen: the chosen one with the settings' own colours over it.
+    var activeTheme: ResolvedTheme {
+        if let resolved { return resolved }
+        var entries = LookChannels(settings).entries
+        entries[Self.themeKey] = detectTheme(for: settings)
+        let theme = EngineBridge.shared.resolveTheme(entries: entries)
+        resolved = theme
+        return theme
+    }
+
+    private static let themeKey = "ui_theme"
+
+    /// Kept so a redraw hands SwiftUI the same image, as `RowIconCache` does.
+    /// Dropped on each config read, so an edited image is picked up.
+    /// Nil marks one macOS cannot draw, so it is not tried again.
+    private var themeImages: [ThemeImageKey: NSImage?] = [:]
+
+    private struct ThemeImageKey: Hashable {
+        let source: ResolvedTheme.Icons.Source
+        let weight: ResolvedTheme.Icons.Weight?
+    }
+
+    /// The point size only fixes a symbol's proportions: every view resizes it.
+    private static let symbolPointSize: CGFloat = 22
+
+    /// Nil when macOS cannot draw `source`.
+    func themeImage(_ source: ResolvedTheme.Icons.Source) -> NSImage? {
+        let key = ThemeImageKey(source: source, weight: activeTheme.icons.weight)
+        if let known = themeImages[key] { return known }
+        let image: NSImage?
+        switch source {
+        case .image(let path):
+            image = SourceBlockIcons.downsampled(atPath: path)
+        case .symbol(let name):
+            let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+            image =
+                key.weight.flatMap {
+                    symbol?.withSymbolConfiguration(.init(pointSize: Self.symbolPointSize, weight: $0.symbol))
+                } ?? symbol
+        }
+        themeImages.updateValue(image, forKey: key)
+        return image
+    }
+
+    /// Reading an app's identifier opens its bundle, too slow for each redraw.
+    private var fileKinds: [String: ThemeFileKind] = [:]
+    private static let fileKindLimit = 256
+
+    func fileKind(ofPath path: String) -> ThemeFileKind {
+        if let known = fileKinds[path] { return known }
+        if fileKinds.count >= Self.fileKindLimit { fileKinds = [:] }
+        let kind = ThemeFileKind(path: path)
+        fileKinds[path] = kind
+        return kind
+    }
+
+    private func reloadThemes(entries: [String: String]) {
+        plainThemes = [:]
+        themeImages = [:]
+        fileKinds = [:]
+        resolved = nil
+        themes = EngineBridge.shared.themes(entries: entries).themes
+    }
 
     enum AddExtraScanRootError: Error {
         case notDirectory
@@ -166,15 +275,11 @@ final class ThemeStore: ObservableObject {
                             warnings.append("background image not found: \(value)")
                         }
                     }
-                case "ui_theme":
-                    // Only validated here; applyThemeOverridesFromConfigFile applies it.
-                    if !value.isEmpty, BuiltinThemePreset.preset(forThemeName: value) == nil {
-                        warnings.append("theme '\(value)' not found")
-                    }
                 default:
                     break
                 }
             }
+            warnings += EngineBridge.shared.themes(entries: ConfigFileLines.keyValues(raw)).warnings
         }
 
         // Save original values before parsing
@@ -213,9 +318,10 @@ final class ThemeStore: ObservableObject {
         }
 
         _ = applyLaunchAtLoginSetting()
+        warnings += iconWarnings()
 
-        let resultTheme = detectBuiltinTheme(for: settings)
-        return ConfigReloadResult(loadedTheme: resultTheme.title, warnings: warnings)
+        let loaded = themes.first { $0.id == settings.uiTheme }
+        return ConfigReloadResult(loadedTheme: loaded?.name ?? settings.uiTheme, warnings: warnings)
     }
 
     func saveCurrentConfigToFile() -> Bool {
@@ -233,24 +339,7 @@ final class ThemeStore: ObservableObject {
         var lines = ConfigFileLines.parse(raw)
 
         ConfigFileLines.upsert(&lines, key: "ui_theme", value: savedThemeName())
-        ConfigFileLines.upsert(&lines, key: "ui_tint_red", value: String(format: "%.2f", settings.tintRed))
-        ConfigFileLines.upsert(&lines, key: "ui_tint_green", value: String(format: "%.2f", settings.tintGreen))
-        ConfigFileLines.upsert(&lines, key: "ui_tint_blue", value: String(format: "%.2f", settings.tintBlue))
-        ConfigFileLines.upsert(&lines, key: "ui_tint_opacity", value: String(format: "%.2f", settings.tintOpacity))
-        ConfigFileLines.upsert(&lines, key: "ui_blur_material", value: settings.blurMaterial.rawValue)
-        ConfigFileLines.upsert(&lines, key: "ui_blur_opacity", value: String(format: "%.2f", settings.blurOpacity))
-        ConfigFileLines.upsert(&lines, key: "ui_font_name", value: settings.fontName)
-        ConfigFileLines.upsert(&lines, key: "ui_font_size", value: String(format: "%.0f", settings.fontSize))
-        ConfigFileLines.upsert(&lines, key: "ui_font_red", value: String(format: "%.2f", settings.fontRed))
-        ConfigFileLines.upsert(&lines, key: "ui_font_green", value: String(format: "%.2f", settings.fontGreen))
-        ConfigFileLines.upsert(&lines, key: "ui_font_blue", value: String(format: "%.2f", settings.fontBlue))
-        ConfigFileLines.upsert(&lines, key: "ui_font_opacity", value: String(format: "%.2f", settings.fontOpacity))
-        ConfigFileLines.upsert(
-            &lines, key: "ui_border_thickness", value: String(format: "%.2f", settings.borderThickness))
-        ConfigFileLines.upsert(&lines, key: "ui_border_red", value: String(format: "%.2f", settings.borderRed))
-        ConfigFileLines.upsert(&lines, key: "ui_border_green", value: String(format: "%.2f", settings.borderGreen))
-        ConfigFileLines.upsert(&lines, key: "ui_border_blue", value: String(format: "%.2f", settings.borderBlue))
-        ConfigFileLines.upsert(&lines, key: "ui_border_opacity", value: String(format: "%.2f", settings.borderOpacity))
+        settings.saveLook(to: &lines, over: plainTheme(settings.themeName))
         ConfigFileLines.upsert(&lines, key: "file_scan_depth", value: String(settings.fileScanDepth))
         ConfigFileLines.upsert(&lines, key: "file_scan_limit", value: String(settings.fileScanLimit))
         ConfigFileLines.upsert(
@@ -305,13 +394,7 @@ final class ThemeStore: ObservableObject {
             &lines, key: "settings_blur_multiplier", value: String(format: "%.2f", settings.settingsBlurMultiplier))
 
         ConfigFileLines.upsert(&lines, key: BarSlot.configKey, value: settings.barSlot.rawValue)
-        ConfigFileLines.upsert(&lines, key: "inner_gap", value: String(format: "%.0f", settings.innerGap))
         ConfigFileLines.upsert(&lines, key: "layout", value: settings.layout.rawValue)
-        ConfigFileLines.upsert(
-            &lines,
-            key: "ui_surface_radius",
-            value: String(format: "%.2f", settings.surfaceRadius)
-        )
 
         // Apple Intelligence / AI features
         ConfigFileLines.upsert(&lines, key: "ai_enabled", value: settings.aiEnabled ? "true" : "false")
@@ -378,37 +461,54 @@ final class ThemeStore: ObservableObject {
     }
 
     func uiFont(size: CGFloat? = nil, weight: Font.Weight = .regular) -> Font {
-        let baseSize = size ?? CGFloat(settings.fontSize)
-        let resolvedSize = max(8, baseSize * uiScale)
-        let resolvedName = settings.fontName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !resolvedName.isEmpty, let fontName = resolveUsableFontName(resolvedName) {
-            return .custom(fontName, size: resolvedSize).weight(weight)
-        }
-
-        return .system(size: resolvedSize, weight: weight)
+        let resolvedSize = scaledFontSize(size ?? CGFloat(settings.fontSize))
+        guard let uiFaceName else { return .system(size: resolvedSize, weight: weight) }
+        return .custom(uiFaceName, size: resolvedSize).weight(weight)
     }
 
     /// The AppKit twin of `uiFont`, for NSView-backed inputs (the smooth-caret
     /// fields). Same family / size / scale resolution so the search and command
     /// bars render in the user's theme font instead of the system default.
     func uiNSFont(size: CGFloat? = nil, weight: NSFont.Weight = .regular) -> NSFont {
-        let baseSize = size ?? CGFloat(settings.fontSize)
-        let resolvedSize = max(8, baseSize * uiScale)
-        let resolvedName = settings.fontName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !resolvedName.isEmpty,
-            let fontName = resolveUsableFontName(resolvedName),
-            let custom = NSFont(name: fontName, size: resolvedSize)
-        {
-            return custom
-        }
-
-        return .systemFont(ofSize: resolvedSize, weight: weight)
+        let resolvedSize = scaledFontSize(size ?? CGFloat(settings.fontSize))
+        return uiFaceName.flatMap { NSFont(name: $0, size: resolvedSize) }
+            ?? .systemFont(ofSize: resolvedSize, weight: weight)
     }
 
-    /// Code and other fixed-width text in the preview: the system mono face,
-    /// scaled like `uiFont` so it zooms with the prose beside it.
-    func monoNSFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        .monospacedSystemFont(ofSize: max(8, size * uiScale), weight: weight)
+    private static let minimumFontSize: CGFloat = 8
+
+    private func scaledFontSize(_ size: CGFloat) -> CGFloat {
+        max(Self.minimumFontSize, size * uiScale)
+    }
+
+    /// Nil draws the system's own.
+    private var uiFaceName: String? {
+        let name = settings.fontName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : resolveUsableFontName(name)
+    }
+
+    /// Code and other fixed-width text: the theme's code font, scaled like
+    /// `uiFont` so it zooms with the prose beside it, and a step smaller.
+    func monoNSFont(size: CGFloat? = nil) -> NSFont {
+        let resolvedSize = scaledFontSize(size ?? CGFloat(settings.fontSize) - Self.codeSizeStep)
+        return monoFaceName.flatMap { NSFont(name: $0, size: resolvedSize) }
+            ?? .monospacedSystemFont(ofSize: resolvedSize, weight: .regular)
+    }
+
+    func monoFont(size: CGFloat? = nil) -> Font { Font(monoNSFont(size: size)) }
+
+    private static let codeSizeStep: CGFloat = 2
+
+    /// Kept because looking for a font that is not installed walks them all.
+    private var monoFace: (family: String, name: String?)?
+
+    /// Nil draws the system's own.
+    private var monoFaceName: String? {
+        let family = activeTheme.font.mono
+        if let monoFace, monoFace.family == family { return monoFace.name }
+        let name = family == ResolvedTheme.Font.systemMono ? nil : resolveUsableFontName(family)
+        monoFace = (family, name)
+        return name
     }
 
     func fontNameSuggestions(for input: String, limit: Int = 8) -> [String] {
@@ -508,7 +608,7 @@ final class ThemeStore: ObservableObject {
     }
 
     /// The theme the user chose, kept even once they tune values away from it.
-    /// Dropping it on divergence left `activeAppearanceStyle()` nil, so one
+    /// Dropping it on divergence left no active theme, so one
     /// slider silently re-derived the whole palette. Only Custom clears it.
     private func savedThemeName() -> String {
         settings.themeName
@@ -534,11 +634,10 @@ final class ThemeStore: ObservableObject {
         // Base, not override: the ui_* keys below win. Applied last, it threw
         // away tuned values on every load. Accepted cost: a hand-written
         // `ui_theme` no longer beats ui_* keys already in the file.
-        if let themeValue = ConfigFileLines.keyValues(raw)["ui_theme"],
-            let preset = BuiltinThemePreset.preset(forThemeName: themeValue)
-        {
-            applyBuiltinTheme(preset)
-        }
+        let entries = ConfigFileLines.keyValues(raw)
+        reloadThemes(entries: entries)
+        settings.themeName = entries[Self.themeKey] ?? ""
+        settings.takeLook(of: plainTheme(settings.themeName))
 
         for line in raw.split(whereSeparator: \.isNewline) {
             let stripped = ConfigFileLines.stripComment(String(line)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -554,10 +653,6 @@ final class ThemeStore: ObservableObject {
             let value = stripped[stripped.index(after: splitPoint)...].trimmingCharacters(in: .whitespacesAndNewlines)
 
             switch key {
-            case "ui_theme":
-                // Empty is Custom, and must clear a preset the file no longer
-                // names - the ui_* keys below are then the whole theme.
-                settings.themeName = value
             case "ui_tint_red":
                 if let parsed = parseUnitDouble(value) {
                     settings.tintRed = parsed
@@ -583,9 +678,8 @@ final class ThemeStore: ObservableObject {
                     settings.blurOpacity = parsed
                 }
             case "ui_font_name":
-                if !value.isEmpty {
-                    settings.fontName = value
-                }
+                // Empty is the system font.
+                settings.fontName = value
             case "ui_font_size":
                 if let parsed = parsePositiveDouble(value) {
                     settings.fontSize = parsed
@@ -607,7 +701,8 @@ final class ThemeStore: ObservableObject {
                     settings.fontOpacity = parsed
                 }
             case "ui_border_thickness":
-                if let parsed = parsePositiveDouble(value) {
+                // 0 is no border.
+                if let parsed = Double(value), parsed >= 0 {
                     settings.borderThickness = parsed
                 }
             case "ui_border_red":
@@ -749,7 +844,7 @@ final class ThemeStore: ObservableObject {
         applyBarConfig(ConfigFileLines.keyValues(raw))
 
         // Keeps the Settings picker in step when the config file is what changed.
-        settings.uiTheme = detectBuiltinTheme(for: settings)
+        settings.uiTheme = detectTheme(for: settings)
     }
 
     private func applyBarConfig(_ entries: [String: String]) {
@@ -1021,28 +1116,11 @@ final class ThemeStore: ObservableObject {
         skip_dir_names=node_modules,target,build,dist,library,applications,old firefox data,deriveddata,pods,vendor,out,coverage,tmp,cache,venv
 
         # UI theme
-        # Preset: catppuccin, tokyoNight, rosePine, gruvbox, dracula, kanagawa, kindle,
-        # liquid (liquid needs macOS 26; it falls back to the classic surface below that).
-        # A preset supplies base values; the ui_* keys below override it. The name stays
-        # recorded as you tune, until you pick Custom. Empty = only the keys below.
+        # A built-in (catppuccin, tokyo-night, rose-pine, gruvbox, dracula, kanagawa,
+        # kindle, or liquid on macOS 26) or one from ~/.look/themes. Empty = Custom.
+        # The look comes from the theme. Settings writes a ui_* key here only for
+        # what you change over it.
         ui_theme=
-        ui_tint_red=0.08
-        ui_tint_green=0.10
-        ui_tint_blue=0.12
-        ui_tint_opacity=0.55
-        ui_blur_material=hudWindow
-        ui_blur_opacity=0.95
-        ui_font_name=SF Pro Text
-        ui_font_size=14
-        ui_font_red=0.96
-        ui_font_green=0.96
-        ui_font_blue=0.98
-        ui_font_opacity=0.96
-        ui_border_thickness=1.0
-        ui_border_red=1.0
-        ui_border_green=1.0
-        ui_border_blue=1.0
-        ui_border_opacity=0.12
 
         # Right end of the search bar: running, pinned, todo, script, none
         bar_slot=running
@@ -1051,10 +1129,6 @@ final class ThemeStore: ObservableObject {
         # With bar_slot=script: a command, or the path of a script, whose first
         # output line the bar shows
         bar_script=
-
-        # Inner gap (points, 0-24) between the three home panes; 0 = classic flat layout
-        inner_gap=7
-        ui_surface_radius=1.50
 
         # Window layout: split (results + preview) or compact (smaller, results only)
         layout=split

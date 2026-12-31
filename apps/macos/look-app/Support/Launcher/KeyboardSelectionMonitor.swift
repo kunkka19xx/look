@@ -7,7 +7,6 @@ private typealias KeyCode = AppConstants.Launcher.KeyCode
 @MainActor
 final class KeyboardSelectionMonitor {
     private var monitor: Any?
-    private var isKillConfirmationActive: @MainActor () -> Bool = { false }
     nonisolated private static let logger = Logger(subsystem: "noah-code.Look", category: "ui-key")
     nonisolated private static let debugKeyLoggingEnabled: Bool = {
         let env = ProcessInfo.processInfo.environment
@@ -70,16 +69,9 @@ final class KeyboardSelectionMonitor {
         /// Escape inside a drill-down goes back one level. True means it did.
         onPopLevel: (@MainActor () -> Bool)? = nil,
         onEscapeHome: (@MainActor () -> Bool)? = nil,
-        onConfirmKill: (@MainActor () -> Void)? = nil,
-        onCancelKill: (@MainActor () -> Void)? = nil,
-        killConfirmationActive: @escaping @MainActor () -> Bool = { false },
+        pendingConfirm: @escaping @MainActor () -> ConfirmRequest? = { nil },
+        onCloseConfirm: @escaping @MainActor () -> Void = {},
         onRequestDelete: (@MainActor () -> Void)? = nil,
-        onConfirmDelete: (@MainActor () -> Void)? = nil,
-        onCancelDelete: (@MainActor () -> Void)? = nil,
-        deleteConfirmationActive: @escaping @MainActor () -> Bool = { false },
-        onConfirmHideApp: (@MainActor () -> Void)? = nil,
-        onCancelHideApp: (@MainActor () -> Void)? = nil,
-        hideAppConfirmationActive: @escaping @MainActor () -> Bool = { false },
         onCancelAction: (@MainActor () -> Void)? = nil,
         actionConfirmationActive: @escaping @MainActor () -> Bool = { false },
         onUndoAction: (@MainActor () -> Bool)? = nil,
@@ -98,7 +90,6 @@ final class KeyboardSelectionMonitor {
         onToggleSettings: (@MainActor () -> Void)? = nil
     ) {
         guard monitor == nil else { return }
-        self.isKillConfirmationActive = killConfirmationActive
 
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if ShortcutCapture.isActive { return event }
@@ -110,30 +101,8 @@ final class KeyboardSelectionMonitor {
                 "down keyCode=\(event.keyCode) chars=\(event.charactersIgnoringModifiers ?? "") flagsRaw=\(flags.rawValue) inCommand=\(inCommandMode())"
             )
 
-            // Modal: eats what it does not recognise so no shortcut can act on a
-            // selection mid-hide. Cmd+Q is exempt, a prompt must not trap the user.
-            if hideAppConfirmationActive() {
-                let char = event.charactersIgnoringModifiers?.lowercased()
-                if flags == [.command] && char == "q" {
-                    return event
-                }
-                if event.keyCode == KeyCode.escape {
-                    onCancelHideApp?()
-                    return nil
-                }
-                if event.keyCode == KeyCode.returnKey || event.keyCode == KeyCode.keypadEnter {
-                    onConfirmHideApp?()
-                    return nil
-                }
-                if char == "y" {
-                    onConfirmHideApp?()
-                    return nil
-                }
-                if char == "n" {
-                    onCancelHideApp?()
-                    return nil
-                }
-                return nil
+            if let request = pendingConfirm() {
+                return request.handle(event, close: onCloseConfirm)
             }
 
             // Open: the menu owns navigation. ⌘J/⌘K and ⌃J/⌃K step through it
@@ -422,16 +391,6 @@ final class KeyboardSelectionMonitor {
                     return nil
                 }
 
-                if killConfirmationActive() {
-                    onCancelKill?()
-                    return nil
-                }
-
-                if deleteConfirmationActive() {
-                    onCancelDelete?()
-                    return nil
-                }
-
                 if actionConfirmationActive() {
                     onCancelAction?()
                     return nil
@@ -454,36 +413,6 @@ final class KeyboardSelectionMonitor {
                     onHideLauncher()
                 }
                 return nil
-            }
-
-            if killConfirmationActive() {
-                let char = event.charactersIgnoringModifiers?.lowercased()
-                if char == "y" {
-                    onConfirmKill?()
-                    return nil
-                }
-                if char == "n" {
-                    onCancelKill?()
-                    return nil
-                }
-            }
-
-            if deleteConfirmationActive() {
-                // Enter confirms too - and must be swallowed so it doesn't fall
-                // through to handleSubmit and *open* the file being deleted.
-                if event.keyCode == KeyCode.returnKey || event.keyCode == KeyCode.keypadEnter {
-                    onConfirmDelete?()
-                    return nil
-                }
-                let char = event.charactersIgnoringModifiers?.lowercased()
-                if char == "y" {
-                    onConfirmDelete?()
-                    return nil
-                }
-                if char == "n" {
-                    onCancelDelete?()
-                    return nil
-                }
             }
 
             if event.keyCode == KeyCode.tab {

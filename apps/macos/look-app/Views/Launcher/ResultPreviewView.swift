@@ -160,11 +160,7 @@ struct ResultPreviewView: View {
         return formatter
     }()
 
-    private var clipboardIcon: NSImage {
-        NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
-            ?? NSWorkspace.shared.icon(for: .plainText)
-    }
+    private var clipboardIcon: NSImage { themeStore.iconImage(.clipboard) }
 
     /// The synthesized calculator row - no file/bundle behind it, so it gets
     /// its own branch like clipboard rows do.
@@ -173,7 +169,7 @@ struct ResultPreviewView: View {
         return false
     }
 
-    private var calcIcon: NSImage { LauncherCalcFeature.icon() }
+    private var calcIcon: NSImage { themeStore.namedIcon(.calculator) ?? LauncherCalcFeature.icon() }
 
     /// The planner-proposed action row: no file behind it, so it gets its own
     /// hero panel - icon, the plan (the point of the row), a type badge, and
@@ -230,9 +226,7 @@ struct ResultPreviewView: View {
     }
 
     private func linkIcon(_ url: String) -> NSImage {
-        NSImage(
-            systemSymbolName: LinkRowAppearance.symbol(forURL: url), accessibilityDescription: nil)
-            ?? NSWorkspace.shared.icon(for: .plainText)
+        themeStore.iconImage(LinkRowAppearance.icon(forURL: url))
     }
 
     /// "Teams  ·  14:30  ·  in 4 min", or "FaceTime audio  ·  mobile  ·  +1 …",
@@ -246,11 +240,7 @@ struct ResultPreviewView: View {
         VStack(spacing: 14) {
             Spacer(minLength: 0)
 
-            Image(nsImage: linkIcon(url))
-                .resizable()
-                .scaledToFit()
-                .frame(width: 52, height: 52)
-                .foregroundStyle(themeStore.accentColor())
+            ThemedImage(image: linkIcon(url), size: 52, themeStore: themeStore, usual: themeStore.accentColor())
 
             Text(result.title)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize + 5), weight: .bold))
@@ -326,10 +316,7 @@ struct ResultPreviewView: View {
         VStack(spacing: 14) {
             Spacer(minLength: 0)
 
-            Image(nsImage: calcIcon)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 56, height: 56)
+            ThemedImage(image: calcIcon, size: 56, themeStore: themeStore)
 
             Text(result.title)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize + 14), weight: .bold))
@@ -353,20 +340,15 @@ struct ResultPreviewView: View {
 
     private var largeIcon: NSImage {
         if result.isSettingsRow {
-            let settingsPath = "/System/Applications/System Settings.app"
-            if FileManager.default.fileExists(atPath: settingsPath) {
-                return NSWorkspace.shared.icon(forFile: settingsPath)
-            }
-            let legacyPath = "/System/Applications/System Preferences.app"
-            return NSWorkspace.shared.icon(forFile: legacyPath)
+            return themeStore.fileIcon(forPath: AppConstants.systemSettingsPath)
         }
-        return NSWorkspace.shared.icon(forFile: result.path)
+        return themeStore.fileIcon(forPath: result.path)
     }
 
     /// The bundle behind an app or System Settings row, nil for anything else.
     private var bundlePath: String? {
         if result.isSettingsRow {
-            return "/System/Applications/System Settings.app"
+            return AppConstants.systemSettingsPath
         }
         return result.kind == .app ? result.path : nil
     }
@@ -431,9 +413,7 @@ struct ResultPreviewView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    Image(nsImage: largeIcon)
-                        .resizable()
-                        .frame(width: 48, height: 48)
+                    ThemedImage(image: largeIcon, size: 48, themeStore: themeStore)
                         .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)
 
                     VStack(alignment: .leading, spacing: 4) {
@@ -573,10 +553,8 @@ struct ResultPreviewView: View {
             HStack(spacing: 12) {
                 // The same icon the row is drawn with, else the bolt.
                 if let declared = SourceBlockIcons.declaredIcon(for: result) {
-                    Image(nsImage: declared)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 48, height: 48)
+                    ThemedImage(
+                        image: declared, size: 48, themeStore: themeStore, isSharp: true, isDeclared: true)
                 } else {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 26))
@@ -596,16 +574,14 @@ struct ResultPreviewView: View {
                 Spacer()
             }
 
-            let appIcons = SourceBlockIcons.appIcons(forSteps: blockSteps, limit: 8)
+            let appIcons = SourceBlockIcons.appIcons(forSteps: blockSteps, limit: 8, themeStore: themeStore)
             if !appIcons.isEmpty {
                 // What the steps will actually bring up. Only steps that name an
                 // app contribute, so the strip never implies more than the block
                 // does.
                 HStack(spacing: 6) {
                     ForEach(Array(appIcons.enumerated()), id: \.offset) { _, icon in
-                        Image(nsImage: icon)
-                            .resizable()
-                            .frame(width: 24, height: 24)
+                        ThemedImage(image: icon, size: 24, themeStore: themeStore)
                     }
                 }
             }
@@ -728,7 +704,7 @@ struct ResultPreviewView: View {
     private func capturedText(_ text: String) -> some View {
         let shown = PreviewText.visible(text)
         Text(shown.text)
-            .font(.system(size: CGFloat(themeStore.settings.fontSize - 2), design: .monospaced))
+            .font(themeStore.monoFont())
             .foregroundStyle(themeStore.secondaryTextColor())
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -801,11 +777,7 @@ struct ResultPreviewView: View {
     /// at it. The capture time lives in the InfoRow at the foot and only there.
     private func clipboardPreviewHeader(icon: NSImage, title: String) -> some View {
         HStack(spacing: 10) {
-            Image(nsImage: icon)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 34, height: 34)
-                .foregroundStyle(themeStore.accentColor())
+            ThemedImage(image: icon, size: 34, themeStore: themeStore, usual: themeStore.accentColor())
             Text(title)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize + 1), weight: .semibold))
                 .foregroundStyle(themeStore.fontColor())
@@ -836,7 +808,7 @@ struct ResultPreviewView: View {
         let capturedAt = result.clipboardCapturedAt.map { Self.clipboardDateFormatter.string(from: $0) } ?? "Unknown"
         let characterCount = result.clipboardCharacterCount ?? content.count
         let lineCount = result.clipboardLineCount ?? max(1, content.split(whereSeparator: \.isNewline).count)
-        let previewFont = themeStore.monoNSFont(size: CGFloat(themeStore.settings.fontSize - 2))
+        let previewFont = themeStore.monoNSFont()
 
         return VStack(alignment: .leading, spacing: 10) {
             clipboardPreviewHeader(icon: clipboardIcon, title: "Clipboard item")
@@ -930,7 +902,7 @@ struct ResultPreviewView: View {
     // MARK: - Process preview
 
     private var processIcon: NSImage {
-        result.processPID.map(LauncherProcessFeature.icon) ?? NSWorkspace.shared.icon(for: .unixExecutable)
+        result.processPID.map(themeStore.processIcon) ?? NSWorkspace.shared.icon(for: .unixExecutable)
     }
 
     private func formattedStart(_ epoch: UInt64) -> String {
@@ -952,9 +924,7 @@ struct ResultPreviewView: View {
     private var processPreview: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                Image(nsImage: processIcon)
-                    .resizable()
-                    .frame(width: 40, height: 40)
+                ThemedImage(image: processIcon, size: 40, themeStore: themeStore)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(result.title)
@@ -984,7 +954,7 @@ struct ResultPreviewView: View {
                         .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
                         .foregroundStyle(themeStore.mutedTextColor())
                     Text(detail.cmdline)
-                        .font(.system(size: CGFloat(themeStore.settings.fontSize - 2), design: .monospaced))
+                        .font(themeStore.monoFont())
                         .foregroundStyle(themeStore.secondaryTextColor())
                         .lineLimit(4)
                         .textSelection(.enabled)

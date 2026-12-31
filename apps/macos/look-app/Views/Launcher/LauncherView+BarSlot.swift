@@ -1,7 +1,6 @@
 import SwiftUI
 
 extension LauncherView {
-    static let pinBannerDuration = 2.0
 
     func refreshBarSlot() {
         barSlotService.refresh(slot: barSlot, pinnedIDs: themeStore.pinnedAppIDs, script: themeStore.barScript)
@@ -42,14 +41,15 @@ extension LauncherView {
     private var runningAppTiles: [AppStripTile] {
         runningAppsService.items.map { app in
             AppStripTile(
-                id: String(app.id), name: app.name, icon: app.icon,
+                id: String(app.id), name: app.name,
+                icon: themeStore.namedAppIcon(app.bundleIdentifier) ?? app.icon,
                 isActive: runningAppsService.activePID == app.id)
         }
     }
 
     private var pinnedAppTiles: [AppStripTile] {
         barSlotService.shownPins.map { pin in
-            AppStripTile(id: pin.id, name: pin.title ?? pin.id, icon: pin.path.map(RowIconCache.icon(forFile:)))
+            AppStripTile(id: pin.id, name: pin.title ?? pin.id, icon: pin.path.map(themeStore.fileIcon))
         }
     }
 
@@ -86,7 +86,7 @@ extension LauncherView {
         case nil:
             (message, style) = ("Pin failed: the config could not be written", .error)
         }
-        showBanner(message, style: style, duration: Self.pinBannerDuration)
+        showBanner(message, style: style)
         refreshQuickActions()
     }
 }

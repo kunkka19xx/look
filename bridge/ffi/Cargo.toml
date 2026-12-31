@@ -25,6 +25,7 @@ look-qactions = { path = "../../core/qactions" }
 look-ranking = { path = "../../core/ranking" }
 look-snow = { path = "../../core/snow" }
 look-storage = { path = "../../core/storage" }
+look-themes = { path = "../../core/themes" }
 look-todo = { path = "../../core/todo" }
 look-tools = { path = "../../core/tools" }
 serde = { version = "1", features = ["derive"] }

@@ -11,9 +11,8 @@ struct WebSuggestionPreviewView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(themeStore.accentColor())
+            ThemeIconView(icon: .search, themeStore: themeStore, size: 44, weight: .light)
+                .foregroundStyle(themeStore.iconColor(or: themeStore.accentColor()))
 
             Text(query)
                 .font(themeStore.uiFont(size: fontSize + 3, weight: .semibold))

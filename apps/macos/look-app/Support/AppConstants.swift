@@ -6,27 +6,6 @@ struct AppCommand: Identifiable {
     let title: String
     let detail: String
     let placeholder: String
-
-    var symbolName: String {
-        switch id {
-        case AppConstants.Launcher.Command.shell:
-            return "terminal"
-        case AppConstants.Launcher.Command.calc:
-            return "function"
-        case AppConstants.Launcher.Command.kill:
-            return "xmark.circle"
-        case AppConstants.Launcher.Command.sys:
-            return "info.circle"
-        case AppConstants.Launcher.Command.pomo:
-            return "timer"
-        case AppConstants.Launcher.Command.todo:
-            return "checklist"
-        case AppConstants.Launcher.Command.speed:
-            return "speedometer"
-        default:
-            return "terminal"
-        }
-    }
 }
 
 struct QuickFolderDefinition {
@@ -57,6 +36,8 @@ struct QuickFolderDefinition {
 }
 
 enum AppConstants {
+    static let systemSettingsPath = "/System/Applications/System Settings.app"
+
     /// Resting radii, scaled by the Corner Radius setting through
     /// `ThemeStore`. A radius that follows an element's geometry instead - an
     /// icon mask, a circular badge, a heatmap cell - is not one of these.
@@ -384,7 +365,6 @@ enum AppConstants {
             static let launchFailedBanner = "Could not start"
             /// Shown when no `file_manager` is declared, which is the default.
             static let systemFileManagerName = "Finder"
-            static let bannerDuration: TimeInterval = 2.4
             /// Long enough for the terminal to have made its new window, so
             /// activating raises that one and not the window it already had.
             static let activationSettleNanoseconds: UInt64 = 350_000_000
@@ -463,13 +443,10 @@ enum AppConstants {
             static let copiedBanner = "Copied clipboard item"
             static let deletedBanner = "Clipboard item deleted"
             static let nonFileBanner = "Clipboard items are not files"
-            static let copiedBannerDuration = 1.2
-            static let infoBannerDuration = 1.1
             /// Why a Cmd+I paste could not happen.
             static let accessibilityDeniedBanner =
                 "Allow Look under Privacy > Accessibility to paste into other apps"
             static let secureInputBanner = "Secure input is on, so paste is blocked here"
-            static let blockedBannerDuration = 3.0
         }
 
         /// The `ci"` history. Shares rows and storage with Clipboard above;
@@ -682,15 +659,9 @@ enum AppConstants {
             /// Caption when today falls in the intercalary (leap) lunar month.
             static let lunarLeapLabel = "Lunar leap"
 
-            /// SF Symbol for the Battery info tile, and its label when a battery
-            /// is present.
-            static let batteryIconName = "battery.100"
-            /// SF Symbol shown in place of `batteryIconName` while charging.
-            static let batteryChargingIconName = "battery.100.bolt"
             /// On a machine with no battery (e.g. a Mac mini), the Battery tile
-            /// shows system uptime instead, with this label and icon.
+            /// shows system uptime instead, with this label.
             static let uptimeLabel = "Uptime"
-            static let uptimeIconName = "clock.arrow.circlepath"
         }
 
         /// Catalog order is the whole shortcut mapping: ⌘N selects the Nth entry

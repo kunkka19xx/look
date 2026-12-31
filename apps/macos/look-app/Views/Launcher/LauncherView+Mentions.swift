@@ -104,7 +104,7 @@ extension LauncherView {
         // Wording lives with the enum (`TextExtraction.Failure.message`); only
         // how loudly to say it is a view decision.
         let style: BannerStyle = failure == .unreadable ? .error : .info
-        showBanner(failure.message(for: name), style: style, duration: 1.6)
+        showBanner(failure.message(for: name), style: style)
     }
 
     func dismissMentionPopup() {
@@ -234,7 +234,7 @@ extension LauncherView {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(file.title)
                                 .font(themeStore.uiFont(size: CGFloat(fontSize - 2), weight: .medium))
-                                .foregroundStyle(themeStore.fontColor())
+                                .foregroundStyle(themeStore.rowTextColor(selected: index == mentionHighlight))
                                 .lineLimit(1)
                             // The full path, not `subtitle`: two files with
                             // the same name is the normal case, and only the
@@ -242,7 +242,7 @@ extension LauncherView {
                             // the folder nearest the file stays readable.
                             Text(PathDisplay.abbreviated(file.path))
                                 .font(themeStore.uiFont(size: CGFloat(fontSize - 4), weight: .regular))
-                                .foregroundStyle(themeStore.mutedTextColor())
+                                .foregroundStyle(themeStore.rowMutedColor(selected: index == mentionHighlight))
                                 .lineLimit(1)
                                 .truncationMode(.head)
                         }

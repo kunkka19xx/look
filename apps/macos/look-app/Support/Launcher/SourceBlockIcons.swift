@@ -177,7 +177,7 @@ enum SourceBlockIcons {
     /// to 64MB to be drawn 20pt wide. ImageIO scales during decode, so the
     /// oversized bitmap never exists. Nil when the file is not an image the
     /// system can read, which leaves the caller its other fallbacks.
-    private static func downsampled(atPath path: String) -> NSImage? {
+    static func downsampled(atPath path: String) -> NSImage? {
         let url = URL(fileURLWithPath: path) as CFURL
         guard let source = CGImageSourceCreateWithURL(url, nil) else { return nil }
         let options: [CFString: Any] = [
@@ -224,7 +224,8 @@ enum SourceBlockIcons {
     /// The app icons a bundle's steps will bring up, deduplicated and in step
     /// order. Steps that name no app contribute nothing, so the strip never
     /// implies more than the block does.
-    static func appIcons(forSteps steps: [String], limit: Int) -> [NSImage] {
+    @MainActor
+    static func appIcons(forSteps steps: [String], limit: Int, themeStore: ThemeStore) -> [NSImage] {
         var seen = Set<String>()
         var icons: [NSImage] = []
         for step in steps {
@@ -233,7 +234,7 @@ enum SourceBlockIcons {
                 seen.insert(name.lowercased()).inserted,
                 let path = bundlePath(forAppNamed: name)
             else { continue }
-            icons.append(RowIconCache.icon(forFile: path))
+            icons.append(themeStore.fileIcon(forPath: path))
         }
         return icons
     }

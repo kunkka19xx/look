@@ -47,7 +47,7 @@ extension LauncherView {
         }
         catchUpPanel()
         guard !actionMenuDescriptors.isEmpty else {
-            showBanner("Nothing to do here", style: .info, duration: 1.2)
+            showBanner("Nothing to do here", style: .info)
             return
         }
         actionMenuIndex = 0
@@ -161,7 +161,7 @@ extension LauncherView {
                     closeActionMenu()
                     showBanner(
                         "\(title): \(planned?.error ?? "the core did not answer")",
-                        style: .error, duration: 4.0)
+                        style: .error)
                     return
                 }
                 let question = [planned.title, planned.detail]
@@ -189,15 +189,14 @@ extension LauncherView {
             }.value
             await MainActor.run {
                 if let failure = ran?.error ?? (ran == nil ? "the core did not answer" : nil) {
-                    showBanner("\(title): \(failure)", style: .error, duration: 4.0)
+                    showBanner("\(title): \(failure)", style: .error)
                     return
                 }
                 guard let ran else { return }
                 // No summary means the connector has not answered yet, which
                 // is not the same as it having finished.
                 showBanner(
-                    ran.summary ?? "\(title): started", style: ran.ok ? .info : .warning,
-                    duration: ran.ok ? 2.0 : 4.0)
+                    ran.summary ?? "\(title): started", style: ran.ok ? .info : .warning)
             }
         }
     }

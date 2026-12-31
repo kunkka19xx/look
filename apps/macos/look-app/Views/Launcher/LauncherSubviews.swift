@@ -85,14 +85,14 @@ struct SearchInputBar: View {
             if showsSnowman {
                 snowman
             } else {
-                Image(
-                    systemName: breadcrumb != nil
-                        ? "chevron.right"
-                        : (isCommandMode ? "terminal" : (isAIMode ? "sparkles" : "magnifyingglass"))
+                ThemeIconView(
+                    icon: breadcrumb != nil ? .breadcrumb : (isCommandMode ? .command : (isAIMode ? .ai : .search)),
+                    themeStore: themeStore
                 )
                 .foregroundStyle(
-                    isCommandMode || isAIMode || breadcrumb != nil
-                        ? themeStore.accentColor() : themeStore.secondaryTextColor()
+                    themeStore.iconColor(
+                        or: isCommandMode || isAIMode || breadcrumb != nil
+                            ? themeStore.accentColor() : themeStore.secondaryTextColor())
                 )
                 .contentTransition(.symbolEffect(.replace))
             }
@@ -207,9 +207,9 @@ struct CommandListView: View {
             LazyVStack(spacing: 3) {
                 ForEach(commands) { command in
                     HStack(spacing: 6) {
-                        Image(systemName: command.symbolName)
+                        ThemeIconView(icon: command.icon, themeStore: themeStore)
                             .frame(width: 18, height: 18)
-                            .foregroundStyle(themeStore.accentColor())
+                            .foregroundStyle(themeStore.iconColor(or: themeStore.accentColor()))
                         VStack(alignment: .leading, spacing: 1) {
                             Text("/\(command.title)")
                                 .font(
@@ -264,8 +264,8 @@ struct CommandInputBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: command.symbolName)
-                .foregroundStyle(themeStore.accentColor())
+            ThemeIconView(icon: command.icon, themeStore: themeStore)
+                .foregroundStyle(themeStore.iconColor(or: themeStore.accentColor()))
 
             SmoothCaretTextField(
                 text: $text,
@@ -298,8 +298,8 @@ struct CommandHeaderBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: command.symbolName)
-                .foregroundStyle(themeStore.accentColor())
+            ThemeIconView(icon: command.icon, themeStore: themeStore)
+                .foregroundStyle(themeStore.iconColor(or: themeStore.accentColor()))
 
             Text(subtitle)
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .regular))
@@ -468,9 +468,7 @@ struct PickedPillsBar: View {
         RemovablePill(themeStore: themeStore, removeLabel: "Remove \(result.title)") {
             onRemove(key)
         } label: {
-            Image(nsImage: RowIconCache.icon(forFile: result.path))
-                .resizable()
-                .frame(width: Layout.pillIcon, height: Layout.pillIcon)
+            ThemedImage(image: themeStore.fileIcon(forPath: result.path), size: Layout.pillIcon, themeStore: themeStore)
             Text(result.title)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -520,11 +518,13 @@ struct HintBar: View {
                 .layoutPriority(1)
 
             if let todo {
-                Text("  •  ")
-                    .font(hintFont)
-                    .foregroundStyle(themeStore.hintTextColor())
-                    .lineLimit(1)
-                    .fixedSize()
+                if !hint.isEmpty {
+                    Text("  •  ")
+                        .font(hintFont)
+                        .foregroundStyle(themeStore.hintTextColor())
+                        .lineLimit(1)
+                        .fixedSize()
+                }
                 Button(action: todo.onTap) {
                     HStack(spacing: 5) {
                         Image(systemName: "checklist")

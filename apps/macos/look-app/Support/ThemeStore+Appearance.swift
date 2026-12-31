@@ -3,16 +3,6 @@ import SwiftUI
 extension ThemeStore {
     /// Bases for the opaque command-mode surfaces. Dark adds the tint to a
     /// near-black base; on paper that would clip past white, so light mixes.
-    private enum CommandSurface {
-        static let darkBackgroundBase = 0.18
-        static let darkBackgroundBlueBase = 0.20
-        static let darkPanelBase = 0.13
-        static let darkPanelBlueBase = 0.15
-        static let lightBackgroundBase = 0.94
-        static let lightPanelBase = 0.87
-        static let tintWeight = 0.25
-    }
-
     // MARK: - Appearance Tokens
 
     func fontColor(opacityMultiplier: Double = 1.0) -> Color {
@@ -20,25 +10,14 @@ extension ThemeStore {
         return Color(red: settings.fontRed, green: settings.fontGreen, blue: settings.fontBlue, opacity: alpha)
     }
 
-    func secondaryTextColor() -> Color {
-        // Try theme's color first if set, otherwise derive from main text
-        if let token = activeAppearanceStyle()?.textSecondary {
-            return color(from: token, opacity: settings.fontOpacity)
-        }
-        return dimmableColor(baseColor: fontColor(), factor: 0.82)
-    }
+    func secondaryTextColor() -> Color { activeTheme.colors.textSecondary.color }
 
     /// The bottom hint line and the copyright beside it read as one quiet strip.
     func hintTextColor() -> Color {
         fontColor(opacityMultiplier: 0.5)
     }
 
-    func mutedTextColor() -> Color {
-        if let token = activeAppearanceStyle()?.textMuted {
-            return color(from: token, opacity: settings.fontOpacity * 0.78)
-        }
-        return dimmableColor(baseColor: fontColor(), factor: 0.64)
-    }
+    func mutedTextColor() -> Color { activeTheme.colors.textMuted.color }
 
     /// Muted everywhere except on glass. Glass keeps whatever is on the desktop
     /// visible through it, so the dimmest text in the app loses against a white
@@ -47,19 +26,9 @@ extension ThemeStore {
         settings.blurMaterial.rendersGlass ? secondaryTextColor() : mutedTextColor()
     }
 
-    func panelFillColor() -> Color {
-        if let style = activeAppearanceStyle(), let token = style.panelFill {
-            return color(from: token, opacity: style.panelFillOpacity)
-        }
-        return Color(red: 0.10, green: 0.10, blue: 0.12, opacity: 0.30)
-    }
+    func panelFillColor() -> Color { activeTheme.colors.panel.color }
 
-    func controlFillColor() -> Color {
-        if let style = activeAppearanceStyle(), let token = style.controlFill {
-            return color(from: token, opacity: style.controlFillOpacity)
-        }
-        return Color(red: 0.18, green: 0.18, blue: 0.20, opacity: 0.30)
-    }
+    func controlFillColor() -> Color { activeTheme.colors.control.color }
 
     /// A plate drawn inside an already-materialized panel: chat bubbles, the
     /// thinking/stop bars, note pills, key caps. Scaled per material so Liquid
@@ -74,101 +43,47 @@ extension ThemeStore {
         min(1, max(0, opacity * settings.blurMaterial.surfaceOpacityScale))
     }
 
-    func dividerColor() -> Color {
-        if let style = activeAppearanceStyle(), let token = style.divider {
-            return color(from: token, opacity: style.dividerOpacity)
-        }
-        return Color(red: 0.40, green: 0.40, blue: 0.44, opacity: 0.20)
+    func dividerColor() -> Color { activeTheme.colors.divider.color }
+
+    func selectionFillColor() -> Color { activeTheme.colors.selection.color }
+
+    /// A row's title, and what sits beside or under it.
+    func rowTextColor(selected: Bool) -> Color {
+        selected ? activeTheme.selection.text.color : fontColor()
     }
 
-    func selectionFillColor() -> Color {
-        if let style = activeAppearanceStyle(), let token = style.selectionFill {
-            return color(from: token, opacity: style.selectionFillOpacity)
-        }
-        return Color(red: 0.50, green: 0.50, blue: 0.58, opacity: 0.25)
+    func rowMutedColor(selected: Bool) -> Color {
+        selected ? activeTheme.selection.textMuted.color : mutedTextColor()
     }
 
-    /// The fill a theme without the token falls back to. Named once, so the
-    /// matching `on*` colour reads the same value the fill was drawn from: a
-    /// hand-written white paired with a pale green at 1.5:1 is how this went
-    /// wrong before.
-    private enum SemanticFallback {
-        static let success = ThemeRGB(red: 0.65, green: 0.90, blue: 0.62)
-        static let warning = ThemeRGB(red: 0.96, green: 0.86, blue: 0.66)
-        static let danger = ThemeRGB(red: 0.94, green: 0.50, blue: 0.55)
+    func accentColor() -> Color { activeTheme.colors.accent.color }
+
+    func onAccentColor() -> Color { activeTheme.colors.onAccent.color }
+
+    func successColor() -> Color { activeTheme.colors.success.color }
+
+    func onSuccessColor() -> Color { activeTheme.colors.onSuccess.color }
+
+    func warningColor() -> Color { activeTheme.colors.warning.color }
+
+    func onWarningColor() -> Color { activeTheme.colors.onWarning.color }
+
+    func dangerColor() -> Color { activeTheme.colors.danger.color }
+
+    func onDangerColor() -> Color { activeTheme.colors.onDanger.color }
+
+    /// A neutral button on a message: a wash of the message's own text, so the
+    /// label reads whatever the theme picks for either.
+    func messageButtonFill() -> Color {
+        activeTheme.message.text.color.opacity(Self.messageButtonOpacity)
     }
 
-    func accentColor() -> Color {
-        if let token = activeAppearanceStyle()?.accent {
-            return color(from: token, opacity: 1.0)
-        }
-        return fontColor(opacityMultiplier: 0.95)
-    }
+    private static let messageButtonOpacity = 0.12
 
-    func onAccentColor() -> Color {
-        if let token = activeAppearanceStyle()?.onAccent {
-            return color(from: token, opacity: 1.0)
-        }
-        // No accent token means the fill IS the font colour, so the text has
-        // to contrast with that rather than defaulting to white on white.
-        return contrastingTextColor(for: activeAppearanceStyle()?.accent ?? fontToken())
-    }
+    /// Command screens are solid: they cover the window's blur.
+    func commandModeBackgroundColor() -> Color { activeTheme.command.background.color }
 
-    func successColor() -> Color {
-        color(from: activeAppearanceStyle()?.success ?? SemanticFallback.success, opacity: 1.0)
-    }
-
-    func onSuccessColor() -> Color {
-        contrastingTextColor(for: activeAppearanceStyle()?.success ?? SemanticFallback.success)
-    }
-
-    func warningColor() -> Color {
-        color(from: activeAppearanceStyle()?.warning ?? SemanticFallback.warning, opacity: 1.0)
-    }
-
-    func onWarningColor() -> Color {
-        contrastingTextColor(for: activeAppearanceStyle()?.warning ?? SemanticFallback.warning)
-    }
-
-    func dangerColor() -> Color {
-        color(from: activeAppearanceStyle()?.danger ?? SemanticFallback.danger, opacity: 1.0)
-    }
-
-    func onDangerColor() -> Color {
-        contrastingTextColor(for: activeAppearanceStyle()?.danger ?? SemanticFallback.danger)
-    }
-
-    private func fontToken() -> ThemeRGB {
-        ThemeRGB(red: settings.fontRed, green: settings.fontGreen, blue: settings.fontBlue)
-    }
-
-    // Command-mode panels render against an opaque backdrop (no
-    // visualEffect blur, no bg image) so we need solid theme-derived
-    // colors. Both the outer backdrop and the inner card colors share
-    // the same tint contribution so they read as one continuous surface
-    // - the card is just a few points darker, like a subtle recess.
-
-    func commandModeBackgroundColor() -> Color {
-        commandSurfaceColor(
-            darkBase: ThemeRGB(
-                red: CommandSurface.darkBackgroundBase,
-                green: CommandSurface.darkBackgroundBase,
-                blue: CommandSurface.darkBackgroundBlueBase
-            ),
-            lightBase: CommandSurface.lightBackgroundBase
-        )
-    }
-
-    func commandModePanelColor() -> Color {
-        commandSurfaceColor(
-            darkBase: ThemeRGB(
-                red: CommandSurface.darkPanelBase,
-                green: CommandSurface.darkPanelBase,
-                blue: CommandSurface.darkPanelBlueBase
-            ),
-            lightBase: CommandSurface.lightPanelBase
-        )
-    }
+    func commandModePanelColor() -> Color { activeTheme.command.panel.color }
 
     /// Wash that seats a pane on the backdrop: darkens on dark, lightens on paper.
     func scrimColor(opacity: Double) -> Color {
@@ -192,7 +107,7 @@ extension ThemeStore {
     }
 
     func themeAppearance() -> ThemeAppearance {
-        activeAppearanceStyle()?.appearance ?? .dark
+        activeTheme.appearance
     }
 
     func showsChristmasDecorations() -> Bool {
@@ -238,98 +153,59 @@ extension ThemeStore {
         CGFloat(max(0, settings.borderThickness))
     }
 
-    // MARK: - Preset Resolution
+    // MARK: - Theme Resolution
 
-    func applyBuiltinTheme(_ preset: BuiltinThemePreset) {
-        guard let style = preset.style else {
+    /// Offered in Settings on this machine, plus `current` even when hidden or
+    /// not drawable here. See `LauncherBlurMaterial.options(including:)`.
+    func themeOptions(including current: String) -> [ThemeInfo] {
+        themes.filter { $0.id == current || ($0.isSupported && !$0.hidden) }
+    }
+
+    func applyTheme(_ id: String) {
+        guard id != ThemeInfo.customID else {
             // Custom owns no palette: clearing the name is what makes the
             // semantic tokens fall back to being derived from the user's colors.
             settings.themeName = ""
             return
         }
-        style.apply(to: &settings)
+        let theme = plainTheme(id)
+        let current = plainTheme(settings.themeName)
+        // A reload moves the picker too, with the user's changes already applied.
+        guard theme.id != current.id else { return }
+        var next = settings
+        next.themeName = theme.id
+        next.switchLook(from: current, to: theme, plain: plainTheme(ThemeInfo.customID))
+        settings = next
     }
 
-    func detectBuiltinTheme(for settings: ThemeSettings) -> BuiltinThemePreset {
-        if let named = BuiltinThemePreset.preset(forThemeName: settings.themeName) {
-            return named
-        }
-        for preset in BuiltinThemePreset.allCases where preset != .custom {
-            if let style = preset.style, style.matches(settings) {
-                return preset
-            }
-        }
-        return .custom
+    /// Custom has nothing to go back to: its values are the user's own.
+    var canResetToTheme: Bool {
+        settings.uiTheme != ThemeInfo.customID && settings.changesLook(of: plainTheme(settings.uiTheme))
     }
 
-    private func commandSurfaceColor(darkBase: ThemeRGB, lightBase: Double) -> Color {
-        switch themeAppearance() {
-        case .dark:
-            return Color(
-                .sRGB,
-                red: darkBase.red + settings.tintRed * CommandSurface.tintWeight,
-                green: darkBase.green + settings.tintGreen * CommandSurface.tintWeight,
-                blue: darkBase.blue + settings.tintBlue * CommandSurface.tintWeight,
-                opacity: 1.0
-            )
-        case .light:
-            return Color(
-                .sRGB,
-                red: mixedWithTint(lightBase, settings.tintRed),
-                green: mixedWithTint(lightBase, settings.tintGreen),
-                blue: mixedWithTint(lightBase, settings.tintBlue),
-                opacity: 1.0
-            )
-        }
+    func resetToTheme() {
+        let theme = plainTheme(settings.uiTheme)
+        settings.themeName = theme.id
+        settings.takeLook(of: theme)
     }
 
-    private func mixedWithTint(_ base: Double, _ tint: Double) -> Double {
-        base * (1 - CommandSurface.tintWeight) + tint * CommandSurface.tintWeight
+    /// The theme the settings name, else the built-in whose look they match: a
+    /// config from before `ui_theme` spells one out in `ui_*` keys alone.
+    func detectTheme(for settings: ThemeSettings) -> String {
+        let named = plainTheme(settings.themeName).id
+        guard named == ThemeInfo.customID else { return named }
+        return themes.first {
+            $0.builtin && $0.id != ThemeInfo.customID && Self.matches(plainTheme($0.id), settings)
+        }?.id ?? ThemeInfo.customID
     }
 
-    private func activeAppearanceStyle() -> BuiltinThemeStyle? {
-        detectBuiltinTheme(for: settings).style
-    }
-
-    private func color(from token: ThemeRGB, opacity: Double) -> Color {
-        Color(
-            red: token.red,
-            green: token.green,
-            blue: token.blue,
-            opacity: min(1, max(0, opacity))
-        )
-    }
-
-    /// Black or white, whichever actually reads on the fill. sRGB is gamma
-    /// encoded, so the pick is made on linear luminance; 0.179 is where the
-    /// contrast with black overtakes the contrast with white. Averaging the raw
-    /// channels put white on the pastel reds five themes use for danger, at
-    /// 2.5:1 where black would have been 8:1.
-    private func contrastingTextColor(for token: ThemeRGB) -> Color {
-        func linear(_ channel: Double) -> Double {
-            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
-        }
-        let luminance =
-            (0.2126 * linear(token.red)) + (0.7152 * linear(token.green))
-            + (0.0722 * linear(token.blue))
-        return luminance > 0.179 ? .black.opacity(0.90) : .white
-    }
-
-    private func dimmableColor(baseColor: Color, factor: Double) -> Color {
-        // Dim or lighten based on main text color
-        let r = settings.fontRed
-        let g = settings.fontGreen
-        let b = settings.fontBlue
-        let luminance = (0.2126 * r) + (0.7152 * g) + (0.0722 * b)
-
-        if luminance > 0.5 {
-            // Light text: dim towards black
-            return Color(red: r * factor, green: g * factor, blue: b * factor, opacity: settings.fontOpacity)
-        } else {
-            // Dark text: lighten towards white
-            return Color(
-                red: r + (1.0 - r) * (1.0 - factor), green: g + (1.0 - g) * (1.0 - factor),
-                blue: b + (1.0 - b) * (1.0 - factor), opacity: settings.fontOpacity)
-        }
+    /// Ignores the font: picking another typeface must not drop Liquid to Custom.
+    private static func matches(_ theme: ResolvedTheme, _ settings: ThemeSettings) -> Bool {
+        let tolerance = 0.01
+        let look = LookChannels(settings)
+        let own = [theme.colors.tint, theme.colors.text, theme.colors.border].flatMap { [$0.r, $0.g, $0.b, $0.a] }
+        return settings.blurMaterial == theme.surface.material
+            && abs(settings.blurOpacity - theme.blurOpacity) <= tolerance
+            && zip(own, look.values).allSatisfy { abs($0 - $1) <= tolerance }
     }
 }

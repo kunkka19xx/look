@@ -394,13 +394,14 @@ Available themes (selected via Settings > Appearance):
 | Liquid      | Liquid Glass surface, translucent fills (macOS 26+) |
 | Custom      | Auto-derived semantic colors from tint              |
 
-Themes are defined in `Themes/` folder:
+Themes come from the core, not from Swift:
 
-- `BuiltinThemeStyle`: Base style with all color tokens
-- `BuiltinThemePreset`: Dropdown selection enum
-- Individual theme files: `CatppuccinTheme.swift`, `TokyoNightTheme.swift`, etc.
+- `core/themes/builtin/*.toml`: the built-in themes. Installed ones are read from `~/.look/themes/<id>/theme.toml`
+- `core/themes`: the format and the rules for deriving colors a theme leaves out, read over FFI
+- `ResolvedTheme`: what the core hands back, every token final
+- `ThemeIcon`: the icons Look draws itself. A theme replaces them by name under `[icons]` (`look_themes::ICONS`) with a platform symbol or an image in its own folder (PNG or JPEG, up to 1 MB), and may set one `color` and `weight` for the symbols, and a `tile` color behind those that stand where an app icon would. An image keeps its own colors. `[icons.apps]` does the same for apps by bundle ID (quoted), and `[icons.files]` for files by extension, `folder`, or `file` for the rest. An icon showing a state (on, muted, restart) keeps the state's color
 
-A preset declares its `ThemeAppearance` (`.dark` or `.light`). It pins the NSVisualEffectView appearance, so a preset frosts the same way whether macOS is in Light or Dark mode, and it picks how the opaque command-mode surfaces and the pane scrims are mixed: dark themes darken, light themes lighten. A preset may also declare a `fontName`; presets that do not reset the font to the app default when applied.
+A preset declares its `ThemeAppearance` (`.dark` or `.light`). It pins the NSVisualEffectView appearance, so a preset frosts the same way whether macOS is in Light or Dark mode, and it picks how the pane scrims are mixed: dark themes darken, light themes lighten. The solid command screens come from the core (`command`): the tint with `control` over it, and cards in the plain tint. A theme may also name a font, size or shape; what it leaves at the default stays as the user has it.
 
 A preset also declares a `ThemeSurface` (`.classic` or `.liquid`), the second non-token axis alongside `ThemeAppearance`: it selects how surfaces are drawn rather than what colour they are, and scales every themed corner radius through `ThemeStore.surfaceCornerRadius(_:)`. Any new border or `clipShape` on a themed surface must go through that helper, or it desyncs from the fill behind it and draws a stray line across the corners.
 
@@ -446,7 +447,7 @@ All settings are persisted to `.look/config`:
 
 **UI Theme:**
 
-- `ui_theme` - theme name, the base the individual `ui_*` keys below override. Picking a preset copies its values into those keys and records the name; the name stays as you tune. macOS spells the two-word names in camelCase and matches case-insensitively; linows hyphenates them and matches exactly.
+- `ui_theme` - theme name, the base the individual `ui_*` keys below override. On macOS a key is saved only when it differs from the theme, so the rest follows the theme file, and Reset to theme in Settings drops them all; core never seeds them. On linows picking a preset copies its values into those keys. The name stays as you tune. Two-word names are hyphenated; macOS still reads the old camelCase.
 - Empty or absent means Custom on macOS, where Save Config stores a tweaked theme as its literal values. On linows it means `kanagawa`, and picking Custom writes `custom`. linows defaults are constants in `apps/linows/gpui/src/theme.rs` and are not seeded into the config file.
 
 **Appearance:**

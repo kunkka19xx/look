@@ -208,7 +208,7 @@ struct PermissionChip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(granted ? Color.green.opacity(0.85) : themeStore.mutedTextColor())
+                    .fill(granted ? themeStore.successColor() : themeStore.mutedTextColor())
                     .frame(width: 7, height: 7)
                 Text(label)
                     .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .medium))

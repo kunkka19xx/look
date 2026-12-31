@@ -69,18 +69,41 @@ extension LauncherView {
         processModel.measureCPU(pid: pid)
     }
 
-    /// Cmd+D sends SIGKILL, surfacing a clear error on failure (protected /
-    /// another user's process) rather than a silent no-op.
-    func killSelectedProcess() {
+    func askToKillSelectedProcess() {
         guard let selected = displayedResults.first(where: { $0.id == selectedResultID }),
             let pid = selected.processPID
         else { return }
-        let name = selected.title
+        askToKill(
+            pid: pid,
+            name: selected.title,
+            icon: themeStore.processIcon(forPID: pid),
+            detail: LauncherProcessFeature.pidLabel(pid: pid, ports: selected.processPorts ?? []),
+            kill: { killProcess(pid: pid, name: selected.title) }
+        )
+    }
+
+    /// Refuses when another process took the pid while the question was up.
+    /// Best effort: the pid can still change hands between check and signal.
+    func askToKill(pid: Int32, name: String, icon: NSImage, detail: String, kill: @escaping () -> Void) {
+        let startedAt = ProcessService.startedAt(pid: pid)
+        pendingConfirm = ConfirmRequest(icon: icon, title: "Kill \(name)?", detail: detail) {
+            guard ProcessService.startedAt(pid: pid) == startedAt else {
+                processModel.refreshSnapshot()
+                showBanner("\(name) already quit")
+                return
+            }
+            kill()
+        }
+    }
+
+    /// SIGKILL, surfacing a clear error on failure (protected / another user's
+    /// process) rather than a silent no-op.
+    private func killProcess(pid: Int32, name: String) {
         switch processModel.kill(pid: pid) {
         case .success:
-            showBanner("Killed \(name) (PID \(pid))", style: .success, duration: 1.6)
+            showBanner("Killed \(name) (PID \(pid))", style: .success)
         case .failure(let error):
-            showBanner("Could not kill \(name): \(error.message)", style: .error, duration: 2.6)
+            showBanner("Could not kill \(name): \(error.message)", style: .error)
         }
     }
 
@@ -98,6 +121,6 @@ extension LauncherView {
         guard let pid = selectedProcessPID else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(String(pid), forType: .string)
-        showBanner("Copied PID \(pid)", style: .success, duration: 1.2)
+        showBanner("Copied PID \(pid)", style: .success)
     }
 }

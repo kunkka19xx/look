@@ -248,13 +248,13 @@ nonisolated
 
 @_silgen_name("look_web_search_url")
 nonisolated
-private func look_web_search_url(
-    _ value: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?
-) -> UnsafeMutablePointer<CChar>?
+    private func look_web_search_url(
+        _ value: UnsafePointer<CChar>?, _ query: UnsafePointer<CChar>?
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_web_search_is_valid")
 nonisolated
-private func look_web_search_is_valid(_ value: UnsafePointer<CChar>?) -> Bool
+    private func look_web_search_is_valid(_ value: UnsafePointer<CChar>?) -> Bool
 
 @_silgen_name("look_duckduckgo_answer_json")
 nonisolated
@@ -375,6 +375,22 @@ nonisolated
     private func look_lunar_date_json(
         _ year: Int64, _ month: Int64, _ day: Int64, _ tz: Double
     ) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_themes_json")
+nonisolated
+    private func look_themes_json(_ entriesJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_theme_resolve_json")
+nonisolated
+    private func look_theme_resolve_json(_ entriesJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+
+@_silgen_name("look_message_seconds")
+nonisolated
+    private func look_message_seconds(_ tone: Int32, _ hasAction: Bool) -> Double
+
+@_silgen_name("look_message_offers_copy")
+nonisolated
+    private func look_message_offers_copy(_ tone: Int32) -> Bool
 
 @_silgen_name("look_snow_max_flakes")
 nonisolated
@@ -860,6 +876,16 @@ final class EngineBridge: @unchecked Sendable {
         return try? JSONDecoder().decode(T.self, from: Data(String(cString: ptr).utf8))
     }
 
+    nonisolated func themes(entries: [String: String]) -> ThemeListing {
+        encode(entries).flatMap { json in Self.decodeOwnedJSON(json.withCString { look_themes_json($0) }) }
+            ?? ThemeListing(themes: [], warnings: [])
+    }
+
+    func resolveTheme(entries: [String: String]) -> ResolvedTheme {
+        encode(entries).flatMap { json in Self.decodeOwnedJSON(json.withCString { look_theme_resolve_json($0) }) }
+            ?? .unavailable
+    }
+
     nonisolated static let maxPinnedApps = look_bar_max_pinned()
 
     nonisolated func barConfig(entries: [String: String]) -> BarConfig? {
@@ -887,6 +913,14 @@ final class EngineBridge: @unchecked Sendable {
         defer { look_free_cstring(ptr) }
         guard let data = String(cString: ptr).data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(LunarDate.self, from: data)
+    }
+
+    static func messageSeconds(_ style: BannerStyle, hasAction: Bool) -> Double {
+        look_message_seconds(style.rawValue, hasAction)
+    }
+
+    static func messageOffersCopy(_ style: BannerStyle) -> Bool {
+        look_message_offers_copy(style.rawValue)
     }
 
     /// Record widths of `look_snow_frame` and `look_bokeh_frame`.

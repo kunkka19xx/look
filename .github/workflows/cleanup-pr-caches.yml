@@ -1,9 +1,7 @@
 name: Clean up PR caches
 
-# pull_request_target so the token can write on Dependabot and fork PRs too.
-# Safe here: the job never checks out or runs PR code.
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions:
@@ -11,6 +9,8 @@ permissions:
 
 jobs:
   delete-caches:
+    # Fork PRs get a read-only token, so they cannot delete caches.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Delete caches scoped to this PR
