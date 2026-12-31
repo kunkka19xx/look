@@ -79,11 +79,7 @@ struct FolderPreviewView: View {
     @ViewBuilder
     private func row(_ entry: FolderEntry) -> some View {
         HStack(spacing: 8) {
-            Image(nsImage: icon(for: entry))
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(themeStore.iconColor(or: .primary))
-                .frame(width: 16, height: 16)
+            ThemedImage(image: icon(for: entry), size: 16, themeStore: themeStore)
 
             Text(entry.name)
                 .font(rowFont)

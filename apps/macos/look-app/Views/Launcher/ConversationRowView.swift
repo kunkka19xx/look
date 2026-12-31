@@ -28,17 +28,17 @@ struct ConversationRowView: View {
                 HStack(spacing: 8) {
                     Text(conversation.displayTitle())
                         .font(themeStore.uiFont(size: CGFloat(fontSize - 1), weight: .medium))
-                        .foregroundStyle(themeStore.fontColor())
+                        .foregroundStyle(themeStore.rowTextColor(selected: isSelected))
                         .lineLimit(1)
                     Spacer()
                     Text(conversation.updatedAt.formatted(.relative(presentation: .named)))
                         .font(themeStore.uiFont(size: CGFloat(fontSize - 3), weight: .regular))
-                        .foregroundStyle(themeStore.mutedTextColor())
+                        .foregroundStyle(themeStore.rowMutedColor(selected: isSelected))
                 }
                 if !snippet.isEmpty {
                     Text(snippet)
                         .font(themeStore.uiFont(size: CGFloat(fontSize - 3), weight: .regular))
-                        .foregroundStyle(themeStore.mutedTextColor().opacity(0.75))
+                        .foregroundStyle(themeStore.rowMutedColor(selected: isSelected).opacity(0.75))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
@@ -49,7 +49,7 @@ struct ConversationRowView: View {
             Button(action: onDelete) {
                 Image(systemName: "trash")
                     .font(themeStore.uiFont(size: CGFloat(fontSize - 2), weight: .regular))
-                    .foregroundStyle(themeStore.mutedTextColor().opacity(isSelected ? 0.9 : 0.35))
+                    .foregroundStyle(themeStore.rowMutedColor(selected: isSelected).opacity(isSelected ? 0.9 : 0.35))
             }
             .buttonStyle(.plain)
             .help("Delete conversation (⌘D or ⌘⌫)")
