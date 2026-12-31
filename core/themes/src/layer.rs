@@ -8,7 +8,7 @@ use toml::{Table, Value};
 
 use crate::color::Paint;
 use crate::icons::{ICONS, Icon, IconWeight};
-use crate::platform::{Appearance, GAP_MAX, Platform, RADIUS_MAX, Surface};
+use crate::platform::{Appearance, Choice, GAP_MAX, Platform, RADIUS_MAX, SelectionStyle, Surface};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Slot {
@@ -37,6 +37,9 @@ pub(crate) enum Slot {
     MessageBorder,
     MessageText,
     IconColor,
+    IconTile,
+    SelectionBorder,
+    SelectionText,
 }
 
 impl Slot {
@@ -65,6 +68,8 @@ impl Slot {
         Slot::MessageBorder,
         Slot::MessageText,
     ];
+    const ICON: [Slot; 2] = [Slot::IconColor, Slot::IconTile];
+    const SELECTION: [Slot; 2] = [Slot::SelectionBorder, Slot::SelectionText];
 
     fn key(self) -> &'static str {
         match self {
@@ -90,9 +95,10 @@ impl Slot {
             Slot::Comment => "comment",
             Slot::Number => "number",
             Slot::MessageBackground => "background",
-            Slot::MessageBorder => "border",
-            Slot::MessageText => "text",
+            Slot::MessageBorder | Slot::SelectionBorder => "border",
+            Slot::MessageText | Slot::SelectionText => "text",
             Slot::IconColor => "color",
+            Slot::IconTile => "tile",
         }
     }
 }
@@ -109,6 +115,7 @@ pub(crate) struct Layer {
     pub radius: Option<f32>,
     pub border_width: Option<f32>,
     pub gap: Option<f32>,
+    pub selection_style: Option<SelectionStyle>,
     pub icons: BTreeMap<&'static str, Icon>,
     pub icon_weight: Option<IconWeight>,
     /// By the platform's own app id, lowercased.
@@ -118,6 +125,10 @@ pub(crate) struct Layer {
 }
 
 impl Layer {
+    pub fn paint(&self, slot: Slot) -> Option<Paint> {
+        self.paints.get(&slot).copied()
+    }
+
     /// `top` wins wherever it says something.
     pub fn cover(&mut self, top: &Layer) {
         fn take<T: Clone>(base: &mut Option<T>, top: &Option<T>) {
@@ -134,6 +145,7 @@ impl Layer {
         take(&mut self.radius, &top.radius);
         take(&mut self.border_width, &top.border_width);
         take(&mut self.gap, &top.gap);
+        take(&mut self.selection_style, &top.selection_style);
         take(&mut self.icon_weight, &top.icon_weight);
         self.icons
             .extend(top.icons.iter().map(|(name, icon)| (*name, icon.clone())));
@@ -173,6 +185,8 @@ const SYNTAX: &str = "syntax";
 const MESSAGE: &str = "message";
 const FONT: &str = "font";
 const SHAPE: &str = "shape";
+const SELECTION: &str = "selection";
+const STYLE: &str = "style";
 const ICONS_KEY: &str = "icons";
 const ICON_WEIGHT: &str = "weight";
 const APP_ICONS: &str = "apps";
@@ -227,31 +241,14 @@ fn read_layer(
     for (key, value) in table {
         let path = joined(prefix, key);
         match key.as_str() {
-            APPEARANCE => {
-                layer.appearance = text(&path, value, warnings).and_then(|v| {
-                    let parsed = Appearance::parse(&v);
-                    if parsed.is_none() {
-                        warnings.push(format!("{path}: expected dark or light"));
-                    }
-                    parsed
-                });
-            }
+            APPEARANCE => layer.appearance = one_of(&path, value, warnings),
             SURFACE => section(
                 value,
                 &path,
                 warnings,
                 |key, value, path, warnings| match key {
-                    "style" => {
-                        layer.surface = text(path, value, warnings).and_then(|v| {
-                            let parsed = Surface::parse(&v);
-                            if parsed.is_none() {
-                                let styles: Vec<&str> =
-                                    Surface::ALL.iter().map(|s| s.key()).collect();
-                                warnings
-                                    .push(format!("{path}: expected one of {}", styles.join(", ")));
-                            }
-                            parsed
-                        });
+                    STYLE => {
+                        layer.surface = one_of(path, value, warnings);
                         true
                     }
                     "blur_opacity" => {
@@ -304,6 +301,7 @@ fn read_layer(
                     _ => false,
                 },
             ),
+            SELECTION => selection(value, &path, &mut layer, warnings),
             ICONS_KEY => icons(value, &path, folder, &mut layer, warnings),
             _ => warnings.push(format!("{path}: unknown key")),
         }
@@ -339,21 +337,39 @@ fn paints(
     warnings: &mut Vec<String>,
 ) {
     section(value, path, warnings, |key, value, path, warnings| {
-        let Some(slot) = slots.iter().find(|slot| slot.key() == key) else {
-            return false;
-        };
-        paint(value, path, *slot, layer, warnings);
-        true
+        paint(key, value, path, slots, layer, warnings)
     });
 }
 
-fn paint(value: &Value, path: &str, slot: Slot, layer: &mut Layer, warnings: &mut Vec<String>) {
+/// False when none of `slots` is called `key`.
+fn paint(
+    key: &str,
+    value: &Value,
+    path: &str,
+    slots: &[Slot],
+    layer: &mut Layer,
+    warnings: &mut Vec<String>,
+) -> bool {
+    let Some(slot) = slots.iter().find(|slot| slot.key() == key) else {
+        return false;
+    };
     match value.as_str().and_then(Paint::parse) {
         Some(paint) => {
-            layer.paints.insert(slot, paint);
+            layer.paints.insert(*slot, paint);
         }
         None => warnings.push(format!("{path}: expected #rrggbb or #rrggbbaa")),
     }
+    true
+}
+
+fn selection(value: &Value, path: &str, layer: &mut Layer, warnings: &mut Vec<String>) {
+    section(value, path, warnings, |key, value, path, warnings| {
+        if key == STYLE {
+            layer.selection_style = one_of(path, value, warnings);
+            return true;
+        }
+        paint(key, value, path, &Slot::SELECTION, layer, warnings)
+    });
 }
 
 fn icons(
@@ -364,37 +380,35 @@ fn icons(
     warnings: &mut Vec<String>,
 ) {
     section(value, path, warnings, |key, value, path, warnings| {
-        if key == Slot::IconColor.key() {
-            paint(value, path, Slot::IconColor, layer, warnings);
-            return true;
-        }
-        if key == ICON_WEIGHT {
-            let weight = value.as_str().map(str::trim);
-            layer.icon_weight = IconWeight::ALL
-                .into_iter()
-                .find(|w| Some(w.key()) == weight);
-            if layer.icon_weight.is_none() {
-                let weights = IconWeight::ALL.map(IconWeight::key).join(", ");
-                warnings.push(format!("{path}: expected one of {weights}"));
-            }
-            return true;
-        }
-        if key == APP_ICONS {
-            keyed_icons(value, path, folder, &mut layer.app_icons, warnings);
-            return true;
-        }
-        if key == FILE_ICONS {
-            keyed_icons(value, path, folder, &mut layer.file_icons, warnings);
-            return true;
-        }
-        let Some(name) = ICONS.iter().find(|name| **name == key) else {
-            return false;
-        };
-        if let Some(icon) = icon(value, path, folder, warnings) {
-            layer.icons.insert(name, icon);
+        match key {
+            ICON_WEIGHT => layer.icon_weight = one_of(path, value, warnings),
+            APP_ICONS => keyed_icons(value, path, folder, &mut layer.app_icons, warnings),
+            FILE_ICONS => keyed_icons(value, path, folder, &mut layer.file_icons, warnings),
+            _ => return own_icon(key, value, path, folder, layer, warnings),
         }
         true
     });
+}
+
+/// One of Look's icons by name, or what they are all drawn with.
+fn own_icon(
+    key: &str,
+    value: &Value,
+    path: &str,
+    folder: Option<&Path>,
+    layer: &mut Layer,
+    warnings: &mut Vec<String>,
+) -> bool {
+    if paint(key, value, path, &Slot::ICON, layer, warnings) {
+        return true;
+    }
+    let Some(name) = ICONS.iter().find(|name| **name == key) else {
+        return false;
+    };
+    if let Some(icon) = icon(value, path, folder, warnings) {
+        layer.icons.insert(name, icon);
+    }
+    true
 }
 
 /// Icons under names only the shell can know, such as an app's id.
@@ -450,6 +464,15 @@ fn text(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<String>
             None
         }
     }
+}
+
+fn one_of<T: Choice>(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<T> {
+    let found = value.as_str().and_then(T::parse);
+    if found.is_none() {
+        let known: Vec<&str> = T::ALL.iter().map(|choice| choice.key()).collect();
+        warnings.push(format!("{path}: expected one of {}", known.join(", ")));
+    }
+    found
 }
 
 fn number(value: &Value) -> Option<f32> {

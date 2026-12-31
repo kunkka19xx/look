@@ -103,7 +103,11 @@ nonisolated struct ResolvedTheme: Decodable {
     }
 
     struct Font: Decodable {
+        /// The core's name for the system's own fixed-width face.
+        static let systemMono = "SF Mono"
+
         let family: String
+        let mono: String
         let size: Double
     }
 
@@ -115,6 +119,24 @@ nonisolated struct ResolvedTheme: Decodable {
         enum CodingKeys: String, CodingKey {
             case radius, gap
             case borderWidth = "border_width"
+        }
+    }
+
+    /// The selected row. Its fill is `Colors.selection`.
+    struct Selection: Decodable {
+        enum Style: String, Decodable {
+            case filled, outline, bar
+        }
+
+        let style: Style
+        /// The outline, or the bar.
+        let border: ThemeToken
+        let text: ThemeToken
+        let textMuted: ThemeToken
+
+        enum CodingKeys: String, CodingKey {
+            case style, border, text
+            case textMuted = "text_muted"
         }
     }
 
@@ -166,6 +188,8 @@ nonisolated struct ResolvedTheme: Decodable {
         }
 
         let color: ThemeToken?
+        /// Behind a symbol that stands where an app's icon would.
+        let tile: ThemeToken?
         let weight: Weight?
         let named: [String: Source]
         /// By bundle identifier, lowercased.
@@ -184,10 +208,11 @@ nonisolated struct ResolvedTheme: Decodable {
     let command: Command
     let font: Font
     let shape: Shape
+    let selection: Selection
     let icons: Icons
 
     enum CodingKeys: String, CodingKey {
-        case id, appearance, surface, colors, syntax, message, command, font, shape, icons
+        case id, appearance, surface, colors, syntax, message, command, font, shape, selection, icons
         case blurOpacity = "blur_opacity"
     }
 }
@@ -230,8 +255,9 @@ extension ResolvedTheme {
             syntax: Syntax(keyword: ink, string: ink, comment: ink, number: ink),
             message: Message(background: fill, border: ink, text: ink, textSecondary: ink),
             command: Command(background: fill, panel: fill),
-            font: Font(family: settings.fontName, size: settings.fontSize),
+            font: Font(family: settings.fontName, mono: Font.systemMono, size: settings.fontSize),
             shape: Shape(radius: settings.surfaceRadius, borderWidth: settings.borderThickness, gap: settings.innerGap),
-            icons: Icons(color: nil, weight: nil, named: [:], apps: [:], files: [:]))
+            selection: Selection(style: .filled, border: ink, text: ink, textMuted: ink),
+            icons: Icons(color: nil, tile: nil, weight: nil, named: [:], apps: [:], files: [:]))
     }()
 }

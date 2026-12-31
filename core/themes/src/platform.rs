@@ -52,6 +52,22 @@ impl Platform {
 pub(crate) const MACOS_SURFACE_KEY: &str = "ui_blur_material";
 pub(crate) const LINOWS_SURFACE_KEY: &str = "ui_blur_style";
 
+/// A theme value that is one word out of a few.
+pub(crate) trait Choice: Copy + 'static {
+    const ALL: &'static [Self];
+
+    fn key(self) -> &'static str;
+
+    /// In any case.
+    fn parse(value: &str) -> Option<Self> {
+        let value = value.trim();
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|choice| choice.key().eq_ignore_ascii_case(value))
+    }
+}
+
 /// What a theme asks of the window behind it. Each app decides how to draw
 /// it: a visual effect material on macOS, compositor blur on Linux, Mica or
 /// Acrylic on Windows.
@@ -65,8 +81,8 @@ pub enum Surface {
     Glass,
 }
 
-impl Surface {
-    pub const ALL: [Surface; 5] = [
+impl Choice for Surface {
+    const ALL: &'static [Self] = &[
         Surface::HighContrast,
         Surface::Balanced,
         Surface::Soft,
@@ -74,7 +90,7 @@ impl Surface {
         Surface::Glass,
     ];
 
-    pub fn key(self) -> &'static str {
+    fn key(self) -> &'static str {
         match self {
             Surface::HighContrast => "high_contrast",
             Surface::Balanced => "balanced",
@@ -84,6 +100,17 @@ impl Surface {
         }
     }
 
+    /// Also the macOS material standing for a style.
+    fn parse(value: &str) -> Option<Self> {
+        let value = value.trim();
+        Self::ALL.iter().copied().find(|surface| {
+            surface.key().eq_ignore_ascii_case(value)
+                || surface.material().eq_ignore_ascii_case(value)
+        })
+    }
+}
+
+impl Surface {
     /// The macOS material each style is drawn with, which `ui_blur_material`
     /// has always been written as.
     fn material(self) -> &'static str {
@@ -95,15 +122,6 @@ impl Surface {
             Surface::Glass => "liquidGlass",
         }
     }
-
-    /// A style name, or the macOS material standing for one, in any case.
-    pub fn parse(value: &str) -> Option<Self> {
-        let value = value.trim();
-        Self::ALL.into_iter().find(|surface| {
-            surface.key().eq_ignore_ascii_case(value)
-                || surface.material().eq_ignore_ascii_case(value)
-        })
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
@@ -114,12 +132,41 @@ pub enum Appearance {
     Light,
 }
 
-impl Appearance {
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "dark" => Some(Appearance::Dark),
-            "light" => Some(Appearance::Light),
-            _ => None,
+impl Choice for Appearance {
+    const ALL: &'static [Self] = &[Appearance::Dark, Appearance::Light];
+
+    fn key(self) -> &'static str {
+        match self {
+            Appearance::Dark => "dark",
+            Appearance::Light => "light",
+        }
+    }
+}
+
+/// How the selected row stands out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionStyle {
+    #[default]
+    Filled,
+    /// A border with nothing behind the row.
+    Outline,
+    /// Filled, with a bar down the leading edge.
+    Bar,
+}
+
+impl Choice for SelectionStyle {
+    const ALL: &'static [Self] = &[
+        SelectionStyle::Filled,
+        SelectionStyle::Outline,
+        SelectionStyle::Bar,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            SelectionStyle::Filled => "filled",
+            SelectionStyle::Outline => "outline",
+            SelectionStyle::Bar => "bar",
         }
     }
 }

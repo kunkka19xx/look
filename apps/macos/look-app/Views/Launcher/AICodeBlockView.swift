@@ -22,7 +22,7 @@ struct AICodeBlockView: View {
 
     private var codeText: some View {
         Text(highlighted)
-            .font(.system(size: CGFloat(themeStore.settings.fontSize - 2), design: .monospaced))
+            .font(themeStore.monoFont())
             .foregroundStyle(themeStore.fontColor())
             .textSelection(.enabled)
     }
@@ -30,8 +30,7 @@ struct AICodeBlockView: View {
     /// One line of the block's own font, measured rather than guessed: the size
     /// follows the user's font-size setting.
     private var lineHeight: CGFloat {
-        let font = NSFont.monospacedSystemFont(
-            ofSize: CGFloat(themeStore.settings.fontSize - 2), weight: .regular)
+        let font = themeStore.monoNSFont()
         return ceil(font.ascender - font.descender + font.leading)
     }
 

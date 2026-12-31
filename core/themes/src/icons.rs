@@ -6,6 +6,8 @@ use std::path::{Component, Path};
 
 use serde::Serialize;
 
+use crate::platform::Choice;
+
 /// Every icon a theme can name under `[icons]`.
 pub const ICONS: &[&str] = &[
     // Search bar and result rows.
@@ -133,8 +135,8 @@ pub enum IconWeight {
     Bold,
 }
 
-impl IconWeight {
-    pub(crate) const ALL: [IconWeight; 6] = [
+impl Choice for IconWeight {
+    const ALL: &'static [Self] = &[
         IconWeight::Thin,
         IconWeight::Light,
         IconWeight::Regular,
@@ -143,7 +145,7 @@ impl IconWeight {
         IconWeight::Bold,
     ];
 
-    pub(crate) fn key(self) -> &'static str {
+    fn key(self) -> &'static str {
         match self {
             IconWeight::Thin => "thin",
             IconWeight::Light => "light",
