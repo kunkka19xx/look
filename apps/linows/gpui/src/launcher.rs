@@ -426,7 +426,7 @@ impl Launcher {
             shown_at: Instant::now(),
             pressed: None,
             grid_since: None,
-            todo_hovered: false,
+            todo_hovered: true,
             version: 0,
             searching: false,
             _search: None,
@@ -2781,9 +2781,10 @@ impl Launcher {
                             )
                             .children(open.iter().map(|name| {
                                 div()
+                                    .w_full()
                                     .text_size(px(th.font_size - 2.0))
                                     .line_clamp(2)
-                                    .child(format!("\u{2022} {name}"))
+                                    .child(format!("\u{2022} {}", break_anywhere(name)))
                             })),
                     ),
             )
@@ -3959,6 +3960,17 @@ fn card(el: Div, th: &Theme, radius: f32) -> Div {
         .rounded(px(radius))
         .shadow(th.card_shadow())
         .children(backdrop_layers(radius, th))
+}
+
+/// Adds a zero-width break opportunity after each character so a task name
+/// without spaces still wraps at the bubble's width instead of overflowing.
+fn break_anywhere(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.chars().count() * '\u{200B}'.len_utf8());
+    for ch in text.chars() {
+        out.push(ch);
+        out.push('\u{200B}');
+    }
+    out
 }
 
 fn muted_text(text: impl Into<SharedString>, th: &Theme) -> Div {
