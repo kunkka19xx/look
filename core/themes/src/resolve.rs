@@ -13,8 +13,9 @@ use crate::color::{Paint, Rgba, dimmed, ink_on, reads_on};
 use crate::icons::{Icon, IconWeight};
 use crate::layer::{Layer, Slot};
 use crate::platform::{
-    self, Appearance, BLUR_OPACITY, Defaults, FONT_SIZE, GAP, GAP_MAX, LINOWS_SURFACE_KEY,
-    MACOS_SURFACE_KEY, MONO, OPAQUE, Platform, RADIUS, RADIUS_MAX, SANS, SURFACE, Surface,
+    self, Appearance, BLUR_OPACITY, Choice, Defaults, FONT_SIZE, GAP, GAP_MAX, LINOWS_SURFACE_KEY,
+    MACOS_SURFACE_KEY, MONO, OPAQUE, Platform, RADIUS, RADIUS_MAX, SANS, SURFACE, SelectionStyle,
+    Surface,
 };
 
 const SECONDARY_DIM: f32 = 0.82;
@@ -53,6 +54,7 @@ pub struct Resolved {
     pub command: Command,
     pub font: Font,
     pub shape: Shape,
+    pub selection: Selection,
     pub icons: Icons,
     pub warnings: Vec<String>,
 }
@@ -120,11 +122,23 @@ pub struct Shape {
     pub gap: f32,
 }
 
+/// The selected row. Its fill is `Colors::selection`.
+#[derive(Clone, Debug, Serialize)]
+pub struct Selection {
+    pub style: SelectionStyle,
+    /// The outline, or the bar.
+    pub border: Rgba,
+    pub text: Rgba,
+    pub text_muted: Rgba,
+}
+
 /// Only what the theme names. The shell keeps its own icon, colour and weight
 /// for the rest.
 #[derive(Clone, Debug, Serialize)]
 pub struct Icons {
     pub color: Option<Rgba>,
+    /// Behind a symbol that stands where an app's icon would.
+    pub tile: Option<Rgba>,
     pub weight: Option<IconWeight>,
     pub named: BTreeMap<&'static str, Icon>,
     /// By the platform's own app id, lowercased.
@@ -148,7 +162,9 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
 
     let colors = colors(&layer, defaults, config);
     let message = message(&layer, &colors);
+    let selection = selection(&layer, &colors);
     let syntax_paint = |slot, fallback| paint_or(&layer, slot, OPAQUE, fallback);
+    let named_paint = |slot| layer.paint(slot).map(|paint| paint.or_alpha(OPAQUE));
     let [keyword, string, comment, number] = platform::SYNTAX;
     Resolved {
         name: name.unwrap_or_else(|| id.clone()),
@@ -182,11 +198,10 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
             border_width: layer.border_width.unwrap_or(defaults.border_width),
             gap: layer.gap.unwrap_or(GAP),
         },
+        selection,
         icons: Icons {
-            color: layer
-                .paints
-                .get(&Slot::IconColor)
-                .map(|paint| paint.or_alpha(OPAQUE)),
+            color: named_paint(Slot::IconColor),
+            tile: named_paint(Slot::IconTile),
             weight: layer.icon_weight,
             named: layer.icons,
             apps: layer.app_icons,
@@ -198,8 +213,7 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
 
 fn paint_or(layer: &Layer, slot: Slot, alpha: f32, fallback: Rgba) -> Rgba {
     layer
-        .paints
-        .get(&slot)
+        .paint(slot)
         .map_or(fallback, |paint| paint.or_alpha(alpha))
 }
 
@@ -209,7 +223,7 @@ fn colors(layer: &Layer, defaults: &Defaults, mut config: Config<'_>) -> Colors 
     let text = config.channels(FONT_PREFIX, base(Slot::Text, defaults.text));
     let border = config.channels(BORDER_PREFIX, base(Slot::Border, defaults.border));
 
-    let own = |slot| layer.paints.get(&slot).copied();
+    let own = |slot| layer.paint(slot);
     let tone = |slot, alpha: f32, dim: f32| {
         own(slot).map_or(
             Rgba::from_rgb(dimmed(text.rgb(), dim), text.a),
@@ -256,7 +270,6 @@ fn colors(layer: &Layer, defaults: &Defaults, mut config: Config<'_>) -> Colors 
 /// Always readable, whatever the theme says: it carries warnings and what a
 /// confirm is about to do.
 fn message(layer: &Layer, colors: &Colors) -> Message {
-    let own = |slot| layer.paints.get(&slot).copied();
     let background =
         paint_or(layer, Slot::MessageBackground, OPAQUE, colors.control).over(colors.tint.rgb());
     let readable = |color: Rgba, fallback: Rgba| {
@@ -266,7 +279,9 @@ fn message(layer: &Layer, colors: &Colors) -> Message {
             fallback
         }
     };
-    let named = own(Slot::MessageText).map(|p| p.or_alpha(colors.text.a));
+    let named = layer
+        .paint(Slot::MessageText)
+        .map(|p| p.or_alpha(colors.text.a));
     let text = readable(
         named.unwrap_or(colors.text),
         ink_on(background.rgb()).with_alpha(OPAQUE),
@@ -279,6 +294,25 @@ fn message(layer: &Layer, colors: &Colors) -> Message {
         border: paint_or(layer, Slot::MessageBorder, OPAQUE, colors.border),
         text,
         text_secondary: readable(secondary, text),
+    }
+}
+
+fn selection(layer: &Layer, colors: &Colors) -> Selection {
+    let style = layer.selection_style.unwrap_or_default();
+    let border = match style {
+        SelectionStyle::Filled => colors.divider,
+        SelectionStyle::Outline | SelectionStyle::Bar => colors.accent,
+    };
+    let text = layer
+        .paint(Slot::SelectionText)
+        .map(|paint| paint.or_alpha(colors.text.a));
+    Selection {
+        style,
+        border: paint_or(layer, Slot::SelectionBorder, OPAQUE, border),
+        text: text.unwrap_or(colors.text),
+        text_muted: text.map_or(colors.text_muted, |text| {
+            text.with_alpha(text.a * MUTED_ALPHA_SCALE)
+        }),
     }
 }
 
@@ -392,6 +426,16 @@ mod tests {
         std::env::temp_dir().join("look-themes-no-installed-themes")
     }
 
+    /// A theme file resolved from disk. `test` keeps parallel tests apart.
+    fn installed(test: &str, contents: &str) -> Resolved {
+        let dir = std::env::temp_dir().join(format!("look-themes-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("mine")).expect("theme dir");
+        std::fs::write(dir.join("mine/theme.toml"), contents).expect("theme file");
+        let resolved = resolve(&entries(&[(THEME_KEY, "mine")]), Platform::MacOs, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        resolved
+    }
+
     #[test]
     fn derived_tones_follow_the_users_text_opacity() {
         let resolved = resolve(
@@ -417,17 +461,11 @@ mod tests {
 
     #[test]
     fn a_message_follows_the_theme_until_the_theme_names_its_colours() {
-        let dir = std::env::temp_dir().join(format!("look-themes-message-{}", std::process::id()));
-        let theme = |contents: &str| {
-            std::fs::create_dir_all(dir.join("mine")).expect("theme dir");
-            std::fs::write(dir.join("mine/theme.toml"), contents).expect("theme file");
-            resolve(&entries(&[(THEME_KEY, "mine")]), Platform::MacOs, &dir)
-        };
+        let theme = |contents| installed("message", contents);
         let plain = theme("[colors]\ntint = \"#00000080\"\ncontrol = \"#ffffff20\"\n");
         let named = theme("[message]\nbackground = \"#102030\"\ntext = \"#ffffff\"\n");
         let hidden = theme("[message]\nbackground = \"#ffffff00\"\ntext = \"#17191f\"\n");
         let mid_grey = theme("[message]\nbackground = \"#767676\"\ntext = \"#767676ff\"\n");
-        let _ = std::fs::remove_dir_all(&dir);
 
         assert!(reads_on(
             mid_grey.message.text,
@@ -450,6 +488,28 @@ mod tests {
         assert_eq!(named.message.border, named.colors.border);
         assert_eq!(named.message.text_secondary.r, SECONDARY_DIM);
         assert_ne!(named.colors.text, named.message.text);
+    }
+
+    #[test]
+    fn a_selected_row_follows_the_theme_until_the_theme_names_its_look() {
+        let theme = |contents| installed("select", contents);
+        let plain = theme("");
+        let bar = theme("[selection]\nstyle = \"bar\"\ntext = \"#ffffffff\"\n");
+        let wrong = theme("[selection]\nstyle = \"glow\"\nborder = \"#ff0000\"\n");
+
+        assert_eq!(plain.selection.style, SelectionStyle::Filled);
+        assert_eq!(plain.selection.border, plain.colors.divider);
+        assert_eq!(plain.selection.text, plain.colors.text);
+        assert_eq!(plain.selection.text_muted, plain.colors.text_muted);
+
+        assert!(bar.warnings.is_empty(), "{:?}", bar.warnings);
+        assert_eq!(bar.selection.style, SelectionStyle::Bar);
+        assert_eq!(bar.selection.border, bar.colors.accent);
+        assert_eq!(bar.selection.text_muted.a, MUTED_ALPHA_SCALE);
+
+        assert_eq!(wrong.selection.style, SelectionStyle::Filled);
+        assert_eq!(wrong.selection.border, Rgba::new(1.0, 0.0, 0.0, 1.0));
+        assert_eq!(wrong.warnings.len(), 1, "{:?}", wrong.warnings);
     }
 
     #[test]

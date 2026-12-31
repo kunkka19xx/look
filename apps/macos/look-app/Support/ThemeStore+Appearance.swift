@@ -47,6 +47,15 @@ extension ThemeStore {
 
     func selectionFillColor() -> Color { activeTheme.colors.selection.color }
 
+    /// A row's title, and what sits beside or under it.
+    func rowTextColor(selected: Bool) -> Color {
+        selected ? activeTheme.selection.text.color : fontColor()
+    }
+
+    func rowMutedColor(selected: Bool) -> Color {
+        selected ? activeTheme.selection.textMuted.color : mutedTextColor()
+    }
+
     func accentColor() -> Color { activeTheme.colors.accent.color }
 
     func onAccentColor() -> Color { activeTheme.colors.onAccent.color }

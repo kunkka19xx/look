@@ -46,11 +46,7 @@ struct ConfirmActionBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(nsImage: request.icon)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(themeStore.iconColor(or: .primary))
-                .frame(width: 24, height: 24)
+            ThemedImage(image: request.icon, size: 24, themeStore: themeStore)
             VStack(alignment: .leading, spacing: 2) {
                 Text(request.title)
                     .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .semibold))

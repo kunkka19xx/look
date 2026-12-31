@@ -14,7 +14,8 @@ pub use catalog::{
 };
 pub use color::Rgba;
 pub use icons::{ICONS, Icon, IconWeight};
-pub use platform::{Appearance, CUSTOM, Platform, Surface};
+pub use platform::{Appearance, CUSTOM, Platform, SelectionStyle, Surface};
 pub use resolve::{
-    Colors, Command, Font, Icons, Message, Resolved, Shape, Syntax, default_theme, resolve,
+    Colors, Command, Font, Icons, Message, Resolved, Selection, Shape, Syntax, default_theme,
+    resolve,
 };

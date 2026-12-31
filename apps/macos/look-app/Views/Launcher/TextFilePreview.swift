@@ -36,7 +36,7 @@ struct TextFilePreview: View {
     @State private var contentPath: String?
 
     private var displayFont: NSFont {
-        themeStore.monoNSFont(size: CGFloat(themeStore.settings.fontSize - 2))
+        themeStore.monoNSFont()
     }
 
     var body: some View {
