@@ -553,10 +553,8 @@ struct ResultPreviewView: View {
             HStack(spacing: 12) {
                 // The same icon the row is drawn with, else the bolt.
                 if let declared = SourceBlockIcons.declaredIcon(for: result) {
-                    Image(nsImage: declared)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 48, height: 48)
+                    ThemedImage(
+                        image: declared, size: 48, themeStore: themeStore, isSharp: true, isDeclared: true)
                 } else {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 26))
