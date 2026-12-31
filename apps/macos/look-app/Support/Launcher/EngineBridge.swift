@@ -1791,10 +1791,10 @@ final class EngineBridge: @unchecked Sendable {
         look_clipboard_delete(id)
     }
 
-    /// Forgets every clip, returning how many were removed.
-    @discardableResult
-    nonisolated func clearClipboardHistory() -> Int {
-        Int(look_clipboard_clear())
+    /// Zero means already empty. A failed clear must block restoration.
+    nonisolated func clearClipboardHistory() -> Int? {
+        let removed = look_clipboard_clear()
+        return removed == UInt32.max ? nil : Int(removed)
     }
 
     /// Quick Action descriptors for a result, from the shared `look_qactions`

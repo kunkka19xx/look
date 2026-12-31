@@ -1412,7 +1412,9 @@ struct LauncherView: View {
                 // how-to), so float it as the same two-card grid as the results.
                 // Compact has one column, so the two stack in a single card.
                 let copy: ClipboardEmptyStateCopy =
-                    clipboardStore.historyEnabled ? (isClipboardImageQuery ? .images : .text) : .disabled
+                    if clipboardStore.deletionFailed { .deletionFailed } else if !clipboardStore.historyEnabled {
+                        .disabled
+                    } else if isClipboardImageQuery { .images } else { .text }
                 if isCompactLayout {
                     floatingPanel { ClipboardEmptyStateView(themeStore: themeStore, copy: copy, stacked: true) }
                 } else if showsFloatingCards {

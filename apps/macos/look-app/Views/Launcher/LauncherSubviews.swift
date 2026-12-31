@@ -576,6 +576,14 @@ struct ClipboardEmptyStateCopy {
     let detail: String
     let tips: String
 
+    static let deletionFailed = ClipboardEmptyStateCopy(
+        symbol: "exclamationmark.triangle",
+        title: "Clipboard History",
+        headline: "Couldn’t clear saved history",
+        detail: "Recording is paused. Saved clips may still be on disk.",
+        tips: "Reload the config or restart Look to retry deletion. Recording can resume only after cleanup succeeds."
+    )
+
     static let disabled = ClipboardEmptyStateCopy(
         symbol: "doc.on.clipboard",
         title: "Clipboard History",

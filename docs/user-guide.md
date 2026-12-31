@@ -36,6 +36,8 @@ Every chord, and how to rebind them: [Keyboard Shortcuts](https://noah-code.com/
 
 Set `clipboard_history_enabled=false` in your config and reload it with `Cmd+Shift+;` or restart Look. **This deletes Look’s saved text and image history.** It leaves the system clipboard alone. You can still copy calculator results and other items. Set the key back to `true` and reload to record new copies.
 
+On macOS, if deletion fails, `c"` and `ci"` show a warning. Recording stays off even if you re-enable it. Reload the config or restart Look to retry deletion before recording resumes.
+
 ## Where to read more
 
 | You want to                                                  | Read                                                                                                                                 |

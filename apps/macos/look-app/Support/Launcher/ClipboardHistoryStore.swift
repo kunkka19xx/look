@@ -31,8 +31,8 @@ private actor ClipboardWriter {
         EngineBridge.shared.deleteClipboardEntry(id: id)
     }
 
-    func clear() {
-        EngineBridge.shared.clearClipboardHistory()
+    func clear() -> Bool {
+        EngineBridge.shared.clearClipboardHistory() != nil
     }
 }
 
@@ -124,6 +124,14 @@ final class ClipboardHistoryStore: ObservableObject {
     @Published private(set) var imageEntries: [ClipboardImageEntry] = []
 
     @Published private(set) var historyEnabled = false
+    @Published private(set) var deletionFailed = false
+    private var recordingRequested = false
+    private var clearing = false
+    // A failed or interrupted opt-out must survive a restart, even if the user
+    // has since re-enabled recording. Keep alternate LOOK_DB_PATH stores separate.
+    private let pendingKey =
+        "clipboard.pendingClear."
+        + (ProcessInfo.processInfo.environment["LOOK_DB_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
     private var maxEntries = AppConstants.Launcher.Clipboard.maxEntries
     private var maxImageEntries = AppConstants.Launcher.ClipboardImage.maxEntries
     /// Bumped by `clearHistory`, so a capture that raced ahead of the clear can
@@ -147,21 +155,23 @@ final class ClipboardHistoryStore: ObservableObject {
 
         // Match Linux and Windows: only an explicit opt-out deletes stored history.
         let key = AppConstants.Launcher.Clipboard.historyEnabledConfigKey
-        let enabled = values[key].flatMap(ConfigFileLines.parseBool) ?? true
-        guard enabled != historyEnabled else { return }
-        historyEnabled = enabled
-        if enabled {
-            // Don't import the last copy made while recording was off.
-            lastChangeCount = NSPasteboard.general.changeCount
-            startMonitoring()
-            loadPersistedHistory()
-        } else {
-            timer?.invalidate()
-            timer = nil
-            burstTimer?.invalidate()
-            burstTimer = nil
+        recordingRequested = values[key].flatMap(ConfigFileLines.parseBool) ?? true
+        // A single queued clear owns the transition. Its completion uses the
+        // latest request, so no late retry can delete newly recorded clips.
+        guard !clearing else { return }
+        if UserDefaults.standard.bool(forKey: pendingKey) || (!recordingRequested && historyEnabled) {
             clearHistory()
+        } else if recordingRequested && !historyEnabled {
+            enableHistory()
         }
+    }
+
+    private func enableHistory() {
+        historyEnabled = true
+        // Don't import the last copy made while recording was off.
+        lastChangeCount = NSPasteboard.general.changeCount
+        startMonitoring()
+        loadPersistedHistory()
     }
 
     private func applyMaxEntries(_ newValue: Int) {
@@ -247,7 +257,7 @@ final class ClipboardHistoryStore: ObservableObject {
         reloadFromConfig()
         // The file may have changed while Look was closed. There was no
         // on-to-off transition in this process to clear the old database rows.
-        if !historyEnabled { clearHistory() }
+        if !recordingRequested && !clearing { clearHistory() }
     }
 
     /// History outlives the app now: the in-memory list is seeded from the
@@ -256,11 +266,7 @@ final class ClipboardHistoryStore: ObservableObject {
         let limit = maxEntries
         let imageLimit = maxImageEntries
         let generation = historyGeneration
-        let previous = writeChain
         Task { [weak self] in
-            // A rapid off/on must not restore clips ahead of a queued clear.
-            await previous?.value
-            guard self?.historyGeneration == generation else { return }
             let stored = await Task.detached(priority: .utility) {
                 (
                     text: EngineBridge.shared.clipboardEntries(limit: limit),
@@ -337,11 +343,26 @@ final class ClipboardHistoryStore: ObservableObject {
 
     /// Forgets every clip, in memory and on disk. The promise that makes
     /// persisting clipboard history acceptable in the first place.
-    func clearHistory() {
+    private func clearHistory() {
+        clearing = true
+        UserDefaults.standard.set(true, forKey: pendingKey)
+        historyEnabled = false
+        timer?.invalidate()
+        timer = nil
+        burstTimer?.invalidate()
+        burstTimer = nil
         entries.removeAll()
         imageEntries.removeAll()
         historyGeneration += 1
-        enqueueWrite { await ClipboardWriter.shared.clear() }
+        enqueueWrite { [weak self] in
+            let cleared = await ClipboardWriter.shared.clear()
+            guard let self else { return }
+            self.clearing = false
+            self.deletionFailed = !cleared
+            guard cleared else { return }
+            UserDefaults.standard.removeObject(forKey: self.pendingKey)
+            if self.recordingRequested { self.enableHistory() }
+        }
     }
 
     deinit {

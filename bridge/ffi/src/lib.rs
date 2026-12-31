@@ -1214,13 +1214,14 @@ pub extern "C" fn look_clipboard_delete(id: i64) -> bool {
     .unwrap_or(false)
 }
 
-/// Forgets every remembered clip, returning how many were removed.
+/// Returns the number of removed rows (including zero), or `u32::MAX` if
+/// database or image cleanup failed. History is bounded well below that.
 #[unsafe(no_mangle)]
 pub extern "C" fn look_clipboard_clear() -> u32 {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-        clipboard_api::look_clipboard_clear_impl,
-    ))
-    .unwrap_or(0)
+    std::panic::catch_unwind(clipboard_api::look_clipboard_clear_impl)
+        .ok()
+        .flatten()
+        .unwrap_or(u32::MAX)
 }
 
 /// Quick Action descriptors JSON for the result `(result_id, kind)` (or `[]`).
@@ -1636,6 +1637,38 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         env::temp_dir().join(format!("look-ffi-smoke-{nanos}.db"))
+    }
+
+    #[test]
+    fn clipboard_clear_distinguishes_failure_from_an_empty_history() {
+        let _guard = test_lock().lock().unwrap_or_else(|p| p.into_inner());
+        state::wait_for_index_refresh_for_test();
+        let root = unique_test_db_path();
+        fs::create_dir(&root).unwrap();
+        // A directory cannot be opened as a SQLite database.
+        state::set_db_path_for_test(&root);
+        assert_eq!(look_clipboard_clear(), u32::MAX);
+
+        let db = root.join("look.db");
+        state::set_db_path_for_test(&db);
+        assert_eq!(look_clipboard_clear(), 0);
+        let clip = CString::new("saved").unwrap();
+        assert!(look_clipboard_record(clip.as_ptr(), std::ptr::null()) > 0);
+        assert_eq!(look_clipboard_clear(), 1);
+
+        // Simulate a file that can't be unlinked, even when running as root.
+        let blocked = root.join("clipboard-images/blocked.png");
+        fs::create_dir(&blocked).unwrap();
+        assert_eq!(look_clipboard_clear(), u32::MAX);
+        fs::remove_dir(&blocked).unwrap();
+        fs::write(&blocked, b"orphan").unwrap();
+        assert_eq!(look_clipboard_clear(), 0);
+        assert!(!blocked.exists());
+        // Release the cached database handle before removing the fixture.
+        state::set_db_path_for_test(&root);
+        assert_eq!(look_clipboard_clear(), u32::MAX);
+        state::set_db_path_for_test(&unique_test_db_path());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
