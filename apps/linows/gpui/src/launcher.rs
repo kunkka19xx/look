@@ -2761,6 +2761,7 @@ impl Launcher {
                     .child(
                         div()
                             .w(px(TODO_BUBBLE_W))
+                            .whitespace_normal()
                             .px(px(TODO_BUBBLE_PADDING_X))
                             .py(px(TODO_BUBBLE_PADDING_Y))
                             .rounded(px(th.bar_radius()))
