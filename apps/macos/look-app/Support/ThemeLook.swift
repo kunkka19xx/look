@@ -72,6 +72,15 @@ extension ThemeSettings {
         }
     }
 
+    /// The same theme in its other appearance: whatever the user changed stays.
+    mutating func followLook(from current: ResolvedTheme, to next: ResolvedTheme) {
+        if blurMaterial == current.surface.material { blurMaterial = next.surface.material }
+        if fontName == current.font.family { fontName = next.font.family }
+        for field in ThemeLookField.all where !field.isChanged(in: self, from: current) {
+            self[keyPath: field.setting] = next[keyPath: field.theme]
+        }
+    }
+
     /// Writes only what differs from the theme, so the rest follows its file.
     func saveLook(to lines: inout [String], over theme: ResolvedTheme) {
         func save(_ key: String, _ value: String, isChanged: Bool) {

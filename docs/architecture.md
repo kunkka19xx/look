@@ -398,6 +398,8 @@ Themes come from the core, not from Swift:
 
 - `core/themes/builtin/*.toml`: the built-in themes. Installed ones are read from `~/.look/themes/<id>/theme.toml`
 - `core/themes`: the format and the rules for deriving colors a theme leaves out, read over FFI
+- `[light]` and `[dark]` in a theme go over the rest of it while the system is in that appearance. `ThemeStore` follows macOS and keeps what the user changed
+- `[background]` takes a `gradient` (2 to 5 colors) and an `angle`, drawn in place of `tint`. A tint set later, by a `[light]` part or the user, replaces it; command screens stay on the solid `tint`
 - `ResolvedTheme`: what the core hands back, every token final
 - `ThemeIcon`: the icons Look draws itself. A theme replaces them by name under `[icons]` (`look_themes::ICONS`) with a platform symbol or an image in its own folder (PNG or JPEG, up to 1 MB), and may set one `color` and `weight` for the symbols, and a `tile` color behind those that stand where an app icon would. An image keeps its own colors. `[icons.apps]` does the same for apps by bundle ID (quoted), and `[icons.files]` for files by extension, `folder`, or `file` for the rest. An icon showing a state (on, muted, restart) keeps the state's color
 

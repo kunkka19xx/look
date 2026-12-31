@@ -17,6 +17,10 @@ nonisolated enum ThemeAppearance: String, Decodable {
     case dark
     case light
 
+    init(_ appearance: NSAppearance) {
+        self = appearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua ? .light : .dark
+    }
+
     var nsAppearanceName: NSAppearance.Name {
         switch self {
         case .dark: return .darkAqua
@@ -81,6 +85,13 @@ nonisolated struct ResolvedTheme: Decodable {
         let string: ThemeToken
         let comment: ThemeToken
         let number: ThemeToken
+    }
+
+    /// The window's colour when it is not the flat tint.
+    struct Gradient: Decodable {
+        let colors: [ThemeToken]
+        /// Degrees clockwise from straight up, as in CSS.
+        let angle: Double
     }
 
     /// The solid surfaces of the command screens.
@@ -203,6 +214,7 @@ nonisolated struct ResolvedTheme: Decodable {
     let surface: ThemeSurface
     let blurOpacity: Double
     let colors: Colors
+    let gradient: Gradient?
     let syntax: Syntax
     let message: Message
     let command: Command
@@ -212,7 +224,7 @@ nonisolated struct ResolvedTheme: Decodable {
     let icons: Icons
 
     enum CodingKeys: String, CodingKey {
-        case id, appearance, surface, colors, syntax, message, command, font, shape, selection, icons
+        case id, appearance, surface, colors, gradient, syntax, message, command, font, shape, selection, icons
         case blurOpacity = "blur_opacity"
     }
 }
@@ -252,6 +264,7 @@ extension ResolvedTheme {
                 tint: fill, text: ink, textSecondary: ink, textMuted: ink, border: ink, divider: ink, panel: fill,
                 control: fill, selection: fill, accent: ink, onAccent: fill, success: ink, warning: ink, danger: ink,
                 onSuccess: fill, onWarning: fill, onDanger: fill),
+            gradient: nil,
             syntax: Syntax(keyword: ink, string: ink, comment: ink, number: ink),
             message: Message(background: fill, border: ink, text: ink, textSecondary: ink),
             command: Command(background: fill, panel: fill),
