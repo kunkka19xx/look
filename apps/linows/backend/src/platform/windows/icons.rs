@@ -15,7 +15,6 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, HBITMAP,
     HGDIOBJ, ReleaseDC,
 };
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_RESIZETOFIT,
 };
@@ -36,9 +35,7 @@ pub(crate) fn resolve(_kind: &str, path: &str) -> Option<String> {
         path.replace('/', "\\")
     };
     unsafe {
-        // Idempotent; RPC_E_CHANGED_MODE is harmless if some other code already
-        // CoInit'd this thread with a different apartment model.
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _sta = super::StaScope::enter();
 
         let factory: IShellItemImageFactory =
             match SHCreateItemFromParsingName(&HSTRING::from(parsing.as_str()), None) {

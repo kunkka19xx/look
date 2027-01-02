@@ -19,10 +19,6 @@
 //! hiding Look's own window - see commands.rs for ordering.
 
 use windows::Win32::Foundation::{CloseHandle, FALSE, HANDLE, HWND, LPARAM, MAX_PATH, TRUE};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
-    STGM_READ,
-};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -31,14 +27,13 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow,
     GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     SW_RESTORE, SetForegroundWindow, ShowWindow, WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
-use windows::core::{HSTRING, Interface, PWSTR};
+use windows::core::PWSTR;
 
 // GetApplicationUserModelId lives in kernel32 but the windows crate doesn't
 // expose it under the features we already pull in. Declaring it directly
@@ -141,7 +136,7 @@ fn resolve_target(path: &str) -> Option<Target> {
     }
     let lower = normalized.to_lowercase();
     if lower.ends_with(".lnk") {
-        return resolve_lnk_target(&normalized).map(Target::ExePath);
+        return super::shortcut::target(&normalized).map(Target::ExePath);
     }
     if lower.ends_with(".exe") {
         return Some(Target::ExePath(normalized));
@@ -156,26 +151,6 @@ fn normalize_path(path: &str) -> String {
         out.pop();
     }
     out
-}
-
-fn resolve_lnk_target(lnk_path: &str) -> Option<String> {
-    unsafe {
-        // RPC_E_CHANGED_MODE is harmless - the icon resolver may have already
-        // CoInit'd this thread in a compatible apartment model.
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-        let persist: IPersistFile = link.cast().ok()?;
-        persist.Load(&HSTRING::from(lnk_path), STGM_READ).ok()?;
-
-        let mut buf = [0u16; 260];
-        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        if len == 0 {
-            return None;
-        }
-        Some(String::from_utf16_lossy(&buf[..len]))
-    }
 }
 
 fn find_uwp_pids_by_aumid(target_aumid: &str) -> Vec<u32> {
