@@ -127,7 +127,7 @@ impl AppState {
         }
     }
 
-    /// Call once, after `host::install`, so the finished bootstrap can tell the UI.
+    /// Call after `host::install`, so the finished bootstrap can tell the UI.
     pub fn start_bootstrap(&'static self) {
         self.start_index_watchers();
         self.start_background_bootstrap();
@@ -243,13 +243,20 @@ impl AppState {
         if apps_roots.is_empty() && file_roots.is_empty() {
             return;
         }
+        self.watch_roots(apps_roots, file_roots);
+    }
 
+    /// `false` when this state already has a watcher.
+    fn watch_roots(&'static self, apps_roots: Vec<String>, file_roots: Vec<String>) -> bool {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         {
             let mut guard = self
                 .watcher_control
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.is_some() {
+                return false;
+            }
             *guard = Some(stop_tx);
         }
 
@@ -369,6 +376,7 @@ impl AppState {
                 }
             }
         });
+        true
     }
 
     pub fn force_index_refresh(&'static self) -> bool {
@@ -587,6 +595,23 @@ fn path_under_any(path: &Path, roots: &[PathBuf]) -> bool {
 mod tests {
     use super::*;
     use notify::event::{CreateKind, EventAttributes, ModifyKind, RemoveKind, RenameMode};
+    use std::time::Duration;
+
+    const WATCH_DEADLINE: Duration = Duration::from_secs(10);
+    const WATCH_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+    /// The slot is held, so no refresh can touch the real index.
+    fn busy_state() -> &'static AppState {
+        Box::leak(Box::new(AppState {
+            engine: RwLock::new(QueryEngine::new(vec![])),
+            index_change_version: AtomicU64::new(0),
+            index_cleared_version: AtomicU64::new(0),
+            index_refresh_in_progress: AtomicBool::new(true),
+            full_refresh_pending: AtomicBool::new(false),
+            last_refresh_completed_unix_ms: AtomicU64::new(0),
+            watcher_control: Mutex::new(None),
+        }))
+    }
 
     fn ev(kind: EventKind, paths: &[&str]) -> Event {
         Event {
@@ -744,18 +769,33 @@ mod tests {
 
     #[test]
     fn a_full_refresh_asked_during_another_pass_is_queued_not_dropped() {
-        let state: &'static AppState = Box::leak(Box::new(AppState {
-            engine: RwLock::new(QueryEngine::new(vec![])),
-            index_change_version: AtomicU64::new(0),
-            index_cleared_version: AtomicU64::new(0),
-            index_refresh_in_progress: AtomicBool::new(true),
-            full_refresh_pending: AtomicBool::new(false),
-            last_refresh_completed_unix_ms: AtomicU64::new(0),
-            watcher_control: Mutex::new(None),
-        }));
+        let state = busy_state();
         assert!(!state.request_index_refresh());
         assert!(state.full_refresh_pending.load(Ordering::Acquire));
         assert!(state.index_refresh_in_progress.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn the_watcher_starts_once_and_sees_new_files() {
+        let root = std::env::temp_dir().join(format!("look-watcher-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("create watched folder");
+        let file_roots = vec![root.to_string_lossy().into_owned()];
+        let state = busy_state();
+
+        assert!(state.watch_roots(Vec::new(), file_roots.clone()));
+        assert!(!state.watch_roots(Vec::new(), file_roots));
+
+        // The watch is set up on its own thread, so early files can be missed.
+        let deadline = Instant::now() + WATCH_DEADLINE;
+        let mut created = 0;
+        while state.index_change_version.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+            std::fs::write(root.join(format!("report-{created}.txt")), "").expect("create file");
+            created += 1;
+            thread::sleep(WATCH_RETRY_INTERVAL);
+        }
+        let seen = state.index_change_version.load(Ordering::Acquire);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(seen > 0, "watcher missed {created} new files");
     }
 
     #[test]
