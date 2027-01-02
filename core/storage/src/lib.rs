@@ -1,3 +1,6 @@
+mod kept_store;
+pub use kept_store::KeptStore;
+
 use look_indexing::{Candidate, CandidateKind};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::{HashMap, HashSet};
