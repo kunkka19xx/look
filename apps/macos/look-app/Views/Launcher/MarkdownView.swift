@@ -76,10 +76,7 @@ struct MarkdownBlocksView: View {
         base + max(0, CGFloat(3 - level))
     }
 
-    /// System monospaced, scaled like `uiFont`: the prose beside it zooms.
-    private func mono(_ size: CGFloat) -> Font {
-        .system(size: max(8, size * themeStore.uiScale), design: .monospaced)
-    }
+    private func mono(_ size: CGFloat) -> Font { themeStore.monoFont(size: size) }
 
     private func inline(
         _ spans: [MarkdownSpan], size: CGFloat, weight: Font.Weight = .regular

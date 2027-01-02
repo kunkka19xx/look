@@ -206,3 +206,44 @@ struct ThemeIconView: View {
         return name
     }
 }
+
+/// An app's, file's or row's icon. A symbol takes the theme's colour, and its
+/// tile when it has one; a real icon is drawn as it is.
+struct ThemedImage: View {
+    let image: NSImage
+    let size: CGFloat
+    let themeStore: ThemeStore
+    /// A symbol's colour until the theme names one.
+    var usual: Color = .primary
+    var isSharp = false
+    /// Chosen by a user's own block, so it wears the theme's tile as a symbol does.
+    var isDeclared = false
+
+    /// macOS leaves a margin around an app's icon, so the tile leaves one too.
+    private enum Tile {
+        static let scale: CGFloat = 0.84
+        static let symbolScale: CGFloat = 0.54
+        /// A picture is busier than a symbol, so it gets more of the tile.
+        static let pictureScale: CGFloat = 0.64
+        static let cornerScale: CGFloat = 0.22
+    }
+
+    var body: some View {
+        let tile = image.isTemplate || isDeclared ? themeStore.activeTheme.icons.tile : nil
+        let imageSize = tile == nil ? size : size * (image.isTemplate ? Tile.symbolScale : Tile.pictureScale)
+        let tileSize = size * Tile.scale
+        (isSharp ? Image(nsImage: image).interpolation(.high) : Image(nsImage: image))
+            .resizable()
+            .scaledToFit()
+            .foregroundStyle(themeStore.iconColor(or: usual))
+            .frame(width: imageSize, height: imageSize)
+            .frame(width: size, height: size)
+            .background {
+                if let tile {
+                    RoundedRectangle(cornerRadius: tileSize * Tile.cornerScale, style: .continuous)
+                        .fill(tile.color)
+                        .frame(width: tileSize, height: tileSize)
+                }
+            }
+    }
+}

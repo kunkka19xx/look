@@ -468,11 +468,7 @@ struct PickedPillsBar: View {
         RemovablePill(themeStore: themeStore, removeLabel: "Remove \(result.title)") {
             onRemove(key)
         } label: {
-            Image(nsImage: themeStore.fileIcon(forPath: result.path))
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(themeStore.iconColor(or: .primary))
-                .frame(width: Layout.pillIcon, height: Layout.pillIcon)
+            ThemedImage(image: themeStore.fileIcon(forPath: result.path), size: Layout.pillIcon, themeStore: themeStore)
             Text(result.title)
                 .lineLimit(1)
                 .truncationMode(.middle)

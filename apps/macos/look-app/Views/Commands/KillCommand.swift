@@ -126,11 +126,7 @@ struct KillCommandView: View {
                         onSelect(candidate)
                     } label: {
                         HStack(spacing: 10) {
-                            Image(nsImage: icon(of: candidate))
-                                .resizable()
-                                .scaledToFit()
-                                .foregroundStyle(themeStore.iconColor(or: .primary))
-                                .frame(width: 20, height: 20)
+                            ThemedImage(image: icon(of: candidate), size: 20, themeStore: themeStore)
                             Text(candidate.displayName)
                                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .medium))
                                 .foregroundStyle(themeStore.fontColor())

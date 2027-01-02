@@ -36,6 +36,8 @@ struct QuickFolderDefinition {
 }
 
 enum AppConstants {
+    static let systemSettingsPath = "/System/Applications/System Settings.app"
+
     /// Resting radii, scaled by the Corner Radius setting through
     /// `ThemeStore`. A radius that follows an element's geometry instead - an
     /// icon mask, a circular badge, a heatmap cell - is not one of these.

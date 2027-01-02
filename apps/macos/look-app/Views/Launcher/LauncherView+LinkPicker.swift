@@ -32,14 +32,14 @@ extension LauncherView {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(option.title)
                                 .font(themeStore.uiFont(size: CGFloat(fontSize - 1), weight: .medium))
-                                .foregroundStyle(themeStore.fontColor())
+                                .foregroundStyle(themeStore.rowTextColor(selected: index == picker.selected))
                                 .lineLimit(1)
                             // What the row is actually promising. Opening
                             // without showing this is what the first version
                             // got wrong.
                             Text(option.detail)
                                 .font(themeStore.uiFont(size: CGFloat(fontSize - 3), weight: .regular))
-                                .foregroundStyle(themeStore.mutedTextColor())
+                                .foregroundStyle(themeStore.rowMutedColor(selected: index == picker.selected))
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 0)

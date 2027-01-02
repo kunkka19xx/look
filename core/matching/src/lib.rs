@@ -60,6 +60,14 @@ pub fn fuzzy_score_prepared(query: &PreparedQuery<'_>, title: &str) -> Option<i6
         return greedy_subsequence_score(query, t);
     }
 
+    // A character subsequence must also be a UTF-8 byte subsequence. Reject
+    // misses before initializing the DP table. A byte match isn't sufficient:
+    // bytes can span different characters, and we still need the best alignment.
+    let mut remaining = t.bytes();
+    if q.len() > t.len() || !q.bytes().all(|needle| remaining.any(|byte| byte == needle)) {
+        return None;
+    }
+
     fuzzy_score_dp_prepared(query, t)
 }
 
@@ -283,6 +291,25 @@ mod tests {
         let tight = fuzzy_quality_bonus_prepared(&prepared, "vs code");
         let loose = fuzzy_quality_bonus_prepared(&prepared, "visual studio code");
         assert!(tight > loose);
+    }
+
+    #[test]
+    fn subsequence_filter_preserves_unicode_and_repeated_character_scores() {
+        for (query, title) in [
+            ("öö", "schön öde"),
+            ("öö", "schön"),
+            ("会议", "新会 会议"),
+            ("aaaa", "a-a_aaaa"),
+            ("ab", "ba"),
+            ("ü", "é¼"), // c3 bc occurs across two characters, not as ü.
+        ] {
+            let prepared = prepare_query(query);
+            assert_eq!(
+                fuzzy_score_prepared(&prepared, title),
+                fuzzy_score_dp_prepared(&prepared, title),
+                "{query:?} in {title:?}"
+            );
+        }
     }
 
     #[test]

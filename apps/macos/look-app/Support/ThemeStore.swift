@@ -461,37 +461,54 @@ final class ThemeStore: ObservableObject {
     }
 
     func uiFont(size: CGFloat? = nil, weight: Font.Weight = .regular) -> Font {
-        let baseSize = size ?? CGFloat(settings.fontSize)
-        let resolvedSize = max(8, baseSize * uiScale)
-        let resolvedName = settings.fontName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !resolvedName.isEmpty, let fontName = resolveUsableFontName(resolvedName) {
-            return .custom(fontName, size: resolvedSize).weight(weight)
-        }
-
-        return .system(size: resolvedSize, weight: weight)
+        let resolvedSize = scaledFontSize(size ?? CGFloat(settings.fontSize))
+        guard let uiFaceName else { return .system(size: resolvedSize, weight: weight) }
+        return .custom(uiFaceName, size: resolvedSize).weight(weight)
     }
 
     /// The AppKit twin of `uiFont`, for NSView-backed inputs (the smooth-caret
     /// fields). Same family / size / scale resolution so the search and command
     /// bars render in the user's theme font instead of the system default.
     func uiNSFont(size: CGFloat? = nil, weight: NSFont.Weight = .regular) -> NSFont {
-        let baseSize = size ?? CGFloat(settings.fontSize)
-        let resolvedSize = max(8, baseSize * uiScale)
-        let resolvedName = settings.fontName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !resolvedName.isEmpty,
-            let fontName = resolveUsableFontName(resolvedName),
-            let custom = NSFont(name: fontName, size: resolvedSize)
-        {
-            return custom
-        }
-
-        return .systemFont(ofSize: resolvedSize, weight: weight)
+        let resolvedSize = scaledFontSize(size ?? CGFloat(settings.fontSize))
+        return uiFaceName.flatMap { NSFont(name: $0, size: resolvedSize) }
+            ?? .systemFont(ofSize: resolvedSize, weight: weight)
     }
 
-    /// Code and other fixed-width text in the preview: the system mono face,
-    /// scaled like `uiFont` so it zooms with the prose beside it.
-    func monoNSFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
-        .monospacedSystemFont(ofSize: max(8, size * uiScale), weight: weight)
+    private static let minimumFontSize: CGFloat = 8
+
+    private func scaledFontSize(_ size: CGFloat) -> CGFloat {
+        max(Self.minimumFontSize, size * uiScale)
+    }
+
+    /// Nil draws the system's own.
+    private var uiFaceName: String? {
+        let name = settings.fontName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : resolveUsableFontName(name)
+    }
+
+    /// Code and other fixed-width text: the theme's code font, scaled like
+    /// `uiFont` so it zooms with the prose beside it, and a step smaller.
+    func monoNSFont(size: CGFloat? = nil) -> NSFont {
+        let resolvedSize = scaledFontSize(size ?? CGFloat(settings.fontSize) - Self.codeSizeStep)
+        return monoFaceName.flatMap { NSFont(name: $0, size: resolvedSize) }
+            ?? .monospacedSystemFont(ofSize: resolvedSize, weight: .regular)
+    }
+
+    func monoFont(size: CGFloat? = nil) -> Font { Font(monoNSFont(size: size)) }
+
+    private static let codeSizeStep: CGFloat = 2
+
+    /// Kept because looking for a font that is not installed walks them all.
+    private var monoFace: (family: String, name: String?)?
+
+    /// Nil draws the system's own.
+    private var monoFaceName: String? {
+        let family = activeTheme.font.mono
+        if let monoFace, monoFace.family == family { return monoFace.name }
+        let name = family == ResolvedTheme.Font.systemMono ? nil : resolveUsableFontName(family)
+        monoFace = (family, name)
+        return name
     }
 
     func fontNameSuggestions(for input: String, limit: Int = 8) -> [String] {
