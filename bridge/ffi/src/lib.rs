@@ -221,11 +221,14 @@ pub extern "C" fn look_themes_json(entries_json: *const c_char) -> *mut c_char {
 }
 
 /// The theme those entries select with every token final, the `ui_*` keys among
-/// them applied. Free with `look_free_cstring`.
+/// them applied, its light or dark part chosen by the system. Free with `look_free_cstring`.
 #[unsafe(no_mangle)]
-pub extern "C" fn look_theme_resolve_json(entries_json: *const c_char) -> *mut c_char {
+pub extern "C" fn look_theme_resolve_json(
+    entries_json: *const c_char,
+    system_is_light: bool,
+) -> *mut c_char {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        themes_api::look_theme_resolve_json_impl(entries_json)
+        themes_api::look_theme_resolve_json_impl(entries_json, system_is_light)
     }))
     .unwrap_or(std::ptr::null_mut())
 }

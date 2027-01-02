@@ -148,10 +148,13 @@ pub(crate) fn active_id(
     }
 }
 
-/// `id` and everything it extends, merged for `platform`, with its name.
+/// `id` and everything it extends, merged for `platform`, with its name. What
+/// they say for `system` goes over all of it, so a theme's own dark colours
+/// never cover the light ones of the theme it extends.
 pub(crate) fn merged(
     id: &str,
     platform: Platform,
+    system: Option<Appearance>,
     dir: &Path,
     warnings: &mut Vec<String>,
 ) -> (Layer, Option<String>) {
@@ -184,6 +187,11 @@ pub(crate) fn merged(
     let mut layer = Layer::default();
     for file in files.iter().rev() {
         layer.cover(&file.layer_for(platform));
+    }
+    if let Some(system) = system {
+        for variant in files.iter().rev().filter_map(|file| file.variant(system)) {
+            layer.cover(variant);
+        }
     }
     (layer, name)
 }
@@ -231,7 +239,7 @@ pub fn list(entries: &HashMap<String, String>, platform: Platform, dir: &Path) -
     let themes = builtin
         .chain(installed)
         .map(|(id, builtin)| {
-            let (layer, name) = merged(&id, platform, dir, &mut warnings);
+            let (layer, name) = merged(&id, platform, None, dir, &mut warnings);
             ThemeInfo {
                 name: name.unwrap_or_else(|| {
                     if id == CUSTOM {
@@ -341,7 +349,7 @@ mod tests {
         );
 
         let mut warnings = Vec::new();
-        let (layer, _) = merged("a", Platform::Linux, &dir.0, &mut warnings);
+        let (layer, _) = merged("a", Platform::Linux, None, &dir.0, &mut warnings);
 
         assert!(warnings.iter().any(|w| w.contains("again")), "{warnings:?}");
         let text = layer.paints[&crate::layer::Slot::Text].rgb;
