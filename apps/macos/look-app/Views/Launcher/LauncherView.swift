@@ -340,6 +340,7 @@ struct LauncherView: View {
     }
 
     var quickFolderPinnedResults: [LauncherResult] {
+        guard themeStore.quickFoldersEnabled else { return [] }
         guard pinnedLookupScope == .unscoped || pinnedLookupScope == .folders else { return [] }
         guard let normalized = normalizedPinnedLookupQuery else { return [] }
 
