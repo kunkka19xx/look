@@ -273,7 +273,7 @@ fn state_of(block: &InstalledBlock) -> String {
 }
 
 impl Settings {
-    /// The two installed lists with the lookbook under them, or the sheet
+    /// The lookbook with the two installed lists under it, or the sheet
     /// reading one entry in their place.
     pub(super) fn extend(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
         let body = div()

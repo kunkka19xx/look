@@ -1,19 +1,31 @@
 import AppKit
 import SwiftUI
 
+private enum ScrollAnchor {
+    case top
+}
+
+private enum Metrics {
+    static let rowSpacing: CGFloat = 8
+    static let filterWidth: CGFloat = 230
+    static let sectionSpacing: CGFloat = 14
+}
+
 /// Ready-made sources from lookbook, listed where what you already have is
 /// listed. Browse, install, and then read what to change, all on one screen.
 ///
 /// Nothing is fetched until this appears: the catalog is a deliberate network
 /// call, not something Look does on launch.
-struct LookbookBrowseSection: View {
+struct LookbookBrowseSection<Installed: View>: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @ObservedObject private var catalog = LookbookCatalog.shared
 
-    /// File names already in the sources directory, from the list above this
+    /// File names already in the sources directory, from the list below this
     /// section. What makes "installed" outlive the visit, and what lets the
     /// sheet warn before it replaces something.
     let present: Set<String>
+    /// The installed lists, which scroll with the cards.
+    @ViewBuilder let installedLists: Installed
 
     @State private var filter = ""
     @State private var status: Status = .all
@@ -48,11 +60,6 @@ struct LookbookBrowseSection: View {
         }
     }
 
-    private enum Metrics {
-        static let controlSpacing: CGFloat = 8
-        static let filterWidth: CGFloat = 230
-    }
-
     private var statusCapsules: some View {
         HStack(spacing: ShortcutFilterCapsule.Metrics.spacing) {
             ForEach(Status.allCases) { candidate in
@@ -73,30 +80,54 @@ struct LookbookBrowseSection: View {
             .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .regular))
     }
 
+    private var header: some View {
+        HStack(spacing: Metrics.rowSpacing) {
+            Text("Browse lookbook")
+                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
+                .foregroundStyle(themeStore.fontColor())
+                .fixedSize()
+            if case .ready = catalog.reading {
+                statusCapsules.fixedSize()
+                filterField.frame(maxWidth: Metrics.filterWidth)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// The header sits outside the scroll view, so the filter is always in reach.
     var body: some View {
-        let isReady: Bool = {
-            if case .ready = catalog.reading { return true }
-            return false
-        }()
-        return VStack(alignment: .leading, spacing: 8) {
-            if isReady {
-                HStack(spacing: Metrics.controlSpacing) {
-                    statusCapsules
-                    filterField.frame(maxWidth: Metrics.filterWidth)
-                    Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
+            header
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                        cards
+                        installedLists
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(ScrollAnchor.top)
                 }
+                .onChange(of: filter) { proxy.scrollTo(ScrollAnchor.top, anchor: .top) }
+                .onChange(of: status) { proxy.scrollTo(ScrollAnchor.top, anchor: .top) }
             }
-
-            HStack(spacing: 6) {
-                Text("Browse lookbook")
-                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
-                    .foregroundStyle(themeStore.fontColor())
-                Text("ready-made sources to copy in")
-                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 3), weight: .regular))
-                    .foregroundStyle(themeStore.mutedTextColor())
-                Spacer(minLength: 8)
+        }
+        .task { catalog.load() }
+        // An entry removed since it was installed must stop reading as installed.
+        .onChange(of: present) { _, new in
+            guard case .ready(let entries) = catalog.reading else { return }
+            installed = installed.filter { id in
+                guard let entry = entries.first(where: { $0.id == id }) else { return true }
+                return entry.files.isEmpty || entry.files.allSatisfy(new.contains)
             }
+        }
+        .sheet(item: $opening) { entry in
+            LookbookInstallSheet(entry: entry) { installed.insert(entry.id) }
+                .environmentObject(themeStore)
+        }
+    }
 
+    private var cards: some View {
+        VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
             switch catalog.reading {
             case .idle, .loading:
                 Text("Reading the catalog…")
@@ -119,29 +150,12 @@ struct LookbookBrowseSection: View {
                             ? "No \(status.label.lowercased()) entries."
                             : "Nothing matches \u{201C}\(filter)\u{201D}."
                     )
-                        .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
-                        .foregroundStyle(themeStore.mutedTextColor())
+                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
+                    .foregroundStyle(themeStore.mutedTextColor())
                 } else {
                     ForEach(shown) { entry in card(entry) }
                 }
             }
-        }
-        .task { catalog.load() }
-        // The list behind this section reloads after an install, which is
-        // what brings `present` up to date. A marker from this visit then
-        // has files to check: one removed since says so, and would
-        // otherwise read as installed for as long as the screen is open.
-        // Entries with no files have nothing to check and keep their mark.
-        .onChange(of: present) { _, new in
-            guard case .ready(let entries) = catalog.reading else { return }
-            installed = installed.filter { id in
-                guard let entry = entries.first(where: { $0.id == id }) else { return true }
-                return entry.files.isEmpty || entry.files.allSatisfy(new.contains)
-            }
-        }
-        .sheet(item: $opening) { entry in
-            LookbookInstallSheet(entry: entry) { installed.insert(entry.id) }
-                .environmentObject(themeStore)
         }
     }
 

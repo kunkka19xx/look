@@ -1,4 +1,4 @@
-//! Browse lookbook: ready-made sources listed under what is installed, and
+//! Browse lookbook: ready-made sources listed above what is installed, and
 //! the sheet that reads one before writing it. The macOS
 //! `LookbookBrowseSection` and `LookbookInstallSheet`.
 //!
@@ -28,7 +28,6 @@ use crate::shortcuts;
 use crate::theme::Theme;
 
 const TITLE: &str = "Browse lookbook";
-const SUBTITLE: &str = "ready-made sources to copy in";
 const FILTER_PLACEHOLDER: &str = "Filter";
 const READING_CATALOG: &str = "Reading the catalog\u{2026}";
 const READING_ENTRY: &str = "Reading it\u{2026}";
@@ -46,7 +45,6 @@ const KIND_CHOICE: &str = "choice";
 const FOLDER_PROMPT: &str = "Use Folder";
 const FILE_PROMPT: &str = "Use File";
 const FILTER_W: f32 = 230.0;
-const CONTROLS_GAP: f32 = 8.0;
 const SETUP_BOX_W: f32 = 300.0;
 const SHEET_GAP: f32 = 10.0;
 const FILE_GAP: f32 = 12.0;
@@ -115,8 +113,8 @@ pub(super) struct Browse {
     filter: String,
     status: Status,
     /// Installed during this visit, so a card says so before the list
-    /// behind it has reloaded. Each id carries the inventory read in flight
-    /// when it landed: only a later read can say the files are gone.
+    /// behind it has reloaded. Each id carries the latest inventory read when
+    /// it landed: only a later one can say the files are gone.
     installed: HashMap<String, u64>,
     sheet: Option<Sheet>,
 }
@@ -183,10 +181,8 @@ impl Browse {
         self.reads += 1;
     }
 
-    /// Drops the markers of entries an inventory read, started after they
-    /// were installed, no longer finds: removing one must not leave it
-    /// reading as installed. Markers from a read still in flight stay, as
-    /// do entries with no files to look for.
+    /// Drops the markers of entries whose files `read` no longer finds, so a
+    /// removed one stops reading as installed.
     pub(super) fn reconcile(&mut self, read: u64, present: &HashSet<String>) {
         let Reading::Ready(catalog) = &self.reading else {
             return;
@@ -348,6 +344,8 @@ impl Browse {
     /// runs again, and a write is on disk by now, so the sources reload and
     /// the installed list says what landed.
     pub(super) fn resume(&mut self, cx: &mut Context<Launcher>) {
+        // The new launcher counts its inventory reads from zero.
+        self.installed.values_mut().for_each(|read| *read = 0);
         let Some(sheet) = self.sheet.take() else {
             return;
         };
@@ -485,6 +483,7 @@ impl Settings {
         input.update(cx, |input, cx| input.set_text(&filter, cx));
         cx.subscribe(&input, |this, input, _: &Changed, cx| {
             this.settings.browse.filter = input.read(cx).text().to_string();
+            this.settings.scroll.set_offset(Default::default());
             cx.notify();
         })
         .detach();
@@ -539,6 +538,28 @@ impl Settings {
 
     // --- Render ------------------------------------------------------------------
 
+    /// Drawn outside the scrolling body, so the filter is always in reach.
+    pub(super) fn browse_header(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
+        let ready = matches!(self.browse.reading, Reading::Ready(_));
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(ROW_GAP))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(th.font_size - 1.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(th.text)
+                    .child(TITLE),
+            )
+            .when(ready, |el| {
+                el.child(self.status_capsules(th, cx))
+                    .child(self.filter_box(th, cx))
+            })
+    }
+
     /// The section above the installed lists. `present` is the file names
     /// in the sources directory, which says what is already here.
     pub(super) fn browse_section(
@@ -546,36 +567,8 @@ impl Settings {
         present: &HashSet<&str>,
         th: &Theme,
         cx: &mut Context<Launcher>,
-    ) -> Div {
-        let ready = matches!(self.browse.reading, Reading::Ready(_));
-        let title = div()
-            .flex()
-            .items_center()
-            .gap(px(HEADER_GAP))
-            .child(
-                div()
-                    .text_size(px(th.font_size - 1.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(th.text)
-                    .child(TITLE),
-            )
-            .child(muted(SUBTITLE, th.font_size - 3.0, th));
-        let header = div()
-            .flex()
-            .flex_col()
-            .gap(px(ROW_GAP))
-            .when(ready, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(CONTROLS_GAP))
-                        .child(self.status_capsules(th, cx))
-                        .child(self.filter_box(th, cx)),
-                )
-            })
-            .child(title);
-        let body: AnyElement = match &self.browse.reading {
+    ) -> AnyElement {
+        match &self.browse.reading {
             Reading::Pending => muted(READING_CATALOG, th.font_size - 2.0, th).into_any_element(),
             Reading::Failed(message) => div()
                 .flex()
@@ -618,13 +611,7 @@ impl Settings {
                         .into_any_element()
                 }
             }
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(ROW_GAP))
-            .child(header)
-            .child(body)
+        }
     }
 
     fn status_capsules(&self, th: &Theme, cx: &mut Context<Launcher>) -> Div {
@@ -634,6 +621,7 @@ impl Settings {
                     .id(("lookbook-status", i))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings.browse.status = status;
+                        this.settings.scroll.set_offset(Default::default());
                         cx.notify();
                     }))
             }),
