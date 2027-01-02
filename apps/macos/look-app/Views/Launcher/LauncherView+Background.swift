@@ -32,6 +32,11 @@ extension LauncherView {
                 cornerRadius: themeStore.panelRadius
             )
 
+            // Matches `FrostedTile`, so the panel and the cards are one color.
+            if !appUIState.showsThemeSettings {
+                themeStore.controlFillColor()
+            }
+
             // Above the backdrop, not below it: the blur samples what is behind
             // the WINDOW, so anything drawn under it is simply covered. The
             // image keeps its own blur and opacity, and a partly transparent
