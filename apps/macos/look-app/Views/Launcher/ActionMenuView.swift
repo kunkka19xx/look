@@ -72,13 +72,13 @@ struct ActionMenuView: View {
         return HStack(spacing: 8) {
             Text(title(for: descriptor))
                 .font(themeStore.uiFont(size: titleSize, weight: .medium))
-                .foregroundStyle(themeStore.fontColor())
+                .foregroundStyle(themeStore.rowTextColor(selected: isFocused))
                 .lineLimit(1)
             Spacer(minLength: 8)
             if let shortcut = descriptor.shortcut {
                 Text(shortcut)
                     .font(themeStore.uiFont(size: hintSize, weight: .regular))
-                    .foregroundStyle(themeStore.mutedTextColor())
+                    .foregroundStyle(themeStore.rowMutedColor(selected: isFocused))
             }
             if isFocused {
                 Text(Layout.runHint)
@@ -89,14 +89,13 @@ struct ActionMenuView: View {
         .padding(.horizontal, Layout.rowHorizontalPadding)
         .padding(.vertical, Layout.rowVerticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(rowBackground(isFocused: isFocused))
+        .background {
+            if isFocused {
+                SelectionBackground(themeStore: themeStore, cornerRadius: themeStore.chipRadius, isCompact: true)
+            }
+        }
         .contentShape(Rectangle())
         .onTapGesture { onActivate(descriptor) }
-    }
-
-    private func rowBackground(isFocused: Bool) -> some View {
-        RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous)
-            .fill(isFocused ? themeStore.selectionFillColor() : Color.clear)
     }
 
     /// A toggle names the change it would make, not the setting: in a list of

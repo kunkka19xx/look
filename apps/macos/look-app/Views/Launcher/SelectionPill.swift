@@ -17,24 +17,36 @@ struct SelectionPill: View {
     /// The one-shot zoom as a row takes the selection.
     var zoomed: Bool = false
 
-    enum Metrics {
+    var body: some View {
+        SelectionBackground(themeStore: themeStore, cornerRadius: themeStore.controlRadius)
+            .matchedGeometryEffect(id: geometryID, in: namespace)
+            .scaleEffect(zoomed ? Motion.Selection.pillZoomScale : 1)
+    }
+}
+
+/// The selected row's background in the theme's style, also for lists without
+/// the gliding pill.
+struct SelectionBackground: View {
+    let themeStore: ThemeStore
+    let cornerRadius: CGFloat
+    /// A short row: a filled one goes without a border, and the bar fits it.
+    var isCompact = false
+
+    private enum Metrics {
         static let borderWidth: CGFloat = 1
         static let outlineWidth: CGFloat = 1.5
         static let barWidth: CGFloat = 3
         /// Clear of the rounded corners.
         static let barInset: CGFloat = 10
+        static let compactBarInset: CGFloat = 6
         static let barLeading: CGFloat = 4
-    }
-
-    private var cornerRadius: CGFloat {
-        themeStore.controlRadius
     }
 
     private var selection: ResolvedTheme.Selection { themeStore.activeTheme.selection }
 
     private var outlineWidth: CGFloat {
         switch selection.style {
-        case .filled: return Metrics.borderWidth
+        case .filled: return isCompact ? 0 : Metrics.borderWidth
         case .outline: return Metrics.outlineWidth
         case .bar: return 0
         }
@@ -54,12 +66,10 @@ struct SelectionPill: View {
                     Capsule()
                         .fill(selection.border.color)
                         .frame(width: Metrics.barWidth)
-                        .padding(.vertical, Metrics.barInset)
+                        .padding(.vertical, isCompact ? Metrics.compactBarInset : Metrics.barInset)
                         .padding(.leading, Metrics.barLeading)
                 }
             }
-            .matchedGeometryEffect(id: geometryID, in: namespace)
-            .scaleEffect(zoomed ? Motion.Selection.pillZoomScale : 1)
     }
 }
 

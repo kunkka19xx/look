@@ -15,7 +15,9 @@ pub const THEME_KEY: &str = "ui_theme";
 pub const HIDDEN_THEMES_KEY: &str = "hidden_themes";
 const HIDDEN_THEMES_SEPARATOR: char = ',';
 const THEMES_DIR_NAME: &str = ".look/themes";
-const THEME_FILE_NAME: &str = "theme.toml";
+pub(crate) const THEME_FILE_NAME: &str = "theme.toml";
+/// Beside a theme from lookbook: the hash its catalog gave it.
+pub(crate) const HASH_FILE_NAME: &str = ".lookbook";
 const CUSTOM_NAME: &str = "Custom";
 /// How many themes an `extends` chain may load, counting the theme itself.
 const MAX_EXTENDS_DEPTH: usize = 8;
@@ -48,13 +50,13 @@ pub fn canonical_id(raw: &str) -> String {
         .map_or(id, |(_, canonical)| canonical.to_string())
 }
 
-fn is_builtin(id: &str) -> bool {
+pub(crate) fn is_builtin(id: &str) -> bool {
     id == CUSTOM || BUILTIN.iter().any(|(builtin, _)| *builtin == id)
 }
 
 /// A folder name that can be an id: lowercase letters, digits, - and _.
 /// Lowercase only, so an id names one folder on every filesystem.
-fn plain_id(name: &str) -> bool {
+pub(crate) fn plain_id(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -62,7 +64,7 @@ fn plain_id(name: &str) -> bool {
 }
 
 /// Installed theme ids, sorted, with warnings for folders that cannot be one.
-fn installed(dir: &Path, warnings: &mut Vec<String>) -> Vec<String> {
+pub(crate) fn installed(dir: &Path, warnings: &mut Vec<String>) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -205,6 +207,10 @@ pub struct ThemeInfo {
     /// So a picker can mark one this system cannot draw.
     pub surface: Surface,
     pub builtin: bool,
+    /// Where an installed theme lives; None for a built-in.
+    pub folder: Option<String>,
+    /// What lookbook called this version, None for a theme from elsewhere.
+    pub hash: Option<String>,
     /// Named in `hidden_themes`. A picker leaves it out unless it is active.
     pub hidden: bool,
     pub active: bool,
@@ -251,6 +257,8 @@ pub fn list(entries: &HashMap<String, String>, platform: Platform, dir: &Path) -
                 appearance: layer.appearance.unwrap_or_default(),
                 surface: layer.surface.unwrap_or(SURFACE),
                 builtin,
+                hash: fs::read_to_string(dir.join(&id).join(HASH_FILE_NAME)).ok(),
+                folder: (!builtin).then(|| dir.join(&id).to_string_lossy().into_owned()),
                 hidden: hidden.contains(&id),
                 active: id == active,
                 id,

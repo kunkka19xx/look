@@ -237,6 +237,10 @@ nonisolated struct ThemeInfo: Decodable, Identifiable {
     let name: String
     let surface: ThemeSurface
     let builtin: Bool
+    /// Where an installed theme lives; nil for a built-in.
+    let folder: String?
+    /// The lookbook version installed; nil for a theme from elsewhere.
+    let hash: String?
     let hidden: Bool
 
     @MainActor var isSupported: Bool { surface.material.isSupported }
@@ -250,6 +254,12 @@ nonisolated struct ThemeInfo: Decodable, Identifiable {
 nonisolated struct ThemeListing: Decodable {
     let themes: [ThemeInfo]
     let warnings: [String]
+}
+
+nonisolated struct ThemeInstalled: Decodable {
+    let warnings: [String]
+    /// Why nothing was installed.
+    let problem: String?
 }
 
 extension ResolvedTheme {

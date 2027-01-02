@@ -116,6 +116,12 @@ struct ExtendSettingsTab: View {
                 declarations.filter { !$0.fromApp },
                 empty: "Nothing declared yet."
             )
+            if !themeStore.installedThemes.isEmpty {
+                VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
+                    heading("Your themes", "~/.look/themes")
+                    ForEach(themeStore.installedThemes) { themeRow($0) }
+                }
+            }
 
             if inventory.problems.isEmpty, inventory.blocks.allSatisfy(\.needs.isEmpty) {
                 Text("No problems.")
@@ -152,14 +158,7 @@ struct ExtendSettingsTab: View {
         _ title: String, _ where: String, _ items: [Declaration], empty: String
     ) -> some View {
         VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
-                    .foregroundStyle(themeStore.fontColor())
-                Text(`where`)
-                    .font(.system(size: CGFloat(themeStore.settings.fontSize - 3), design: .monospaced))
-                    .foregroundStyle(themeStore.mutedTextColor())
-            }
+            heading(title, `where`)
 
             if items.isEmpty {
                 Text(empty)
@@ -171,6 +170,50 @@ struct ExtendSettingsTab: View {
                 }
             }
         }
+    }
+
+    private func heading(_ title: String, _ where: String) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
+                .foregroundStyle(themeStore.fontColor())
+            Text(`where`)
+                .font(.system(size: CGFloat(themeStore.settings.fontSize - 3), design: .monospaced))
+                .foregroundStyle(themeStore.mutedTextColor())
+        }
+    }
+
+    private func themeRow(_ theme: ThemeInfo) -> some View {
+        let inUse = themeStore.settings.uiTheme == theme.id
+        return HStack(spacing: 6) {
+            Text(theme.name)
+                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
+                .foregroundStyle(themeStore.fontColor())
+            Spacer(minLength: 8)
+            if inUse {
+                Text("In use")
+                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 3), weight: .regular))
+                    .foregroundStyle(themeStore.mutedTextColor())
+            } else {
+                pill("Use") {
+                    failure = themeStore.useTheme(theme.id) ? nil : "Could not save the theme."
+                }
+            }
+            if let folder = theme.folder {
+                let url = URL(fileURLWithPath: folder)
+                pill("Edit") { edit(url.appendingPathComponent(LookbookCatalog.Theme.file).path) }
+                pill("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                // Removing the one in use would leave the config naming nothing.
+                if !inUse {
+                    pill("Remove", themeStore.warningColor()) { remove(folder) }
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            themeStore.liftColor(opacity: 0.05),
+            in: RoundedRectangle(cornerRadius: themeStore.controlRadius, style: .continuous)
+        )
     }
 
     private func declarationRow(_ declaration: Declaration) -> some View {
@@ -197,7 +240,7 @@ struct ExtendSettingsTab: View {
                 // installed invites that app to write it back on its next
                 // launch, so there the honest verb is off.
                 if !declaration.fromApp {
-                    pill("Remove", themeStore.warningColor()) { remove(declaration) }
+                    pill("Remove", themeStore.warningColor()) { remove(declaration.file) }
                 }
             }
 
@@ -308,9 +351,8 @@ struct ExtendSettingsTab: View {
     /// To the Trash, not unlinked. Unconfirmed for the same reason Cmd+D is:
     /// the Trash is the undo, and a declaration put back is a declaration
     /// again.
-    private func remove(_ declaration: Declaration) {
+    private func remove(_ file: String) {
         failure = nil
-        let file = declaration.file
         NSWorkspace.shared.recycle([URL(fileURLWithPath: file)]) { _, error in
             Task { @MainActor in
                 if let error {

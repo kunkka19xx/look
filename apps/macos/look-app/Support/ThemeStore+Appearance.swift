@@ -178,6 +178,15 @@ extension ThemeStore {
         settings = next
     }
 
+    var installedThemes: [ThemeInfo] { themes.filter { !$0.builtin } }
+
+    /// Picks a theme and saves it, for a screen with no Save button.
+    func useTheme(_ id: String) -> Bool {
+        settings.uiTheme = id
+        applyTheme(id)
+        return saveCurrentConfigToFile()
+    }
+
     /// Custom has nothing to go back to: its values are the user's own.
     var canResetToTheme: Bool {
         settings.uiTheme != ThemeInfo.customID && settings.changesLook(of: plainTheme(settings.uiTheme))

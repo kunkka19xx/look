@@ -5,6 +5,7 @@
 mod catalog;
 mod color;
 mod icons;
+mod install;
 mod layer;
 mod platform;
 mod resolve;
@@ -14,6 +15,7 @@ pub use catalog::{
 };
 pub use color::Rgba;
 pub use icons::{ICONS, Icon, IconWeight};
+pub use install::{check, install};
 pub use platform::{Appearance, CUSTOM, Platform, SelectionStyle, Surface};
 pub use resolve::{
     Colors, Command, Font, Gradient, Icons, Message, Resolved, Selection, Shape, Syntax,

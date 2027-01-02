@@ -2,6 +2,14 @@ import Combine
 import Foundation
 import OSLog
 
+/// What the browser lists and filters by, whatever it installs.
+nonisolated protocol LookbookListing: Identifiable {
+    var id: String { get }
+    var name: String { get }
+    var description: String { get }
+    var readme: String { get }
+}
+
 /// The lookbook catalog: ready-made sources you can install without leaving
 /// Look, the way Obsidian lists community plugins.
 ///
@@ -17,7 +25,7 @@ final class LookbookCatalog: ObservableObject {
 
     /// One ready-made source, as the catalog describes it. Mirrors an entry in
     /// lookbook's `index.json`, which `make index` generates there.
-    struct Entry: Decodable, Identifiable, Equatable {
+    struct Entry: Decodable, LookbookListing, Equatable {
         let id: String
         let name: String
         let description: String
@@ -36,6 +44,20 @@ final class LookbookCatalog: ObservableObject {
         let path: String
     }
 
+    struct Theme: Decodable, LookbookListing {
+        static let file = "theme.toml"
+
+        let id: String
+        let name: String
+        let description: String
+        /// Images its file names, relative to `path`.
+        let images: [String]
+        let readme: String
+        let path: String
+        /// Changes with the theme's files, which is how an update shows.
+        let hash: String
+    }
+
     private struct Index: Decodable {
         let base: String
         /// The same files as pages a person can read. Kept apart from `base`,
@@ -43,6 +65,8 @@ final class LookbookCatalog: ObservableObject {
         /// wrong for a README somebody clicked to read.
         let web: String?
         let sources: [Entry]
+        /// Missing from a catalog older than themes.
+        let themes: [Theme]?
     }
 
     enum Reading: Equatable {
@@ -53,6 +77,7 @@ final class LookbookCatalog: ObservableObject {
     }
 
     @Published private(set) var reading: Reading = .idle
+    @Published private(set) var themes: [Theme] = []
     /// Programs from every entry's `requires` that this machine lacks, asked
     /// once per catalog rather than per card: the answer cannot change while
     /// the list is on screen, and a card redrawing per keystroke must not go
@@ -117,6 +142,7 @@ final class LookbookCatalog: ObservableObject {
             // from index.json" in lookbook's CONTRIBUTING. Empty only for a
             // catalog predating the field.
             web = index.web ?? ""
+            themes = index.themes ?? []
             reading = .ready(index.sources)
             await probeRequirements(of: index.sources)
         } catch {
@@ -150,11 +176,11 @@ final class LookbookCatalog: ObservableObject {
         do {
             var declarations: [LookbookInstall.NamedFile] = []
             for name in entry.files {
-                declarations.append(.init(name: name, contents: try await text(entry, name)))
+                declarations.append(.init(name: name, contents: try await text(entry.path + name)))
             }
             var scripts: [LookbookInstall.NamedFile] = []
             for name in entry.bin {
-                scripts.append(.init(name: name, contents: try await text(entry, "bin/\(name)")))
+                scripts.append(.init(name: name, contents: try await text(entry.path + "bin/\(name)")))
             }
             return LookbookInstall(declarations: declarations, scripts: scripts)
         } catch {
@@ -163,24 +189,50 @@ final class LookbookCatalog: ObservableObject {
         }
     }
 
-    private func text(_ entry: Entry, _ name: String) async throws -> String {
-        guard let url = Self.resolve(base: base, entry.path + name) else {
-            throw URLError(.badURL)
-        }
-        let data: Data
-        if url.isFileURL {
-            data = try Data(contentsOf: url)
-        } else {
-            let (body, response) = try await session.data(for: Self.request(url))
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                throw URLError(.badServerResponse)
+    /// Downloads a theme and installs it. Returns why it could not, or nil.
+    func install(_ theme: Theme) async -> String? {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        do {
+            for name in [Theme.file] + theme.images {
+                // The names are remote text, so none may climb out of the folder.
+                guard !name.components(separatedBy: "/").contains("..") else { throw URLError(.badURL) }
+                let file = folder.appendingPathComponent(name)
+                let contents = try await data(theme.path + name)
+                try FileManager.default.createDirectory(
+                    at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try contents.write(to: file)
             }
-            data = body
+        } catch {
+            log.debug("lookbook theme: \(error.localizedDescription, privacy: .public)")
+            return "Could not read \(theme.id) from lookbook."
         }
-        guard let text = String(data: data, encoding: .utf8) else {
+        let installed = await Task.detached(priority: .userInitiated) {
+            EngineBridge.shared.installTheme(from: folder, id: theme.id, hash: theme.hash)
+        }.value
+        guard let installed else { return "Could not install \(theme.id)." }
+        return installed.problem
+    }
+
+    private func text(_ path: String) async throws -> String {
+        guard let text = String(data: try await data(path), encoding: .utf8) else {
             throw URLError(.cannotDecodeContentData)
         }
         return text
+    }
+
+    private func data(_ path: String) async throws -> Data {
+        guard let url = Self.resolve(base: base, path) else {
+            throw URLError(.badURL)
+        }
+        if url.isFileURL {
+            return try Data(contentsOf: url)
+        }
+        let (body, response) = try await session.data(for: Self.request(url))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        return body
     }
 
     /// Files are read past the cache too, so an install fetches the same
@@ -196,8 +248,8 @@ final class LookbookCatalog: ObservableObject {
     /// A local `.md` opens in whatever handles the extension, which is an
     /// editor showing the raw text, and the formatting is the reason someone
     /// clicked.
-    func readme(for entry: Entry) -> URL? {
-        guard !web.isEmpty else { return nil }
+    func readme(for entry: some LookbookListing) -> URL? {
+        guard !web.isEmpty, !entry.readme.isEmpty else { return nil }
         return URL(string: web + entry.readme)
     }
 

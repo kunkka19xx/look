@@ -12,8 +12,8 @@ private enum Metrics {
     static let sectionSpacing: CGFloat = 14
 }
 
-/// Ready-made sources from lookbook, listed where what you already have is
-/// listed. Browse, install, and then read what to change, all on one screen.
+/// Ready-made sources and themes from lookbook, listed where what you already
+/// have is listed. Browse, install, and then read what to change, all on one screen.
 ///
 /// Nothing is fetched until this appears: the catalog is a deliberate network
 /// call, not something Look does on launch.
@@ -159,8 +159,14 @@ struct LookbookBrowseSection<Installed: View>: View {
                 }
                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
             case .ready(let entries):
+                let themes = matching(catalog.themes).filter { status.admits(installedTheme($0) != nil) }
                 let shown = matching(entries).filter { status.admits(isHere($0)) }
-                if shown.isEmpty {
+                if !themes.isEmpty {
+                    heading("Themes")
+                    ForEach(themes) { LookbookThemeCard(theme: $0, installed: installedTheme($0)) }
+                    if !shown.isEmpty { heading("Sources") }
+                }
+                if shown.isEmpty, themes.isEmpty {
                     Text(
                         filter.trimmingCharacters(in: .whitespaces).isEmpty
                             ? "No \(status.label.lowercased()) entries."
@@ -175,6 +181,16 @@ struct LookbookBrowseSection<Installed: View>: View {
         }
     }
 
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .medium))
+            .foregroundStyle(themeStore.secondaryTextColor())
+    }
+
+    private func installedTheme(_ theme: LookbookCatalog.Theme) -> ThemeInfo? {
+        themeStore.installedThemes.first { $0.id == theme.id }
+    }
+
     private func isHere(_ entry: LookbookCatalog.Entry) -> Bool {
         installed.contains(entry.id)
             || (!entry.files.isEmpty && entry.files.allSatisfy(present.contains))
@@ -182,40 +198,13 @@ struct LookbookBrowseSection<Installed: View>: View {
 
     /// Filtered in memory. The catalog is already here, and going back to the
     /// engine per keystroke would stat the filesystem for every card.
-    private func matching(_ entries: [LookbookCatalog.Entry]) -> [LookbookCatalog.Entry] {
+    private func matching<Entry: LookbookListing>(_ entries: [Entry]) -> [Entry] {
         let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return entries }
         return entries.filter {
             $0.name.lowercased().contains(needle)
                 || $0.id.contains(needle)
                 || $0.description.lowercased().contains(needle)
-        }
-    }
-
-    /// The entry's name, which opens its README.
-    ///
-    /// The title rather than a button beside it: "what does this actually do"
-    /// is the question the name already stands for, and the row already ends
-    /// in the verb that matters. Styled accent and underlined, the way
-    /// `MarkdownView` styles every other link, because a title that looks like
-    /// a title is one. An entry with no README stays plain text rather than
-    /// offering a click that does nothing.
-    @ViewBuilder
-    private func name(_ entry: LookbookCatalog.Entry) -> some View {
-        if let readme = catalog.readme(for: entry) {
-            Button {
-                NSWorkspace.shared.open(readme)
-            } label: {
-                Text(entry.name)
-                    .underline()
-                    .foregroundStyle(themeStore.accentColor())
-            }
-            .buttonStyle(.plain)
-            .pointingHandCursor()
-            .help("Open this entry's README on the web")
-        } else {
-            Text(entry.name)
-                .foregroundStyle(themeStore.fontColor())
         }
     }
 
@@ -227,7 +216,7 @@ struct LookbookBrowseSection<Installed: View>: View {
 
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                name(entry)
+                LookbookEntryName(entry: entry)
                 Text(entry.id)
                     .font(.system(size: CGFloat(themeStore.settings.fontSize - 3), design: .monospaced))
                     .foregroundStyle(themeStore.mutedTextColor())
@@ -269,6 +258,37 @@ struct LookbookBrowseSection<Installed: View>: View {
             themeStore.liftColor(opacity: 0.05),
             in: RoundedRectangle(cornerRadius: themeStore.controlRadius, style: .continuous)
         )
+    }
+}
+
+/// The entry's name, which opens its README.
+///
+/// The title rather than a button beside it: "what does this actually do"
+/// is the question the name already stands for, and the row already ends
+/// in the verb that matters. Styled accent and underlined, the way
+/// `MarkdownView` styles every other link, because a title that looks like
+/// a title is one. An entry with no README stays plain text rather than
+/// offering a click that does nothing.
+struct LookbookEntryName<Entry: LookbookListing>: View {
+    @EnvironmentObject private var themeStore: ThemeStore
+    let entry: Entry
+
+    var body: some View {
+        if let readme = LookbookCatalog.shared.readme(for: entry) {
+            Button {
+                NSWorkspace.shared.open(readme)
+            } label: {
+                Text(entry.name)
+                    .underline()
+                    .foregroundStyle(themeStore.accentColor())
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .help("Open this entry's README on the web")
+        } else {
+            Text(entry.name)
+                .foregroundStyle(themeStore.fontColor())
+        }
     }
 }
 
