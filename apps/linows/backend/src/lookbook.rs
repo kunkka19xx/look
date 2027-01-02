@@ -171,7 +171,10 @@ pub fn present(request: &PresentRequest) -> Result<Present, String> {
 
 /// Writes an entry and re-reads the sources, which no watcher covers. Queues
 /// a full refresh when one is already running.
-pub fn install(request: &InstallRequest, state: &AppState) -> Result<InstallOutcome, String> {
+pub fn install(
+    request: &InstallRequest,
+    state: &'static AppState,
+) -> Result<InstallOutcome, String> {
     let outcome = look_engine::lookbook::install(request, &home()?);
     if !outcome.written.is_empty() && !state.refresh_sources_now() {
         state.request_index_refresh();
