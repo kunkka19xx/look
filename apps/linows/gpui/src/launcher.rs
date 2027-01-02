@@ -430,7 +430,7 @@ impl Launcher {
             shown_at: Instant::now(),
             pressed: None,
             grid_since: None,
-            todo_hovered: true,
+            todo_hovered: false,
             version: 0,
             searching: false,
             no_results_shown: false,
