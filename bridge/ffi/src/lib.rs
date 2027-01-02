@@ -22,6 +22,7 @@ mod seed_api;
 mod snow_api;
 mod sources_api;
 mod state;
+mod themes_api;
 mod todo_api;
 mod tools_api;
 mod translate_api;
@@ -30,6 +31,7 @@ mod usage_api;
 mod web_search_api;
 
 use look_engine::QueryEngine;
+use look_engine::message::Tone;
 use search_api::FfiSearchResult;
 use std::os::raw::c_char;
 
@@ -208,6 +210,29 @@ pub extern "C" fn look_lunar_date_json(year: i64, month: i64, day: i64, tz: f64)
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Every theme a picker lists, `{themes, warnings}`, from the config's key/value
+/// map (JSON object). Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_themes_json(entries_json: *const c_char) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        themes_api::look_themes_json_impl(entries_json)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// The theme those entries select with every token final, the `ui_*` keys among
+/// them applied, its light or dark part chosen by the system. Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_theme_resolve_json(
+    entries_json: *const c_char,
+    system_is_light: bool,
+) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        themes_api::look_theme_resolve_json_impl(entries_json, system_is_light)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// The search bar slot's settings from the config's key/value map (JSON
 /// object): `{slot, pinned, script}`. Free with `look_free_cstring`.
 #[unsafe(no_mangle)]
@@ -242,6 +267,17 @@ pub extern "C" fn look_bar_script_line_json(command: *const c_char) -> *mut c_ch
         bar_slot_api::look_bar_script_line_json_impl(command)
     }))
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// How long a message of `tone` (a `look_engine::message::Tone` code) stays up.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_message_seconds(tone: i32, has_action: bool) -> f64 {
+    Tone::from_code(tone).seconds(has_action)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn look_message_offers_copy(tone: i32) -> bool {
+    Tone::from_code(tone).offers_copy()
 }
 
 /// The most flakes `look_snow_frame` writes, for sizing its buffer.

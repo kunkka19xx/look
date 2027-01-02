@@ -19,14 +19,20 @@ struct ThemedBackdrop: View {
     /// clip. Ignored by the fallback path.
     var cornerRadius: CGFloat = 0
 
+    @Environment(\.panelGeometry) private var panel
+
     /// The heaviest darkness a full slider adds over the base frost.
     private static let maxFrostScrim = 0.7
     /// Below this no frost is drawn: the fallback material cannot fade (it
     /// loses its blur below full alpha), so 0 means off on both paths.
     private static let frostCutoff = 0.01
 
+    private var gradient: ResolvedTheme.Gradient? { themeStore.activeTheme.gradient }
+
+    /// The glass takes one flat colour, so a gradient is drawn over it instead.
     private var tintOpacity: Double {
-        clamped(themeStore.settings.tintOpacity * themeStore.settings.blurMaterial.tintOpacityScale)
+        guard gradient == nil else { return 0 }
+        return clamped(themeStore.settings.tintOpacity * themeStore.settings.blurMaterial.tintOpacityScale)
     }
 
     private var frostWeight: Double {
@@ -86,6 +92,11 @@ struct ThemedBackdrop: View {
 
                 themeTintWash
             }
+
+            if let gradient {
+                ThemeGradientView(gradient: gradient, opacityScale: themeStore.settings.blurMaterial.tintOpacityScale)
+                    .slice(of: panel)
+            }
         }
     }
 
@@ -134,5 +145,32 @@ struct ThemedBackdrop: View {
 
     private func clamped(_ value: Double) -> Double {
         min(1, max(0, value))
+    }
+}
+
+struct ThemeGradientView: View {
+    let gradient: ResolvedTheme.Gradient
+    let opacityScale: Double
+
+    /// Half the gradient line, in unit coordinates. Its length is the one CSS
+    /// uses, so the end colors land on the corners.
+    private func reach(in size: CGSize) -> CGVector {
+        guard size.width > 0, size.height > 0 else { return .zero }
+        let radians = gradient.angle * .pi / 180
+        let (dx, dy) = (sin(radians), -cos(radians))
+        let half = (abs(size.width * dx) + abs(size.height * dy)) / 2
+        return CGVector(dx: dx * half / size.width, dy: dy * half / size.height)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let reach = reach(in: geo.size)
+            LinearGradient(
+                colors: gradient.colors.map {
+                    Color(red: $0.r, green: $0.g, blue: $0.b, opacity: min(1, $0.a * opacityScale))
+                },
+                startPoint: UnitPoint(x: 0.5 - reach.dx, y: 0.5 - reach.dy),
+                endPoint: UnitPoint(x: 0.5 + reach.dx, y: 0.5 + reach.dy))
+        }
     }
 }

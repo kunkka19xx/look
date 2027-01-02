@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Generic confirm bar for any pending action. Mirrors `KillConfirmationBar`;
+/// Confirm bar for AI actions, which can list several steps;
 /// renders whatever `PlannedAction.preview` says, so every tool reuses it.
 struct PendingActionBar: View {
     /// Every step: a compound request confirms and undoes as a unit, so the

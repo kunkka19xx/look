@@ -19,18 +19,44 @@ struct SelectionPill: View {
 
     enum Metrics {
         static let borderWidth: CGFloat = 1
+        static let outlineWidth: CGFloat = 1.5
+        static let barWidth: CGFloat = 3
+        /// Clear of the rounded corners.
+        static let barInset: CGFloat = 10
+        static let barLeading: CGFloat = 4
     }
 
     private var cornerRadius: CGFloat {
         themeStore.controlRadius
     }
 
+    private var selection: ResolvedTheme.Selection { themeStore.activeTheme.selection }
+
+    private var outlineWidth: CGFloat {
+        switch selection.style {
+        case .filled: return Metrics.borderWidth
+        case .outline: return Metrics.outlineWidth
+        case .bar: return 0
+        }
+    }
+
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(themeStore.selectionFillColor())
+            .fill(selection.style == .outline ? .clear : themeStore.selectionFillColor())
             .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(themeStore.dividerColor(), lineWidth: Metrics.borderWidth)
+                if outlineWidth > 0 {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(selection.border.color, lineWidth: outlineWidth)
+                }
+            }
+            .overlay(alignment: .leading) {
+                if selection.style == .bar {
+                    Capsule()
+                        .fill(selection.border.color)
+                        .frame(width: Metrics.barWidth)
+                        .padding(.vertical, Metrics.barInset)
+                        .padding(.leading, Metrics.barLeading)
+                }
             }
             .matchedGeometryEffect(id: geometryID, in: namespace)
             .scaleEffect(zoomed ? Motion.Selection.pillZoomScale : 1)

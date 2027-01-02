@@ -15,6 +15,7 @@ members = [
   "snow",
   "sources",
   "storage",
+  "themes",
   "todo",
   "tools",
 ]

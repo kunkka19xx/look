@@ -127,10 +127,7 @@ private struct AppStripIconItem: View {
     @ViewBuilder
     private var iconView: some View {
         if let icon = tile.icon {
-            Image(nsImage: icon)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: iconSize, height: iconSize)
+            ThemedImage(image: icon, size: iconSize, themeStore: themeStore, isSharp: true)
                 .clipShape(RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous))
         } else {
             RoundedRectangle(cornerRadius: iconCornerRadius, style: .continuous)

@@ -69,33 +69,18 @@ struct LauncherRowView: View, Equatable {
     private var rowIcon: NSImage {
         switch syntheticRow {
         case .commandSuggestion:
-            return RowIconCache.image(key: "symbol:terminal") {
-                NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.command)
         case .calc:
-            return RowIconCache.image(key: "feature:calc") { LauncherCalcFeature.icon() }
+            return themeStore.namedIcon(.calculator)
+                ?? RowIconCache.image(key: "feature:calc") { LauncherCalcFeature.icon() }
         case .webURL:
-            return RowIconCache.image(key: "symbol:globe") {
-                NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.web)
         case .meeting:
-            return RowIconCache.image(key: "symbol:video") {
-                NSImage(systemSymbolName: "video.fill", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.video)
         case .call(let url):
-            let symbol = LinkRowAppearance.symbol(forURL: url)
-            return RowIconCache.image(key: "symbol:\(symbol)") {
-                NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(LinkRowAppearance.icon(forURL: url))
         case .prefixSuggestion, .webSuggestion:
-            return RowIconCache.image(key: "symbol:magnifyingglass") {
-                NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.search)
         case .aiAction(let toolID):
             // Keyed per tool: each one has its own symbol.
             return RowIconCache.image(key: "aiaction:\(toolID)") {
@@ -113,11 +98,7 @@ struct LauncherRowView: View, Equatable {
             {
                 return thumbnail
             }
-            return RowIconCache.image(key: "symbol:doc.on.clipboard") {
-                NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
-                    ?? NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.clipboard)
         }
 
         // What the block declared wins: the author chose it for these rows.
@@ -130,28 +111,20 @@ struct LauncherRowView: View, Equatable {
                 return declared
             }
             if rowIsItsPath {
-                return RowIconCache.icon(forFile: result.path)
+                return themeStore.fileIcon(forPath: result.path)
             }
-            return RowIconCache.image(key: "symbol:bolt") {
-                NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)
-                    ?? NSWorkspace.shared.icon(for: .plainText)
-            }
+            return themeStore.iconImage(.action)
         }
 
         // Not cached: a process icon is keyed to a live pid, and pids are reused.
         if result.kind == .process, let pid = result.processPID {
-            return LauncherProcessFeature.icon(forPID: pid)
+            return themeStore.processIcon(forPID: pid)
         }
 
         if result.isSettingsRow {
-            let settingsPath = "/System/Applications/System Settings.app"
-            if FileManager.default.fileExists(atPath: settingsPath) {
-                return RowIconCache.icon(forFile: settingsPath)
-            }
-            let legacyPath = "/System/Applications/System Preferences.app"
-            return RowIconCache.icon(forFile: legacyPath)
+            return themeStore.fileIcon(forPath: AppConstants.systemSettingsPath)
         }
-        return RowIconCache.icon(forFile: result.path)
+        return themeStore.fileIcon(forPath: result.path)
     }
 
     private var pathInfo: String {
@@ -219,8 +192,10 @@ struct LauncherRowView: View, Equatable {
         // A row a user's block produced says WHICH block: the kind is already
         // on the icon, and its origin is what the list cannot otherwise say.
         if result.isSourceRow {
-            let context = result.path.isEmpty ? (result.subtitle ?? "") : pathInfo
-            return (context, result.subtitle ?? kindLabel)
+            guard let subtitle = result.subtitle, !subtitle.isEmpty else {
+                return (result.path.isEmpty ? "" : pathInfo, kindLabel)
+            }
+            return result.path.isEmpty ? (subtitle, "") : (pathInfo, subtitle)
         }
         return (result.path.isEmpty ? "" : pathInfo, kindLabel)
     }
@@ -245,7 +220,7 @@ struct LauncherRowView: View, Equatable {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(result.title)
                                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .medium))
-                                .foregroundStyle(themeStore.fontColor())
+                                .foregroundStyle(themeStore.rowTextColor(selected: isSelected))
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             // Never truncated: that is what gives the column
@@ -254,7 +229,7 @@ struct LauncherRowView: View, Equatable {
                             if !meta.kind.isEmpty {
                                 Text(meta.kind)
                                     .font(metaFont)
-                                    .foregroundStyle(themeStore.mutedTextColor())
+                                    .foregroundStyle(themeStore.rowMutedColor(selected: isSelected))
                                     .lineLimit(1)
                                     .layoutPriority(result.isSourceRow ? 0 : 1)
                             }
@@ -262,7 +237,7 @@ struct LauncherRowView: View, Equatable {
                         if !meta.context.isEmpty {
                             Text(meta.context)
                                 .font(metaFont)
-                                .foregroundStyle(themeStore.mutedTextColor())
+                                .foregroundStyle(themeStore.rowMutedColor(selected: isSelected))
                                 .lineLimit(1)
                         }
                     }
@@ -316,26 +291,27 @@ private struct RowIcon: View {
         static let inset: CGFloat = 3
     }
 
+    /// The theme's own tile stands in for this one.
+    private var wearsTile: Bool { isDeclared && themeStore.activeTheme.icons.tile == nil }
+
     var body: some View {
-        Image(nsImage: image)
-            .resizable()
-            .frame(
-                width: isDeclared ? Tile.size - Tile.inset * 2 : Tile.size,
-                height: isDeclared ? Tile.size - Tile.inset * 2 : Tile.size
-            )
-            .frame(width: Tile.size, height: Tile.size)
-            .background {
-                if isDeclared {
-                    RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous)
-                        .fill(themeStore.accentColor().opacity(Tile.fill))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous)
-                                .strokeBorder(
-                                    themeStore.accentColor().opacity(Tile.ring),
-                                    lineWidth: Tile.ringWidth)
-                        }
-                }
+        ThemedImage(
+            image: image, size: wearsTile ? Tile.size - Tile.inset * 2 : Tile.size, themeStore: themeStore,
+            isDeclared: isDeclared
+        )
+        .frame(width: Tile.size, height: Tile.size)
+        .background {
+            if wearsTile {
+                RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous)
+                    .fill(themeStore.accentColor().opacity(Tile.fill))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous)
+                            .strokeBorder(
+                                themeStore.accentColor().opacity(Tile.ring),
+                                lineWidth: Tile.ringWidth)
+                    }
             }
-            .scaleEffect(isSelected && zoomed ? Motion.Selection.iconZoomScale : 1)
+        }
+        .scaleEffect(isSelected && zoomed ? Motion.Selection.iconZoomScale : 1)
     }
 }

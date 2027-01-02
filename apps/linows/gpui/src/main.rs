@@ -715,6 +715,9 @@ fn main() {
     state().start_bootstrap();
     // Off the startup path: it reads directories and spawns processes.
     std::thread::spawn(|| linows_backend::connectors::start(state()));
+    if start_hidden {
+        std::thread::spawn(launchpad::prime_controls);
+    }
     linows_backend::sources_watch::start();
     // The histories `c"` and `ci"` list: loaded from disk now, then kept by
     // the poll thread.

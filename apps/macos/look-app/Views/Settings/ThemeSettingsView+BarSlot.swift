@@ -8,7 +8,6 @@ extension ThemeSettingsView {
     private static let pinnedEmpty = "Pin an app from its row's actions menu (⌘K)"
     private static let pinnedMissing = "missing"
     private static let unpinFailed = "Unpin failed"
-    private static let unpinFailedDuration = 1.6
     private static let pinGap: CGFloat = 8
     private static let barScriptLabel = "Bar Script"
     private static let barScriptUnset =
@@ -74,10 +73,7 @@ extension ThemeSettingsView {
 
     private func unpin(_ pin: BarPin) {
         guard themeStore.togglePinnedApp(pin.id) == nil else { return }
-        saveMessage = SaveMessage(text: Self.unpinFailed, succeeded: false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.unpinFailedDuration) {
-            saveMessage = nil
-        }
+        showMessage(LauncherMessage(Self.unpinFailed, style: .error))
     }
 
     private func scriptStatus(for command: String) -> some View {

@@ -29,6 +29,9 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
+      # GitHub runs every PR in a stack as if it targeted main. Slow jobs only
+      # run on the next one to merge and on the top one, which has all the code.
+      slow_jobs: ${{ !github.event.pull_request.stack || github.event.pull_request.base.ref == github.event.pull_request.stack.base.ref || github.event.pull_request.stack.position == github.event.pull_request.stack.size }}
       swift: ${{ steps.filter.outputs.swift }}
       rust: ${{ steps.filter.outputs.rust }}
       release_macos: ${{ steps.filter.outputs.release_macos }}
@@ -48,10 +51,12 @@ jobs:
             swift:
               - 'apps/macos/**'
               - 'bridge/ffi/**'
+              - '.github/actions/setup-xcode/**'
             rust:
               - 'core/**'
               - 'bridge/ffi/**'
               - '.github/workflows/ci.yml'
+              - '.github/actions/setup-rust/**'
             # The release path, not the app source. CI otherwise only ever
             # builds Debug, so ARCHS pinning and release stripping would be
             # unexercised until a real tag.
@@ -63,6 +68,7 @@ jobs:
               - 'apps/macos/look-app.xcodeproj/**'
               - '.github/workflows/ci.yml'
               - '.github/workflows/reusable-release-macos.yml'
+              - '.github/actions/setup-xcode/**'
             # "!(*.md)" is an extglob inside ONE pattern - every file under
             # apps/linows/ that is not markdown - so editing README.md or
             # BUILDING.md no longer fires these builds.
@@ -78,10 +84,13 @@ jobs:
               - 'apps/linows/**/!(*.md)'
               - 'core/**'
               - '.github/workflows/ci.yml'
+              - '.github/actions/setup-rust/**'
+              - '.github/actions/setup-linux-deps/**'
             linows_windows:
               - 'apps/linows/**/!(*.md)'
               - 'core/**'
               - '.github/workflows/ci.yml'
+              - '.github/actions/setup-rust/**'
 
   lint:
     name: lint
@@ -94,7 +103,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           components: clippy, rustfmt
 
@@ -134,7 +143,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -187,7 +196,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -209,7 +218,7 @@ jobs:
     name: rust-platform-check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -220,7 +229,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -254,7 +263,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: changes
     if: |
-      needs.changes.outputs.rust == 'true' && (
+      needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.rust == 'true' && (
         (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
         (github.event_name == 'pull_request' && github.base_ref == 'main')
       )
@@ -264,7 +273,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -286,16 +295,14 @@ jobs:
     name: Build macOS App
     runs-on: macos-latest
     needs: changes
-    if: github.event_name == 'pull_request' && github.base_ref == 'main' && needs.changes.outputs.swift == 'true'
-    env:
-      # Pin to Xcode 26.3 - the runner default is 16.4, whose Swift 6
-      # diagnostics are stricter than current dev machines and produce
-      # spurious failures. Match the toolchain we actually develop on.
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    if: needs.changes.outputs.slow_jobs == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' && needs.changes.outputs.swift == 'true'
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Select Xcode
+        uses: ./.github/actions/setup-xcode
 
       - name: Build Look app (Debug)
         run: xcodebuild -project "apps/macos/look-app.xcodeproj" -scheme "Look" -configuration Debug -destination "platform=macOS" build
@@ -304,7 +311,7 @@ jobs:
     name: Release smoke (${{ matrix.arch }})
     runs-on: macos-latest
     needs: changes
-    if: needs.changes.outputs.release_macos == 'true'
+    if: needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.release_macos == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -313,12 +320,13 @@ jobs:
             suffix: ""
           - arch: x86_64
             suffix: "-x86_64"
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Select Xcode
+        uses: ./.github/actions/setup-xcode
 
       - name: Install Rust (nightly, ${{ matrix.arch }} slice)
         uses: dtolnay/rust-toolchain@nightly
@@ -372,29 +380,18 @@ jobs:
     name: Build linows (Linux)
     runs-on: ubuntu-22.04
     needs: changes
-    if: needs.changes.outputs.linows_linux == 'true'
+    if: needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.linows_linux == 'true'
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      # kernel.org first: an Ubuntu mirror whose DNS does not depend on Canonical's.
       - name: Install system dependencies
         timeout-minutes: 5
-        env:
-          APT_OPTS: -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20
-          PRIMARY_MIRROR: http://mirrors.edge.kernel.org/ubuntu/
-          FALLBACK_MIRROR: http://archive.ubuntu.com/ubuntu/
-        run: |
-          printf '%s\tpriority:%s\n' "$PRIMARY_MIRROR" 1 "$FALLBACK_MIRROR" 2 | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-          sudo apt-get update -qq $APT_OPTS
-          sudo apt-get install -y --no-install-recommends $APT_OPTS \
-            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libxcb-xkb-dev \
-            libwayland-dev libasound2-dev libdbus-1-dev libssl-dev \
-            libfontconfig1-dev libfreetype-dev pkg-config
+        uses: ./.github/actions/setup-linux-deps
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           components: clippy, rustfmt
 
@@ -425,7 +422,7 @@ jobs:
     name: Build linows (Windows)
     runs-on: windows-latest
     needs: changes
-    if: needs.changes.outputs.linows_windows == 'true'
+    if: needs.changes.outputs.slow_jobs == 'true' && needs.changes.outputs.linows_windows == 'true'
     env:
       # Nothing here reads a PDB, and MSVC spends minutes writing them.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -435,7 +432,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: ./.github/actions/setup-rust
         with:
           components: clippy, rustfmt
 

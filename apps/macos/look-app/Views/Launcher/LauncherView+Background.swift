@@ -118,21 +118,32 @@ extension EnvironmentValues {
     @Entry var panelGeometry: PanelGeometry?
 }
 
-/// One surface's slice of the picture: the whole thing laid out at panel size
-/// and pushed by where this surface sits, so the cards read as one picture cut
-/// apart by the gaps rather than a copy each.
+extension View {
+    /// One surface's slice of this view: the whole thing laid out at panel size
+    /// and pushed by where the surface sits, so the cards read as one picture
+    /// cut apart by the gaps rather than a copy each.
+    @ViewBuilder
+    func slice(of panel: PanelGeometry?) -> some View {
+        if let panel {
+            GeometryReader { geo in
+                let frame = geo.frame(in: .named(panel.coordinateSpace))
+                self.frame(width: panel.size.width, height: panel.size.height)
+                    .offset(x: -frame.minX, y: -frame.minY)
+            }
+        } else {
+            self
+        }
+    }
+}
+
 struct BackgroundImageSlice: View {
     let themeStore: ThemeStore
     let image: NSImage
     let panel: PanelGeometry
 
     var body: some View {
-        GeometryReader { geo in
-            let frame = geo.frame(in: .named(panel.coordinateSpace))
-            BackgroundImageView(themeStore: themeStore, image: image)
-                .frame(width: panel.size.width, height: panel.size.height)
-                .offset(x: -frame.minX, y: -frame.minY)
-                .blur(radius: themeStore.settings.backgroundImageBlur)
-        }
+        BackgroundImageView(themeStore: themeStore, image: image)
+            .blur(radius: themeStore.settings.backgroundImageBlur)
+            .slice(of: panel)
     }
 }

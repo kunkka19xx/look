@@ -37,21 +37,25 @@ nonisolated enum SyntaxHighlighter {
         }
     }
 
-    static func highlight(_ source: String, path: String) -> NSAttributedString {
-        highlight(source, language: Language.from(path: path))
+    static func highlight(_ source: String, path: String, colors: ResolvedTheme.Syntax) -> NSAttributedString {
+        highlight(source, language: Language.from(path: path), colors: colors)
     }
 
-    static func highlight(_ source: String, language lang: Language) -> NSAttributedString {
+    static func highlight(
+        _ source: String, language lang: Language, colors: ResolvedTheme.Syntax
+    )
+        -> NSAttributedString
+    {
         if lang == .plain { return NSAttributedString(string: source) }
 
         // Build with NSMutableAttributedString + NSRange so each token's
         // attribute set is O(1). Using AttributedString.Index per token
         // would walk the String from startIndex each time - O(n²) on a
         // 64 KB file with thousands of tokens.
-        let keywordC = NSColor(srgbRed: 0.82, green: 0.49, blue: 0.79, alpha: 1)
-        let stringC = NSColor(srgbRed: 0.91, green: 0.66, blue: 0.42, alpha: 1)
-        let commentC = NSColor(srgbRed: 0.45, green: 0.47, blue: 0.45, alpha: 1)
-        let numberC = NSColor(srgbRed: 0.55, green: 0.78, blue: 0.84, alpha: 1)
+        let keywordC = colors.keyword.nsColor
+        let stringC = colors.string.nsColor
+        let commentC = colors.comment.nsColor
+        let numberC = colors.number.nsColor
 
         let mut = NSMutableAttributedString(string: source)
         let keywords = keywords(for: lang)

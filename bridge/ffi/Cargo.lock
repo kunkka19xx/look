@@ -408,6 +408,7 @@ dependencies = [
  "look-snow",
  "look-sources",
  "look-storage",
+ "look-themes",
  "look-todo",
  "look-tools",
  "notify",
@@ -487,6 +488,14 @@ version = "0.1.0"
 dependencies = [
  "look-indexing",
  "rusqlite",
+]
+
+[[package]]
+name = "look-themes"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
 ]
 
 [[package]]

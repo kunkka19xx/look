@@ -57,9 +57,6 @@ jobs:
       group: release-macos-${{ inputs.concurrency_ref }}-${{ matrix.arch }}
       cancel-in-progress: true
     env:
-      # Match the dev toolchain (Xcode 26.3) - runner default 16.4 has
-      # stricter Swift 6 diagnostics that current dev machines don't see.
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       # Consumed by scripts/release-arch.sh, which names the artifact and pins
       # the xcodebuild ARCHS. One published asset per architecture.
       ARCHS: ${{ matrix.arch }}
@@ -67,6 +64,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      - name: Select Xcode
+        uses: ./.github/actions/setup-xcode
 
       - name: Resolve release version
         id: version

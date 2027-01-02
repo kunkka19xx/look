@@ -8,13 +8,6 @@ struct ThemeSettingsView: View {
         case webSearchURL
     }
 
-    /// Outcome carried with the text so a failed save cannot be styled as a
-    /// success by a stale flag.
-    struct SaveMessage {
-        let text: String
-        let succeeded: Bool
-    }
-
     static let activeTabFillOpacity = 0.16
     static let inactiveTabFillOpacity = 0.06
     /// The floating Save button's distance from the panel's bottom right.
@@ -25,8 +18,9 @@ struct ThemeSettingsView: View {
     @ObservedObject var updateChecker = UpdateChecker.shared
     @Binding var settings: ThemeSettings
     @ObservedObject var barSlotService: BarSlotService
+    @Binding var pendingConfirm: ConfirmRequest?
+    let showMessage: (LauncherMessage) -> Void
     @State var selectedTab = 0
-    @State var saveMessage: SaveMessage?
     @State var fontSuggestions: [String] = []
     @State var showsFontSuggestions = false
     @State var isPickingFontSuggestion = false
@@ -37,8 +31,6 @@ struct ThemeSettingsView: View {
     @State var webSearchURLInput = ""
     @State var webSearchCustomPicked = false
     @State var extraScanDirectoryMessage: String?
-    @State var showFreshConfigConfirm = false
-    @State var freshConfigMessage: String?
     @State var localKeyMonitor: Any?
     @FocusState var focusedField: Field?
 
@@ -88,14 +80,6 @@ struct ThemeSettingsView: View {
         .onDisappear {
             removeLocalKeyMonitor()
         }
-        .alert("Create fresh config file?", isPresented: $showFreshConfigConfirm) {
-            Button("Cancel", role: .cancel) {}
-            Button("Create Fresh Config", role: .destructive) {
-                runFreshConfigReset()
-            }
-        } message: {
-            Text("This will replace your current config file with default values.")
-        }
     }
 
     private var isSaveBlocked: Bool {
@@ -106,30 +90,12 @@ struct ThemeSettingsView: View {
     /// the button sits where the eye ends, and the screen keeps the space.
     private var saveControls: some View {
         HStack(spacing: 10) {
-            if let saveMessage {
-                Text(saveMessage.text)
-                    .font(themeStore.uiFont(size: CGFloat(settings.fontSize - 1), weight: .semibold))
-                    .foregroundStyle(saveMessage.succeeded ? themeStore.onSuccessColor() : themeStore.onDangerColor())
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        saveMessage.succeeded ? themeStore.successColor() : themeStore.dangerColor(),
-                        in: Capsule()
-                    )
-            }
-
             Button("Save Config") {
                 applyFileScanDepthInput()
                 applyFileScanLimitInput()
                 applyWebSearchURLInput()
                 let ok = themeStore.saveCurrentConfigToFile()
-                saveMessage = SaveMessage(text: ok ? "Saved" : "Save failed", succeeded: ok)
-                if ok {
-                    NotificationCenter.default.post(name: .lookReloadConfigRequested, object: nil)
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                    saveMessage = nil
-                }
+                reloadAfterWrite(ok, saved: "Config saved", failed: "Config save failed")
                 NotificationCenter.default.post(name: .lookFocusSettingsInputRequested, object: nil)
             }
             .disabled(isSaveBlocked)
@@ -137,6 +103,16 @@ struct ThemeSettingsView: View {
             .font(themeStore.uiFont(size: CGFloat(settings.fontSize - 1), weight: .regular))
         }
         .padding(Self.saveFloatInset)
+    }
+
+    /// The reload's banner says the write worked, so a config warning it
+    /// finds is not covered by a second message.
+    func reloadAfterWrite(_ ok: Bool, saved: String, failed: String) {
+        if ok {
+            NotificationCenter.default.post(name: .lookReloadConfigRequested, object: saved)
+        } else {
+            showMessage(LauncherMessage(failed, style: .error))
+        }
     }
 
     /// One settings row: label column, control column, then the hint. The two
@@ -241,19 +217,13 @@ struct ThemeSettingsView: View {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             if ShortcutCapture.isActive { return event }
+            if let pendingConfirm {
+                return pendingConfirm.handle(event) { self.pendingConfirm = nil }
+            }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
             if event.keyCode == 53 && flags.isEmpty {
                 closeSettingsPanel()
-                return nil
-            }
-
-            if showFreshConfigConfirm,
-                flags.isEmpty,
-                event.charactersIgnoringModifiers?.lowercased() == "y"
-            {
-                showFreshConfigConfirm = false
-                runFreshConfigReset()
                 return nil
             }
 
