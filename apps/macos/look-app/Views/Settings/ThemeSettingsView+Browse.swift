@@ -7,6 +7,7 @@ private enum ScrollAnchor {
 
 private enum Metrics {
     static let rowSpacing: CGFloat = 8
+    static let filterMinWidth: CGFloat = 120
     static let filterWidth: CGFloat = 230
     static let sectionSpacing: CGFloat = 14
 }
@@ -78,19 +79,34 @@ struct LookbookBrowseSection<Installed: View>: View {
         TextField("Filter", text: $filter)
             .textFieldStyle(.roundedBorder)
             .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .regular))
+            .frame(
+                minWidth: Metrics.filterMinWidth, idealWidth: Metrics.filterMinWidth, maxWidth: Metrics.filterWidth)
     }
 
+    private var title: some View {
+        Text("Browse lookbook")
+            .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
+            .foregroundStyle(themeStore.fontColor())
+    }
+
+    /// One row, unless a large font or zoom leaves no room for the filter.
+    @ViewBuilder
     private var header: some View {
-        HStack(spacing: Metrics.rowSpacing) {
-            Text("Browse lookbook")
-                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 1), weight: .semibold))
-                .foregroundStyle(themeStore.fontColor())
-                .fixedSize()
-            if case .ready = catalog.reading {
-                statusCapsules.fixedSize()
-                filterField.frame(maxWidth: Metrics.filterWidth)
+        if case .ready = catalog.reading {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Metrics.rowSpacing) {
+                    title
+                    statusCapsules
+                    filterField
+                }
+                VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
+                    title
+                    statusCapsules
+                    filterField
+                }
             }
-            Spacer(minLength: 0)
+        } else {
+            title
         }
     }
 
