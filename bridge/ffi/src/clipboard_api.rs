@@ -77,29 +77,31 @@ fn image_dir() -> PathBuf {
 ///
 /// The shell's one obligation: a file here is named starting with the hash of
 /// the row that owns it. Anything after that is the shell's business.
-fn sweep_orphan_images() {
+fn sweep_orphan_images() -> Option<()> {
     let guard = store();
-    let Some((_, store)) = guard.as_ref() else {
-        return;
-    };
-    let Ok(live) = store.clipboard_image_hashes() else {
-        return;
-    };
+    let (_, store) = guard.as_ref()?;
+    let live = store.clipboard_image_hashes().ok()?;
     let live: HashSet<String> = live.into_iter().collect();
     drop(guard);
 
-    let Ok(entries) = std::fs::read_dir(image_dir()) else {
-        return;
-    };
-    for entry in entries.flatten() {
+    let mut complete = true;
+    for entry in std::fs::read_dir(image_dir()).ok()? {
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if !live.iter().any(|hash| name.starts_with(hash.as_str())) {
-            let _ = std::fs::remove_file(&path);
+        if !live.iter().any(|hash| name.starts_with(hash.as_str()))
+            && let Err(err) = std::fs::remove_file(&path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            complete = false;
         }
     }
+    complete.then_some(())
 }
 
 /// Remembers a clip, returning its row id (0 on failure). The id is what lets
@@ -149,13 +151,13 @@ pub(crate) fn look_clipboard_record_image_impl(
             .unwrap_or(0)
     };
     // A record can prune, and a prune leaves bytes behind.
-    sweep_orphan_images();
+    let _ = sweep_orphan_images();
     row_id
 }
 
 /// Where the shell writes an image's bytes before recording its row.
 pub(crate) fn look_clipboard_images_dir_impl() -> *mut c_char {
-    sweep_orphan_images();
+    let _ = sweep_orphan_images();
     let path = image_dir().to_string_lossy().into_owned();
     let cstring = CString::new(path).unwrap_or_else(|_| CString::new("").expect("valid"));
     store_json_allocation(cstring)
@@ -197,19 +199,17 @@ pub(crate) fn look_clipboard_delete_impl(id: i64) -> bool {
         .and_then(|(_, store)| store.delete_clipboard_entry(id).ok())
         .unwrap_or(false);
     if deleted {
-        sweep_orphan_images();
+        let _ = sweep_orphan_images();
     }
     deleted
 }
 
-/// Forgets every clip, returning how many were removed.
-pub(crate) fn look_clipboard_clear_impl() -> u32 {
-    let removed = store()
-        .as_ref()
-        .and_then(|(_, store)| store.clear_clipboard_entries().ok())
-        .unwrap_or(0) as u32;
-    sweep_orphan_images();
-    removed
+/// Even an empty table needs a sweep: an earlier attempt may have removed
+/// the rows but failed to remove their files.
+pub(crate) fn look_clipboard_clear_impl() -> Option<u32> {
+    let removed = store().as_ref()?.1.clear_clipboard_entries().ok()?;
+    sweep_orphan_images()?;
+    u32::try_from(removed).ok()
 }
 
 fn optional_string(raw: *const c_char) -> Option<String> {

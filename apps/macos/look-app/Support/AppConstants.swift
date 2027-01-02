@@ -431,6 +431,7 @@ enum AppConstants {
             static let maxEntries = 10
             static let minEntries = 10
             static let maxEntriesLimit = 100
+            static let historyEnabledConfigKey = "clipboard_history_enabled"
             static let historyLimitConfigKey = "clipboard_history_limit"
             static let maxStoredCharacters = 30_000
             /// Row label length; longer clips are elided.
