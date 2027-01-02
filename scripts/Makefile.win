@@ -1,9 +1,10 @@
 # linows Windows build (apps/linows/). Included by the top-level Makefile on
 # Windows hosts, so `make <target>` from the repo root runs the right thing.
 #
-# Recipes are cmd.exe-compatible (no `|| true`, `2>/dev/null`, `[ -f ]`,
-# `$$(...)`), so this works whether your `make` defaults to cmd or bash.
-# Cross-shell file ops use powershell for portability.
+# Recipes are written for cmd.exe. SHELL is pinned because make otherwise picks
+# any sh.exe on PATH (Scoop, Git), where `echo` cannot be launched directly and
+# backslash paths break.
+SHELL := cmd.exe
 
 .DEFAULT_GOAL := help
 
