@@ -122,6 +122,7 @@ struct KillCommandView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(suggestions.prefix(20), id: \.id) { candidate in
+                    let isSelected = selectedIndex == candidate.number
                     Button {
                         onSelect(candidate)
                     } label: {
@@ -129,14 +130,14 @@ struct KillCommandView: View {
                             ThemedImage(image: icon(of: candidate), size: 20, themeStore: themeStore)
                             Text(candidate.displayName)
                                 .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize), weight: .medium))
-                                .foregroundStyle(themeStore.fontColor())
+                                .foregroundStyle(themeStore.rowTextColor(selected: isSelected))
                             Spacer()
                             Text(candidate.detail)
                                 .font(
                                     themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular)
                                 )
-                                .foregroundStyle(themeStore.mutedTextColor())
-                            if selectedIndex == candidate.number {
+                                .foregroundStyle(themeStore.rowMutedColor(selected: isSelected))
+                            if isSelected {
                                 Text("→ Enter")
                                     .font(
                                         themeStore.uiFont(
@@ -147,11 +148,13 @@ struct KillCommandView: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(
-                            selectedIndex == candidate.number
-                                ? themeStore.selectionFillColor() : .clear,
-                            in: RoundedRectangle(cornerRadius: themeStore.chipRadius, style: .continuous)
-                        )
+                        .background {
+                            if isSelected {
+                                SelectionBackground(
+                                    themeStore: themeStore, cornerRadius: themeStore.chipRadius, isCompact: true)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

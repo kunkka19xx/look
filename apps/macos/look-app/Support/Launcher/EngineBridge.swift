@@ -380,6 +380,11 @@ nonisolated
 nonisolated
     private func look_themes_json(_ entriesJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
 
+@_silgen_name("look_theme_install_json")
+private nonisolated func look_theme_install_json(
+    _ folder: UnsafePointer<CChar>?, _ id: UnsafePointer<CChar>?, _ hash: UnsafePointer<CChar>?
+) -> UnsafeMutablePointer<CChar>?
+
 @_silgen_name("look_theme_resolve_json")
 nonisolated
     private func look_theme_resolve_json(
@@ -1626,6 +1631,11 @@ final class EngineBridge: @unchecked Sendable {
     nonisolated func lookbookInstall(_ request: LookbookInstall) -> LookbookInstalled? {
         guard let json = encode(request) else { return nil }
         return decode(json.withCString { look_lookbook_install_json($0) })
+    }
+
+    /// Copies a theme downloaded into `folder` to `~/.look/themes/<id>`.
+    nonisolated func installTheme(from folder: URL, id: String, hash: String) -> ThemeInstalled? {
+        decode(look_theme_install_json(folder.path, id, hash))
     }
 
     /// The shape every call above shares: take ownership of the C string,

@@ -1,9 +1,9 @@
-//! Themes for the macOS shell, over `look_themes`. Both calls take the config's
-//! key/value map as a JSON object.
+//! Themes for the macOS shell, over `look_themes`. Listing and resolving take
+//! the config's key/value map as a JSON object.
 
 use std::collections::HashMap;
 use std::os::raw::c_char;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use look_themes::{Appearance, Platform};
 use serde::Serialize;
@@ -39,4 +39,38 @@ pub(crate) fn look_theme_resolve_json_impl(
     answer(entries_json, |entries, platform, dir| {
         look_themes::resolve(entries, platform, system, dir)
     })
+}
+
+#[derive(Serialize)]
+struct Installed {
+    warnings: Vec<String>,
+    /// Why nothing was installed.
+    problem: Option<String>,
+}
+
+pub(crate) fn look_theme_install_json_impl(
+    folder: *const c_char,
+    id: *const c_char,
+    hash: *const c_char,
+) -> *mut c_char {
+    let Some(home) = home_dir() else {
+        return json_cstring_or_null(None);
+    };
+    let installed = look_themes::install(
+        Path::new(&cstr_to_string(folder)),
+        &cstr_to_string(id),
+        &cstr_to_string(hash),
+        &look_themes::themes_dir(&home),
+    );
+    let answer = match installed {
+        Ok(warnings) => Installed {
+            warnings,
+            problem: None,
+        },
+        Err(problem) => Installed {
+            warnings: Vec::new(),
+            problem: Some(problem),
+        },
+    };
+    json_cstring_or_null(serde_json::to_string(&answer).ok())
 }

@@ -220,6 +220,18 @@ pub extern "C" fn look_themes_json(entries_json: *const c_char) -> *mut c_char {
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Copies the theme downloaded into `folder` to the user's themes as `id`,
+/// `{warnings, problem}`. Free with `look_free_cstring`.
+#[unsafe(no_mangle)]
+pub extern "C" fn look_theme_install_json(
+    folder: *const c_char,
+    id: *const c_char,
+    hash: *const c_char,
+) -> *mut c_char {
+    std::panic::catch_unwind(|| themes_api::look_theme_install_json_impl(folder, id, hash))
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// The theme those entries select with every token final, the `ui_*` keys among
 /// them applied, its light or dark part chosen by the system. Free with `look_free_cstring`.
 #[unsafe(no_mangle)]

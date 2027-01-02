@@ -1,7 +1,7 @@
 //! A theme file read into layers: what it says for every platform, and what
 //! it says for one. Every value is optional; resolving decides the rest.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 
@@ -191,6 +191,27 @@ impl ThemeFile {
             .iter()
             .find(|(a, _)| *a == appearance)
             .map(|(_, layer)| layer)
+    }
+
+    /// Every image this file names, on any platform and in either appearance.
+    pub fn images(&self) -> BTreeSet<&Path> {
+        let platforms = self.platforms.iter().map(|(_, layer)| layer);
+        let variants = self.variants.iter().map(|(_, layer)| layer);
+        std::iter::once(&self.shared)
+            .chain(platforms)
+            .chain(variants)
+            .flat_map(|layer| {
+                layer
+                    .icons
+                    .values()
+                    .chain(layer.app_icons.values())
+                    .chain(layer.file_icons.values())
+            })
+            .filter_map(|icon| match icon {
+                Icon::Image(path) => Some(Path::new(path)),
+                Icon::Symbol(_) => None,
+            })
+            .collect()
     }
 }
 
