@@ -27,6 +27,7 @@ use config::RuntimeConfig;
 /// indexing crate for one enum.
 pub use look_indexing::UsageAction;
 use look_indexing::{Candidate, CandidateIdKind, CandidateKind};
+use look_matching::PinyinTitle;
 use look_storage::{SearchSettings, SqliteStore, StorageError};
 use normalize::normalize_for_search;
 /// Re-exported so a shell classifies a path the way the engine does: Unix,
@@ -77,6 +78,10 @@ struct IndexedCandidate {
     // Search-normalized fields are precomputed once at load time so the query loop
     // does not allocate per candidate/per keystroke.
     title_search: String,
+    /// Pinyin spellings of a Han title (`微信` → `weixin` / `wx`), precomputed
+    /// once at load time like the other search fields. `None` when the title has
+    /// no Han characters.
+    title_pinyin: Option<PinyinTitle>,
     subtitle_search: Option<String>,
     path_search: String,
     /// Matched but never shown. A source row is found by the block that made it,
@@ -101,6 +106,8 @@ pub struct QueryEngine {
     /// Block id for each word that scopes a search, keyed by every single-word
     /// name or alias of a block that declared `scope`.
     scope_blocks: HashMap<String, String>,
+    /// Whether Han titles are indexed and matched by pinyin.
+    pinyin_search_enabled: bool,
 }
 
 impl QueryEngine {
@@ -116,9 +123,10 @@ impl QueryEngine {
             .map(|block| (block.id.as_str(), block.name.as_str()))
             .collect();
         // Build an in-memory search index up front (hot path reads only).
+        let pinyin_search_enabled = config.pinyin_search_enabled;
         let candidates: Vec<IndexedCandidate> = candidates
             .into_iter()
-            .map(|candidate| IndexedCandidate::new(candidate, &block_names))
+            .map(|candidate| IndexedCandidate::new(candidate, &block_names, pinyin_search_enabled))
             .collect();
         let mut search_aliases = config.search_aliases.clone();
         // A block's `aliases` are extra words that should find its rows. They
@@ -170,6 +178,7 @@ impl QueryEngine {
             source_biases,
             arg_rows,
             scope_blocks,
+            pinyin_search_enabled,
         }
     }
 
@@ -465,9 +474,16 @@ impl QueryEngine {
 }
 
 impl IndexedCandidate {
-    fn new(candidate: Candidate, block_names: &HashMap<&str, &str>) -> Self {
+    fn new(
+        candidate: Candidate,
+        block_names: &HashMap<&str, &str>,
+        pinyin_search_enabled: bool,
+    ) -> Self {
         // Normalize once; reuse for fuzzy/contains/path scoring.
         let title_search = normalize_for_search(&candidate.title);
+        let title_pinyin = pinyin_search_enabled
+            .then(|| PinyinTitle::from_text(&title_search))
+            .flatten();
         let subtitle_search = candidate
             .subtitle
             .as_ref()
@@ -484,6 +500,7 @@ impl IndexedCandidate {
         Self {
             candidate,
             title_search,
+            title_pinyin,
             subtitle_search,
             path_search,
             keywords_search,

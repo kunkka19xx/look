@@ -1,5 +1,7 @@
 pub mod normalize;
+pub mod pinyin;
 pub use normalize::normalize_for_search;
+pub use pinyin::{PinyinTitle, pinyin_title_score, prepare_pinyin_query};
 
 pub struct PreparedQuery<'a> {
     raw: &'a str,

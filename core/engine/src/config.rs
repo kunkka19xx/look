@@ -102,6 +102,7 @@ pub struct RuntimeConfig {
     pub ignored_file_patterns: Vec<String>,
     pub lazy_indexing_enabled: bool,
     pub localized_app_names: bool,
+    pub pinyin_search_enabled: bool,
     pub launcher_hotkey: LauncherHotkey,
     pub search_aliases: HashMap<String, Vec<String>>,
     pub tools: Tools,
@@ -135,6 +136,7 @@ impl Default for RuntimeConfig {
             ignored_file_patterns: Vec::new(),
             lazy_indexing_enabled: LAZY_INDEXING_ENABLED,
             localized_app_names: false,
+            pinyin_search_enabled: false,
             launcher_hotkey: LauncherHotkey::default(),
             search_aliases: default_search_aliases(),
             tools: Tools::default(),
@@ -418,6 +420,11 @@ impl RuntimeConfig {
                         self.localized_app_names = parsed;
                     }
                 }
+                "pinyin_search_enabled" => {
+                    if let Some(parsed) = parse_bool(value) {
+                        self.pinyin_search_enabled = parsed;
+                    }
+                }
                 _ if key.strip_prefix("alias_").is_some() => {
                     if let Some(alias_key) = key.strip_prefix("alias_") {
                         apply_alias_override(alias_key, value, &mut self.search_aliases);
@@ -601,6 +608,9 @@ super_actions_enabled=false\n\
 # index pass (~3ms -> ~35ms on a 134-app machine) and caches bundle metadata\n\
 # for the process lifetime.\n\
 localized_app_names=false\n\
+# Match Chinese (Han) titles by pinyin (full pinyin and initials). Off by\n\
+# default; set true to enable pinyin indexing and matching.\n\
+pinyin_search_enabled=false\n\
 skip_dir_names=node_modules,target,build,dist,library,applications,old firefox data,deriveddata,pods,vendor,out,coverage,tmp,cache,venv\n\
 \n\
 # Clipboard history size (10-100). Out-of-range values fall back to 10.\n\
@@ -1522,6 +1532,29 @@ mod tests {
         config.apply_from_file(&tmp);
         assert!(config.localized_app_names);
         assert!(default_config_contents().contains("localized_app_names=false"));
+
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn pinyin_search_enabled_defaults_to_false_and_loads_from_config() {
+        let tmp = std::env::temp_dir().join(format!(
+            "look-config-test-pinyin-search-enabled-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system time should be after epoch")
+                .as_nanos()
+        ));
+
+        std::fs::write(&tmp, "pinyin_search_enabled=true\n").expect("write temporary config");
+
+        let mut config = RuntimeConfig::default();
+        assert!(!config.pinyin_search_enabled);
+
+        config.apply_from_file(&tmp);
+        assert!(config.pinyin_search_enabled);
+        assert!(default_config_contents().contains("pinyin_search_enabled=false"));
 
         let _ = std::fs::remove_file(&tmp);
     }
