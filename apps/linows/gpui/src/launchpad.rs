@@ -246,7 +246,9 @@ static LAYOUT: Mutex<Option<Arc<LayoutPayload>>> = Mutex::new(None);
 /// nothing while the adapters answer.
 static CONTROLS: LazyLock<Mutex<HashMap<String, Control>>> = LazyLock::new(Mutex::default);
 /// Orders control reads and presses across windows.
-static TURNS: AtomicU64 = AtomicU64::new(0);
+static TURNS: AtomicU64 = AtomicU64::new(PRIMED_TURN);
+/// Priming only fills a gap: every window's read or press comes after it.
+const PRIMED_TURN: u64 = 0;
 /// A warning counts as delivered only when a live launchpad shows it.
 static DELIVERED: Mutex<DeliveredWarnings> = Mutex::new(DeliveredWarnings(Vec::new()));
 
@@ -293,9 +295,8 @@ pub fn prime_controls() {
         if tile.role != TileRole::Toggle {
             continue;
         }
-        let turn = next_turn();
         let status = qactions::quick_action_state(&tile.action_id, &[]);
-        cache_read(&tile.action_id, turn, status);
+        cache_read(&tile.action_id, PRIMED_TURN, status);
     }
 }
 
@@ -1944,6 +1945,15 @@ mod tests {
         assert!(wifi.accept(newer, status(ActionState::On)));
         assert!(!wifi.accept(older, status(ActionState::Off)));
         assert!(wifi.on);
+    }
+
+    #[test]
+    fn priming_never_outdates_a_window_read() {
+        let id = "test-priming";
+        let window = next_turn();
+        assert!(cache_read(id, PRIMED_TURN, status(ActionState::Off)).is_some());
+        assert!(cache_read(id, window, status(ActionState::On)).is_some_and(|c| c.on));
+        assert!(cache_read(id, PRIMED_TURN, status(ActionState::Off)).is_none());
     }
 
     #[test]
