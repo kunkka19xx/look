@@ -2,13 +2,12 @@
 //! per line on stdin and reads one JSON answer per line on stdout, in order.
 //! The process ends when stdin closes.
 
-use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use look_engine::QueryEngine;
 use look_engine::config::RuntimeConfig;
+use look_storage::{SqliteStore, StorageError};
 use serde_json::{Value, json};
 
 use crate::engine;
@@ -27,10 +26,6 @@ const KEY_LIMIT: &str = "limit";
 const KEY_RESULT: &str = "result";
 const KEY_ERROR: &str = "error";
 
-/// SQLite in WAL mode appends here, so a write by the app can leave the
-/// database file itself untouched.
-const WAL_SUFFIX: &str = "-wal";
-
 pub fn parse(mut args: impl Iterator<Item = String>) -> Result<(), CliError> {
     match args.next() {
         None => Ok(()),
@@ -38,51 +33,71 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<(), CliError> {
     }
 }
 
-/// What a file looked like when last seen: when it changed and how long it was.
-type FileStamp = Option<(SystemTime, u64)>;
-
-fn stamp(path: &Path) -> FileStamp {
-    let meta = fs::metadata(path).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+/// What the held connection last saw: its change count.
+struct Seen {
+    version: i64,
 }
 
-fn wal_path(db: &Path) -> PathBuf {
-    let mut name = db.as_os_str().to_owned();
-    name.push(WAL_SUFFIX);
-    PathBuf::from(name)
-}
-
-/// The engine, and what the index files looked like when it was loaded.
+/// The engine, and a connection kept open beside it to tell when the app wrote.
 struct Index {
     path: PathBuf,
     engine: QueryEngine,
-    seen: [FileStamp; 2],
+    watch: SqliteStore,
+    seen: Seen,
 }
 
 impl Index {
     fn open() -> Result<Self, CliError> {
         let path = engine::path();
-        let seen = Self::stamps(&path);
+        engine::require(&path)?;
+        let watch = Self::watch(&path)?;
+        let version = Self::version(&path, &watch)?;
         let engine = engine::open_at(&path)?;
-        Ok(Self { path, engine, seen })
+        Ok(Self {
+            path,
+            engine,
+            watch,
+            seen: Seen { version },
+        })
     }
 
-    fn stamps(path: &Path) -> [FileStamp; 2] {
-        [stamp(path), stamp(&wal_path(path))]
+    fn watch(path: &Path) -> Result<SqliteStore, CliError> {
+        SqliteStore::open(path).map_err(|err| Self::unreadable(path, err))
     }
 
-    /// The stamps are read before the load, so a write that lands during it
+    fn version(path: &Path, watch: &SqliteStore) -> Result<i64, CliError> {
+        watch
+            .data_version()
+            .map_err(|err| Self::unreadable(path, err))
+    }
+
+    fn unreadable(path: &Path, err: StorageError) -> CliError {
+        CliError::IndexUnreadable {
+            path: path.to_path_buf(),
+            reason: err.to_string(),
+        }
+    }
+
+    /// The version is read before the load, so a write that lands during it
     /// shows up as a change on the next request.
     fn reload(&mut self) -> Result<(), CliError> {
         RuntimeConfig::invalidate_cache();
-        let seen = Self::stamps(&self.path);
+        engine::require(&self.path)?;
+        let watch = Self::watch(&self.path)?;
+        let version = Self::version(&self.path, &watch)?;
         self.engine = engine::open_at(&self.path)?;
-        self.seen = seen;
+        self.watch = watch;
+        self.seen = Seen { version };
         Ok(())
     }
 
+    /// Reloads when another connection committed. `data_version` rises on every
+    /// commit from another connection, including a same-tick write the old
+    /// `(mtime, len)` stamp could miss.
     fn refresh(&mut self) -> Result<(), CliError> {
-        if Self::stamps(&self.path) == self.seen {
+        engine::require(&self.path)?;
+        let version = Self::version(&self.path, &self.watch)?;
+        if version == self.seen.version {
             return Ok(());
         }
         self.reload()

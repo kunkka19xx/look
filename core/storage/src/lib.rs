@@ -300,6 +300,15 @@ impl SqliteStore {
         Ok(store)
     }
 
+    /// Changes whenever another connection commits to the database, and never
+    /// for this connection's own writes. Only meaningful on a connection that
+    /// stays open between two calls.
+    pub fn data_version(&self) -> StorageResult<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     pub fn open_in_memory() -> StorageResult<Self> {
         let conn = Connection::open_in_memory()?;
         let store = Self { conn };
@@ -1155,6 +1164,27 @@ fn parse_kind(value: &str) -> StorageResult<CandidateKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch_db(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("look-storage-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("look.db")
+    }
+
+    #[test]
+    fn data_version_moves_for_another_connections_commit_only() {
+        let path = scratch_db("data-version");
+        let watcher = SqliteStore::open(&path).unwrap();
+        let writer = SqliteStore::open(&path).unwrap();
+        let before = watcher.data_version().unwrap();
+
+        watcher.record_clipboard_entry("mine", None).unwrap();
+        assert_eq!(watcher.data_version().unwrap(), before);
+
+        writer.record_clipboard_entry("theirs", None).unwrap();
+        assert_ne!(watcher.data_version().unwrap(), before);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 
     /// Clipboard history is persisted BECAUSE it is meant to outlive the app,
     /// so the properties that make it a corpus rather than a paste ring are
