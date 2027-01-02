@@ -8,23 +8,29 @@ struct ThemeLookField {
     var format = "%.2f"
     /// Kept across a theme switch once the user has set it.
     var isPersonal = false
+    /// The color this is a channel of: changing one channel changes them all.
+    var color: RGB?
+
+    enum RGB {
+        case tint, text, border
+    }
 
     static let all: [ThemeLookField] = [
-        ThemeLookField(key: "ui_tint_red", setting: \.tintRed, theme: \.colors.tint.r),
-        ThemeLookField(key: "ui_tint_green", setting: \.tintGreen, theme: \.colors.tint.g),
-        ThemeLookField(key: "ui_tint_blue", setting: \.tintBlue, theme: \.colors.tint.b),
+        ThemeLookField(key: "ui_tint_red", setting: \.tintRed, theme: \.colors.tint.r, color: .tint),
+        ThemeLookField(key: "ui_tint_green", setting: \.tintGreen, theme: \.colors.tint.g, color: .tint),
+        ThemeLookField(key: "ui_tint_blue", setting: \.tintBlue, theme: \.colors.tint.b, color: .tint),
         ThemeLookField(key: "ui_tint_opacity", setting: \.tintOpacity, theme: \.colors.tint.a),
         ThemeLookField(key: "ui_blur_opacity", setting: \.blurOpacity, theme: \.blurOpacity),
         ThemeLookField(key: "ui_font_size", setting: \.fontSize, theme: \.font.size, format: "%.0f", isPersonal: true),
-        ThemeLookField(key: "ui_font_red", setting: \.fontRed, theme: \.colors.text.r),
-        ThemeLookField(key: "ui_font_green", setting: \.fontGreen, theme: \.colors.text.g),
-        ThemeLookField(key: "ui_font_blue", setting: \.fontBlue, theme: \.colors.text.b),
+        ThemeLookField(key: "ui_font_red", setting: \.fontRed, theme: \.colors.text.r, color: .text),
+        ThemeLookField(key: "ui_font_green", setting: \.fontGreen, theme: \.colors.text.g, color: .text),
+        ThemeLookField(key: "ui_font_blue", setting: \.fontBlue, theme: \.colors.text.b, color: .text),
         ThemeLookField(key: "ui_font_opacity", setting: \.fontOpacity, theme: \.colors.text.a),
         ThemeLookField(
             key: "ui_border_thickness", setting: \.borderThickness, theme: \.shape.borderWidth, isPersonal: true),
-        ThemeLookField(key: "ui_border_red", setting: \.borderRed, theme: \.colors.border.r),
-        ThemeLookField(key: "ui_border_green", setting: \.borderGreen, theme: \.colors.border.g),
-        ThemeLookField(key: "ui_border_blue", setting: \.borderBlue, theme: \.colors.border.b),
+        ThemeLookField(key: "ui_border_red", setting: \.borderRed, theme: \.colors.border.r, color: .border),
+        ThemeLookField(key: "ui_border_green", setting: \.borderGreen, theme: \.colors.border.g, color: .border),
+        ThemeLookField(key: "ui_border_blue", setting: \.borderBlue, theme: \.colors.border.b, color: .border),
         ThemeLookField(key: "ui_border_opacity", setting: \.borderOpacity, theme: \.colors.border.a),
         ThemeLookField(key: "ui_surface_radius", setting: \.surfaceRadius, theme: \.shape.radius, isPersonal: true),
         ThemeLookField(key: "inner_gap", setting: \.innerGap, theme: \.shape.gap, format: "%.0f", isPersonal: true),
@@ -35,7 +41,10 @@ struct ThemeLookField {
     private static let tolerance = 0.0075
 
     func isChanged(in settings: ThemeSettings, from theme: ResolvedTheme) -> Bool {
-        abs(settings[keyPath: setting] - theme[keyPath: self.theme]) > Self.tolerance
+        let fields = color == nil ? [self] : Self.all.filter { $0.color == color }
+        return fields.contains {
+            abs(settings[keyPath: $0.setting] - theme[keyPath: $0.theme]) > Self.tolerance
+        }
     }
 }
 
@@ -74,9 +83,10 @@ extension ThemeSettings {
 
     /// The same theme in its other appearance: whatever the user changed stays.
     mutating func followLook(from current: ResolvedTheme, to next: ResolvedTheme) {
+        let mine = self
         if blurMaterial == current.surface.material { blurMaterial = next.surface.material }
         if fontName == current.font.family { fontName = next.font.family }
-        for field in ThemeLookField.all where !field.isChanged(in: self, from: current) {
+        for field in ThemeLookField.all where !field.isChanged(in: mine, from: current) {
             self[keyPath: field.setting] = next[keyPath: field.theme]
         }
     }

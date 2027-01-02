@@ -152,20 +152,25 @@ struct ThemeGradientView: View {
     let gradient: ResolvedTheme.Gradient
     let opacityScale: Double
 
-    /// The direction, stretched until it meets the edge of the unit square.
-    private var reach: CGVector {
+    /// Half the gradient line, in unit coordinates. Its length is the one CSS
+    /// uses, so the end colors land on the corners.
+    private func reach(in size: CGSize) -> CGVector {
+        guard size.width > 0, size.height > 0 else { return .zero }
         let radians = gradient.angle * .pi / 180
         let (dx, dy) = (sin(radians), -cos(radians))
-        let scale = 0.5 / max(abs(dx), abs(dy))
-        return CGVector(dx: dx * scale, dy: dy * scale)
+        let half = (abs(size.width * dx) + abs(size.height * dy)) / 2
+        return CGVector(dx: dx * half / size.width, dy: dy * half / size.height)
     }
 
     var body: some View {
-        LinearGradient(
-            colors: gradient.colors.map {
-                Color(red: $0.r, green: $0.g, blue: $0.b, opacity: min(1, $0.a * opacityScale))
-            },
-            startPoint: UnitPoint(x: 0.5 - reach.dx, y: 0.5 - reach.dy),
-            endPoint: UnitPoint(x: 0.5 + reach.dx, y: 0.5 + reach.dy))
+        GeometryReader { geo in
+            let reach = reach(in: geo.size)
+            LinearGradient(
+                colors: gradient.colors.map {
+                    Color(red: $0.r, green: $0.g, blue: $0.b, opacity: min(1, $0.a * opacityScale))
+                },
+                startPoint: UnitPoint(x: 0.5 - reach.dx, y: 0.5 - reach.dy),
+                endPoint: UnitPoint(x: 0.5 + reach.dx, y: 0.5 + reach.dy))
+        }
     }
 }
