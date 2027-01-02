@@ -31,7 +31,6 @@ struct ExtendSettingsTab: View {
     @State private var failure: String?
 
     private enum Metrics {
-        static let sectionSpacing: CGFloat = 14
         static let rowSpacing: CGFloat = 8
     }
 
@@ -57,27 +56,20 @@ struct ExtendSettingsTab: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                switch reading {
-                case .pending:
-                    EmptyView()
-                case .unreadable:
-                    Text("Could not read what is installed.")
-                        .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
-                        .foregroundStyle(themeStore.warningColor())
-                case .ready(let inventory):
-                    sections(of: inventory)
-                }
-                if let failure {
-                    Text(failure)
-                        .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
-                        .foregroundStyle(themeStore.warningColor())
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
+            switch reading {
+            case .pending:
+                EmptyView()
+            case .unreadable:
+                warning("Could not read what is installed.")
+            case .ready(let inventory):
+                sections(of: inventory)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let failure {
+                warning(failure)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: reloads) { await read() }
         // Reloading is how an edit made from here takes effect, so the list
         // has to follow it. Otherwise Edit, save, reload leaves the problems
@@ -85,6 +77,13 @@ struct ExtendSettingsTab: View {
         .onReceive(NotificationCenter.default.publisher(for: .lookConfigReloaded)) { _ in
             reloads += 1
         }
+    }
+
+    private func warning(_ text: String) -> some View {
+        Text(text)
+            .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 2), weight: .regular))
+            .foregroundStyle(themeStore.warningColor())
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     @MainActor
@@ -99,32 +98,30 @@ struct ExtendSettingsTab: View {
     @ViewBuilder
     private func sections(of inventory: Inventory) -> some View {
         let declarations = declarations(of: inventory)
-        section(
-            "Installed by apps",
-            "~/.look/connectors",
-            declarations.filter(\.fromApp),
-            empty: "No app has installed anything yet."
-        )
-        section(
-            "Yours",
-            "~/.look/sources",
-            declarations.filter { !$0.fromApp },
-            empty: "Nothing declared yet."
-        )
-
-        // The installed list is right above, so the browser can tell which
-        // entries are already here rather than only remembering this visit.
         LookbookBrowseSection(
             // Only what the user installed. A connector manifest an app put
             // in ~/.look/connectors can share a name with a catalog entry,
             // and installing would not touch it.
             present: Set(inventory.blocks.filter { !$0.fromApp }.map { fileName($0.file) })
-        )
+        ) {
+            section(
+                "Installed by apps",
+                "~/.look/connectors",
+                declarations.filter(\.fromApp),
+                empty: "No app has installed anything yet."
+            )
+            section(
+                "Yours",
+                "~/.look/sources",
+                declarations.filter { !$0.fromApp },
+                empty: "Nothing declared yet."
+            )
 
-        if inventory.problems.isEmpty, inventory.blocks.allSatisfy(\.needs.isEmpty) {
-            Text("No problems.")
-                .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 3), weight: .regular))
-                .foregroundStyle(themeStore.mutedTextColor())
+            if inventory.problems.isEmpty, inventory.blocks.allSatisfy(\.needs.isEmpty) {
+                Text("No problems.")
+                    .font(themeStore.uiFont(size: CGFloat(themeStore.settings.fontSize - 3), weight: .regular))
+                    .foregroundStyle(themeStore.mutedTextColor())
+            }
         }
     }
 

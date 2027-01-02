@@ -139,6 +139,10 @@ const STACKED_CONTENT_GAP: f32 = 12.0;
 /// The results footer's Todo tally, the webview's `.hint-todo`: it takes
 /// the hint's last slot, and hovering it lists what is left today.
 const TODO_HINT_GAP: f32 = 4.0;
+/// macOS `HintBar` separates hints with `"  •  "` (two spaces each side);
+/// the shared `HINT_SEP` has one. Pad the right by one space's width at the
+/// default 13px hint size so the Todo icon keeps macOS's clearance.
+const TODO_HINT_SEP_PAD_RIGHT: f32 = 4.0;
 const TODO_HINT_ICON: f32 = 12.0;
 const TODO_BUBBLE_W: f32 = 240.0;
 const TODO_BUBBLE_GAP: f32 = 10.0;
@@ -2743,6 +2747,7 @@ impl Launcher {
     /// the screen on click. Hidden when today has no tasks.
     fn footer(&self, hint: SharedString, th: &Theme, cx: &mut Context<Self>) -> Div {
         let base = div()
+            .min_w_0()
             .px(px(theme::ROW_PADDING_X))
             .pt(px(theme::HINT_INSET))
             .pb(px(theme::HINT_INSET_BOTTOM))
@@ -2753,7 +2758,7 @@ impl Launcher {
             (done, total, open.to_vec())
         };
         if !home_context || total == 0 {
-            return base.child(muted_text(hint, th));
+            return base.child(muted_text(hint, th).truncate().min_w_0());
         }
         let lead = hint.rfind(HINT_SEP).map_or(hint.as_ref(), |at| &hint[..at]);
         let bubble = (self.todo_hovered && !open.is_empty()).then(|| {
@@ -2766,6 +2771,7 @@ impl Launcher {
                     .child(
                         div()
                             .w(px(TODO_BUBBLE_W))
+                            .whitespace_normal()
                             .px(px(TODO_BUBBLE_PADDING_X))
                             .py(px(TODO_BUBBLE_PADDING_Y))
                             .rounded(px(th.bar_radius()))
@@ -2785,9 +2791,10 @@ impl Launcher {
                             )
                             .children(open.iter().map(|name| {
                                 div()
+                                    .w_full()
                                     .text_size(px(th.font_size - 2.0))
                                     .line_clamp(2)
-                                    .child(format!("\u{2022} {name}"))
+                                    .child(format!("\u{2022} {}", break_anywhere(name)))
                             })),
                     ),
             )
@@ -2795,9 +2802,12 @@ impl Launcher {
         let widget = div()
             .id("todo-hint")
             .relative()
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(TODO_HINT_GAP))
+            .whitespace_nowrap()
+            .text_size(px(th.font_size - 1.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(th.accent)
             .cursor_pointer()
@@ -2816,7 +2826,15 @@ impl Launcher {
             .children(bubble);
         base.flex()
             .items_center()
-            .child(muted_text(format!("{lead}{HINT_SEP}"), th))
+            // Truncate rather than wrap: the separator's trailing space would
+            // otherwise wrap to a phantom second line, and a large font or
+            // long rebound key would push Todo past the card or over copyright.
+            .child(
+                muted_text(format!("{lead}{HINT_SEP}"), th)
+                    .truncate()
+                    .min_w_0()
+                    .pr(px(TODO_HINT_SEP_PAD_RIGHT)),
+            )
             .child(widget)
     }
 
@@ -3933,6 +3951,8 @@ fn hint_line_height(th: &Theme) -> f32 {
 fn copyright(th: &Theme, cx: &mut Context<Launcher>) -> Stateful<Div> {
     div()
         .id("copyright")
+        .flex_shrink_0()
+        .whitespace_nowrap()
         .text_size(px(COPYRIGHT_SIZE))
         .text_color(th.text_muted)
         .opacity(COPYRIGHT_OPACITY)
@@ -3951,6 +3971,17 @@ fn card(el: Div, th: &Theme, radius: f32) -> Div {
         .rounded(px(radius))
         .shadow(th.card_shadow())
         .children(backdrop_layers(radius, th))
+}
+
+/// Adds a zero-width break opportunity after each character so a task name
+/// without spaces still wraps at the bubble's width instead of overflowing.
+fn break_anywhere(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.chars().count() * '\u{200B}'.len_utf8());
+    for ch in text.chars() {
+        out.push(ch);
+        out.push('\u{200B}');
+    }
+    out
 }
 
 fn muted_text(text: impl Into<SharedString>, th: &Theme) -> Div {

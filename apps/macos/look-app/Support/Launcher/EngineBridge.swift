@@ -382,7 +382,9 @@ nonisolated
 
 @_silgen_name("look_theme_resolve_json")
 nonisolated
-    private func look_theme_resolve_json(_ entriesJSON: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>?
+    private func look_theme_resolve_json(
+        _ entriesJSON: UnsafePointer<CChar>?, _ systemIsLight: Bool
+    ) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("look_message_seconds")
 nonisolated
@@ -881,8 +883,10 @@ final class EngineBridge: @unchecked Sendable {
             ?? ThemeListing(themes: [], warnings: [])
     }
 
-    func resolveTheme(entries: [String: String]) -> ResolvedTheme {
-        encode(entries).flatMap { json in Self.decodeOwnedJSON(json.withCString { look_theme_resolve_json($0) }) }
+    func resolveTheme(entries: [String: String], system: ThemeAppearance) -> ResolvedTheme {
+        encode(entries).flatMap { json in
+            Self.decodeOwnedJSON(json.withCString { look_theme_resolve_json($0, system == .light) })
+        }
             ?? .unavailable
     }
 

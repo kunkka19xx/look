@@ -95,7 +95,7 @@ final class ThemeStore: ObservableObject {
 
     func plainTheme(_ id: String) -> ResolvedTheme {
         if let known = plainThemes[id] { return known }
-        let theme = EngineBridge.shared.resolveTheme(entries: [Self.themeKey: id])
+        let theme = EngineBridge.shared.resolveTheme(entries: [Self.themeKey: id], system: systemAppearance)
         plainThemes[id] = theme
         return theme
     }
@@ -105,12 +105,27 @@ final class ThemeStore: ObservableObject {
         if let resolved { return resolved }
         var entries = LookChannels(settings).entries
         entries[Self.themeKey] = detectTheme(for: settings)
-        let theme = EngineBridge.shared.resolveTheme(entries: entries)
+        let theme = EngineBridge.shared.resolveTheme(entries: entries, system: systemAppearance)
         resolved = theme
         return theme
     }
 
     private static let themeKey = "ui_theme"
+
+    /// What macOS is set to, which picks a theme's light or dark part.
+    private var systemAppearance = ThemeAppearance(NSApplication.shared.effectiveAppearance)
+    private var systemAppearanceWatch: AnyCancellable?
+
+    private func followSystem(_ appearance: ThemeAppearance) {
+        guard appearance != systemAppearance else { return }
+        let current = plainTheme(settings.themeName)
+        systemAppearance = appearance
+        plainThemes = [:]
+        resolved = nil
+        var next = settings
+        next.followLook(from: current, to: plainTheme(settings.themeName))
+        settings = next
+    }
 
     /// Kept so a redraw hands SwiftUI the same image, as `RowIconCache` does.
     /// Dropped on each config read, so an edited image is picked up.
@@ -199,6 +214,8 @@ final class ThemeStore: ObservableObject {
         _ = applyLaunchAtLoginSetting()
 
         refreshBackgroundImageURL()
+        systemAppearanceWatch = NSApplication.shared.publisher(for: \.effectiveAppearance)
+            .sink { [weak self] in self?.followSystem(ThemeAppearance($0)) }
     }
 
     func reset() {

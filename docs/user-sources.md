@@ -4,7 +4,7 @@ Look indexes apps, files, and System Settings out of the box. **Sources** are ho
 
 No plugin to install, no API to learn. One directory, one file format, four keys to remember.
 
-**In a hurry?** [lookbook](https://github.com/kunkka19xx/lookbook) is a collection of ready-made sources: git branches, SSH hosts, docker containers, project folders. Browse it from `Settings > Extend` (**Browse lookbook**, under what you already have), or copy one in by hand and reload. Come back here when you want to change it.
+**In a hurry?** [lookbook](https://github.com/kunkka19xx/lookbook) is a collection of ready-made sources: git branches, SSH hosts, docker containers, project folders. Browse it from `Settings > Extend` (**Browse lookbook**, at the top), or copy one in by hand and reload. Come back here when you want to change it.
 
 In the browser, each card says whether the entry works on this platform and which programs it needs that you do not have, and its name links to the entry's README. `Install` opens the declaration before anything is written: the commands it will run, what will need changing on this machine, and any values the author asked you to fill in (see [Values to fill in when installing](#values-to-fill-in-when-installing-setup)). Declarations land in `~/.look/sources/`, helper scripts in `~/.look/bin/`, and Look reloads. An entry you already have reads `Reconfigure`, and the sheet names the files it would replace. The catalog is fetched only when that tab is open, never on launch.
 

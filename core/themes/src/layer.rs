@@ -2,6 +2,7 @@
 //! it says for one. Every value is optional; resolving decides the rest.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use toml::{Table, Value};
@@ -109,6 +110,9 @@ pub(crate) struct Layer {
     pub surface: Option<Surface>,
     pub blur_opacity: Option<f32>,
     pub paints: BTreeMap<Slot, Paint>,
+    /// Drawn in place of the tint.
+    pub gradient: Option<Vec<Paint>>,
+    pub gradient_angle: Option<f32>,
     pub font_family: Option<String>,
     pub font_mono: Option<String>,
     pub font_size: Option<f32>,
@@ -136,6 +140,12 @@ impl Layer {
                 base.clone_from(top);
             }
         }
+        // A tint named after a gradient is meant to be seen.
+        if top.paint(Slot::Tint).is_some() {
+            self.gradient = None;
+        }
+        take(&mut self.gradient, &top.gradient);
+        take(&mut self.gradient_angle, &top.gradient_angle);
         take(&mut self.appearance, &top.appearance);
         take(&mut self.surface, &top.surface);
         take(&mut self.blur_opacity, &top.blur_opacity);
@@ -161,6 +171,7 @@ pub(crate) struct ThemeFile {
     pub extends: Option<String>,
     shared: Layer,
     platforms: Vec<(Platform, Layer)>,
+    variants: Vec<(Appearance, Layer)>,
 }
 
 impl ThemeFile {
@@ -173,6 +184,14 @@ impl ThemeFile {
         }
         layer
     }
+
+    /// What this file says only while the system is `appearance`.
+    pub fn variant(&self, appearance: Appearance) -> Option<&Layer> {
+        self.variants
+            .iter()
+            .find(|(a, _)| *a == appearance)
+            .map(|(_, layer)| layer)
+    }
 }
 
 const NAME: &str = "name";
@@ -181,6 +200,9 @@ const EXTENDS: &str = "extends";
 const APPEARANCE: &str = "appearance";
 const SURFACE: &str = "surface";
 const COLORS: &str = "colors";
+const BACKGROUND: &str = "background";
+const GRADIENT_COLORS: RangeInclusive<usize> = 2..=5;
+const FULL_TURN: f32 = 360.0;
 const SYNTAX: &str = "syntax";
 const MESSAGE: &str = "message";
 const FONT: &str = "font";
@@ -206,6 +228,7 @@ pub(crate) fn parse(
         extends: None,
         shared: Layer::default(),
         platforms: Vec::new(),
+        variants: Vec::new(),
     };
     let mut layer_table = Table::new();
     for (key, value) in table {
@@ -213,18 +236,25 @@ pub(crate) fn parse(
             NAME => file.name = text(&key, &value, warnings),
             AUTHOR => {}
             EXTENDS => file.extends = text(&key, &value, warnings),
-            _ => match Platform::ALL.into_iter().find(|p| p.key() == key) {
-                Some(platform) => match value {
-                    Value::Table(own) => {
-                        file.platforms
-                            .push((platform, read_layer(&own, &key, folder, warnings)));
-                    }
-                    _ => warnings.push(format!("{key}: expected a table")),
-                },
-                None => {
+            _ => {
+                let platform = Platform::ALL.into_iter().find(|p| p.key() == key);
+                let variant = Appearance::ALL.iter().copied().find(|a| a.key() == key);
+                if platform.is_none() && variant.is_none() {
                     layer_table.insert(key, value);
+                    continue;
                 }
-            },
+                let Value::Table(own) = value else {
+                    warnings.push(format!("{key}: expected a table"));
+                    continue;
+                };
+                let mut own = read_layer(&own, &key, folder, warnings);
+                if let Some(platform) = platform {
+                    file.platforms.push((platform, own));
+                } else if let Some(variant) = variant {
+                    own.appearance = Some(variant);
+                    file.variants.push((variant, own));
+                }
+            }
         }
     }
     file.shared = read_layer(&layer_table, "", folder, warnings);
@@ -261,6 +291,22 @@ fn read_layer(
             COLORS => paints(value, &path, &Slot::COLORS, &mut layer, warnings),
             SYNTAX => paints(value, &path, &Slot::SYNTAX, &mut layer, warnings),
             MESSAGE => paints(value, &path, &Slot::MESSAGE, &mut layer, warnings),
+            BACKGROUND => section(
+                value,
+                &path,
+                warnings,
+                |key, value, path, warnings| match key {
+                    "gradient" => {
+                        layer.gradient = gradient(path, value, warnings);
+                        true
+                    }
+                    "angle" => {
+                        layer.gradient_angle = ranged(path, value, 0.0, FULL_TURN, warnings);
+                        true
+                    }
+                    _ => false,
+                },
+            ),
             FONT => section(
                 value,
                 &path,
@@ -360,6 +406,25 @@ fn paint(
         None => warnings.push(format!("{path}: expected #rrggbb or #rrggbbaa")),
     }
     true
+}
+
+fn gradient(path: &str, value: &Value, warnings: &mut Vec<String>) -> Option<Vec<Paint>> {
+    let found = value
+        .as_array()
+        .filter(|colors| GRADIENT_COLORS.contains(&colors.len()))
+        .and_then(|colors| {
+            colors
+                .iter()
+                .map(|color| color.as_str().and_then(Paint::parse))
+                .collect()
+        });
+    if found.is_none() {
+        let (min, max) = (GRADIENT_COLORS.start(), GRADIENT_COLORS.end());
+        warnings.push(format!(
+            "{path}: expected {min} to {max} colors, each #rrggbb or #rrggbbaa"
+        ));
+    }
+    found
 }
 
 fn selection(value: &Value, path: &str, layer: &mut Layer, warnings: &mut Vec<String>) {

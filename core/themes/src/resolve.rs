@@ -24,6 +24,11 @@ const MUTED_DIM: f32 = 0.64;
 const MUTED_ALPHA_SCALE: f32 = 0.78;
 /// With no accent of its own, the theme's accent is its text, a touch fainter.
 const DERIVED_ACCENT_ALPHA_SCALE: f32 = 0.95;
+/// Top to bottom.
+const GRADIENT_ANGLE: f32 = 180.0;
+/// Half a step of the two decimals a shell saves a channel with, plus the
+/// rounding of a hex colour.
+const SAVED_COLOR_TOLERANCE: f32 = 0.0075;
 /// The linows spelling of "the platform's own font".
 const SYSTEM_FONT: &str = "system-ui";
 
@@ -49,6 +54,7 @@ pub struct Resolved {
     pub surface: Surface,
     pub blur_opacity: f32,
     pub colors: Colors,
+    pub gradient: Option<Gradient>,
     pub syntax: Syntax,
     pub message: Message,
     pub command: Command,
@@ -86,6 +92,14 @@ pub struct Syntax {
     pub string: Rgba,
     pub comment: Rgba,
     pub number: Rgba,
+}
+
+/// The window's colour when it is not the flat tint.
+#[derive(Clone, Debug, Serialize)]
+pub struct Gradient {
+    pub colors: Vec<Rgba>,
+    /// Degrees clockwise from straight up, as in CSS.
+    pub angle: f32,
 }
 
 /// The solid surfaces of the command screens, which cover the window's blur.
@@ -147,12 +161,17 @@ pub struct Icons {
     pub files: BTreeMap<String, Icon>,
 }
 
-/// The theme `entries` (a config's keys) select, as `platform` draws it.
-/// Installed themes are read from `dir`.
-pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path) -> Resolved {
+/// The theme `entries` (a config's keys) select, as `platform` draws it while
+/// the system is `system`. Installed themes are read from `dir`.
+pub fn resolve(
+    entries: &HashMap<String, String>,
+    platform: Platform,
+    system: Appearance,
+    dir: &Path,
+) -> Resolved {
     let mut warnings = Vec::new();
     let id = catalog::active_id(entries, platform, dir, &mut warnings);
-    let (mut layer, name) = catalog::merged(&id, platform, dir, &mut warnings);
+    let (mut layer, name) = catalog::merged(&id, platform, Some(system), dir, &mut warnings);
     let mut config = Config {
         entries,
         warnings: &mut warnings,
@@ -163,6 +182,7 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
     let colors = colors(&layer, defaults, config);
     let message = message(&layer, &colors);
     let selection = selection(&layer, &colors);
+    let gradient = gradient(&layer, defaults, &colors);
     let syntax_paint = |slot, fallback| paint_or(&layer, slot, OPAQUE, fallback);
     let named_paint = |slot| layer.paint(slot).map(|paint| paint.or_alpha(OPAQUE));
     let [keyword, string, comment, number] = platform::SYNTAX;
@@ -179,6 +199,7 @@ pub fn resolve(entries: &HashMap<String, String>, platform: Platform, dir: &Path
             number: syntax_paint(Slot::Number, number),
         },
         message,
+        gradient,
         command: Command {
             background: colors.control.over(colors.tint.rgb()),
             panel: colors.tint.with_alpha(OPAQUE),
@@ -295,6 +316,23 @@ fn message(layer: &Layer, colors: &Colors) -> Message {
         text,
         text_secondary: readable(secondary, text),
     }
+}
+
+/// None once the user picks a tint of their own, which it would hide.
+fn gradient(layer: &Layer, defaults: &Defaults, colors: &Colors) -> Option<Gradient> {
+    let tint = paint_or(layer, Slot::Tint, OPAQUE, defaults.tint).rgb();
+    let is_theme_tint = tint
+        .iter()
+        .zip(colors.tint.rgb())
+        .all(|(theme, shown)| (theme - shown).abs() <= SAVED_COLOR_TOLERANCE);
+    let stops = layer.gradient.as_ref().filter(|_| is_theme_tint)?;
+    Some(Gradient {
+        colors: stops
+            .iter()
+            .map(|stop| stop.or_alpha(colors.tint.a))
+            .collect(),
+        angle: layer.gradient_angle.unwrap_or(GRADIENT_ANGLE),
+    })
 }
 
 fn selection(layer: &Layer, colors: &Colors) -> Selection {
@@ -428,10 +466,20 @@ mod tests {
 
     /// A theme file resolved from disk. `test` keeps parallel tests apart.
     fn installed(test: &str, contents: &str) -> Resolved {
+        installed_under(test, contents, Appearance::Dark, &[])
+    }
+
+    fn installed_under(
+        test: &str,
+        contents: &str,
+        system: Appearance,
+        config: &[(&str, &str)],
+    ) -> Resolved {
         let dir = std::env::temp_dir().join(format!("look-themes-{test}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("mine")).expect("theme dir");
         std::fs::write(dir.join("mine/theme.toml"), contents).expect("theme file");
-        let resolved = resolve(&entries(&[(THEME_KEY, "mine")]), Platform::MacOs, &dir);
+        let config = [&[(THEME_KEY, "mine")], config].concat();
+        let resolved = resolve(&entries(&config), Platform::MacOs, system, &dir);
         let _ = std::fs::remove_dir_all(&dir);
         resolved
     }
@@ -441,6 +489,7 @@ mod tests {
         let resolved = resolve(
             &entries(&[("ui_font_opacity", "0.5")]),
             Platform::MacOs,
+            Appearance::Dark,
             &nowhere(),
         );
         assert_eq!(resolved.colors.text.a, 0.5);
@@ -453,6 +502,7 @@ mod tests {
         let resolved = resolve(
             &entries(&[(THEME_KEY, "catppuccin"), ("ui_font_opacity", "0.5")]),
             Platform::MacOs,
+            Appearance::Dark,
             &nowhere(),
         );
         assert_eq!(resolved.colors.text_secondary.a, 0.5);
@@ -513,10 +563,63 @@ mod tests {
     }
 
     #[test]
+    fn a_light_part_is_used_only_while_the_system_is_light() {
+        let theme = |system| {
+            installed_under(
+                "light",
+                "extends = \"kanagawa\"\n[background]\ngradient = [\"#000000\", \"#101010\"]\n[light.colors]\ntint = \"#ffffff\"\ntext = \"#111111\"\n",
+                system,
+                &[],
+            )
+        };
+        let (dark, light) = (theme(Appearance::Dark), theme(Appearance::Light));
+
+        assert!(light.warnings.is_empty(), "{:?}", light.warnings);
+        assert_eq!(dark.appearance, Appearance::Dark);
+        assert_eq!(light.appearance, Appearance::Light);
+        assert_eq!(light.colors.tint.rgb(), [1.0; 3]);
+        assert_eq!(light.colors.border, dark.colors.border);
+        assert!(dark.gradient.is_some());
+        assert!(light.gradient.is_none(), "its own tint replaces it");
+
+        let single = |system| {
+            resolve(
+                &entries(&[(THEME_KEY, "kindle")]),
+                Platform::MacOs,
+                system,
+                &nowhere(),
+            )
+        };
+        assert_eq!(single(Appearance::Dark).appearance, Appearance::Light);
+    }
+
+    #[test]
+    fn a_gradient_gives_way_to_a_tint_the_user_picks() {
+        let contents = "[colors]\ntint = \"#20202080\"\n[background]\ngradient = [\"#202020\", \"#304050ff\"]\nangle = 135\n";
+        let theme = |config| installed_under("gradient", contents, Appearance::Dark, config);
+
+        let plain = theme(&[]).gradient.expect("gradient");
+        assert_eq!(plain.angle, 135.0);
+        assert_eq!(plain.colors[0].a, 128.0 / 255.0);
+        assert_eq!(plain.colors[1].a, 1.0);
+
+        let thinner = theme(&[("ui_tint_opacity", "0.2")])
+            .gradient
+            .expect("gradient");
+        assert_eq!(thinner.colors[0].a, 0.2);
+        assert!(theme(&[("ui_tint_red", "0.9")]).gradient.is_none());
+
+        let one = installed("gradient-one", "[background]\ngradient = [\"#202020\"]\n");
+        assert!(one.gradient.is_none());
+        assert_eq!(one.warnings.len(), 1, "{:?}", one.warnings);
+    }
+
+    #[test]
     fn an_old_spelling_still_finds_its_theme() {
         let old = resolve(
             &entries(&[(THEME_KEY, "tokyoNight")]),
             Platform::MacOs,
+            Appearance::Dark,
             &nowhere(),
         );
         assert_eq!(old.id, "tokyo-night");
@@ -528,6 +631,7 @@ mod tests {
         let unknown = resolve(
             &entries(&[(THEME_KEY, "nope")]),
             Platform::Linux,
+            Appearance::Dark,
             &nowhere(),
         );
         assert_eq!(unknown.id, default_theme(Platform::Linux));
@@ -539,12 +643,14 @@ mod tests {
         let mac = resolve(
             &entries(&[(LINOWS_SURFACE_KEY, "soft")]),
             Platform::MacOs,
+            Appearance::Dark,
             &nowhere(),
         );
         assert_eq!(mac.surface, Surface::Soft);
         let linux = resolve(
             &entries(&[(MACOS_SURFACE_KEY, "menu")]),
             Platform::Linux,
+            Appearance::Dark,
             &nowhere(),
         );
         assert_eq!(linux.surface, Surface::Balanced);
@@ -555,6 +661,7 @@ mod tests {
         let resolved = resolve(
             &entries(&[(BORDER_WIDTH_KEY, "0"), (FONT_SIZE_KEY, "1e300")]),
             Platform::Linux,
+            Appearance::Dark,
             &nowhere(),
         );
         assert_eq!(resolved.shape.border_width, 0.0);
