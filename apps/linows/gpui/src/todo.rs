@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use chrono::{Datelike, Local, NaiveDate};
 use linows_backend::look_matching::normalize_for_search;
 use linows_backend::look_todo::TodoTask;
+use linows_backend::look_todo::repeat::{self, Rule};
 
 pub const FUTURE_GROUP_LIMIT: usize = 3;
 /// Days late an unfinished task stays completable before it locks.
@@ -38,6 +39,118 @@ pub struct Task {
 }
 
 pub type Days = BTreeMap<NaiveDate, Vec<Task>>;
+
+/// What a repeated add did, for the toast.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Repeated {
+    pub added: usize,
+    /// Days skipped because they held the cap of open tasks.
+    pub full: usize,
+    /// Days skipped because the task was already there.
+    pub duplicate: usize,
+    pub clamped: bool,
+    pub dropped: usize,
+}
+
+impl Repeated {
+    /// `Added 12 · skipped 2 (day full)`.
+    pub fn summary(&self, reach: usize) -> String {
+        let mut text = if self.added == 0 {
+            "Nothing added".to_string()
+        } else {
+            format!("Added {}", self.added)
+        };
+        let reasons: Vec<(usize, &str)> =
+            [(self.full, "day full"), (self.duplicate, "already there")]
+                .into_iter()
+                .filter(|(n, _)| *n > 0)
+                .collect();
+        let skipped: usize = reasons.iter().map(|(n, _)| n).sum();
+        match reasons.as_slice() {
+            [] => {}
+            [(_, why)] => text.push_str(&format!(" \u{b7} skipped {skipped} ({why})")),
+            many => {
+                let each: Vec<String> = many.iter().map(|(n, why)| format!("{n} {why}")).collect();
+                text.push_str(&format!(" \u{b7} skipped {skipped} ({})", each.join(", ")));
+            }
+        }
+        if self.dropped > 0 {
+            text.push_str(&format!(" \u{b7} {} out of range", self.dropped));
+        }
+        if self.clamped {
+            text.push_str(&format!(" \u{b7} capped at {reach} days"));
+        }
+        text
+    }
+}
+
+/// A day as typed into the repeat box: `2027-03-01`, `3/1`, `3/1/2027`,
+/// `Mar 1` or `+14` (days after `base`). A month and day with no year mean
+/// the next such day from `base`.
+pub fn parse_day(text: &str, base: NaiveDate) -> Option<NaiveDate> {
+    let text = text.trim();
+    if let Some(rest) = text.strip_prefix('+') {
+        let days: u64 = rest.trim().parse().ok()?;
+        return base.checked_add_days(chrono::Days::new(days));
+    }
+    if let Ok(day) = NaiveDate::parse_from_str(text, DAY_KEY) {
+        return Some(day);
+    }
+    let next_from = |month: u32, day: u32| {
+        let this = NaiveDate::from_ymd_opt(base.year(), month, day)?;
+        if this >= base {
+            Some(this)
+        } else {
+            NaiveDate::from_ymd_opt(base.year() + 1, month, day)
+        }
+    };
+    if text.contains('/') {
+        let mut parts = text.split('/').map(|p| p.trim().parse::<u32>());
+        let month = parts.next()?.ok()?;
+        let day = parts.next()?.ok()?;
+        return match parts.next() {
+            None => next_from(month, day),
+            Some(year) => NaiveDate::from_ymd_opt(year.ok()? as i32, month, day),
+        };
+    }
+    let (name, day) = text.split_once(char::is_whitespace)?;
+    let name = name.trim_end_matches('.').to_lowercase();
+    let month = MONTHS
+        .iter()
+        .position(|m| name.len() >= 3 && m.to_lowercase().starts_with(&name[..3]))?;
+    next_from(month as u32 + 1, day.trim().parse().ok()?)
+}
+
+/// The end of a repeat as typed: a day as `parse_day` reads it, or a bare
+/// number of days counting `base`, so `5` ends four days after it.
+pub fn parse_until(text: &str, base: NaiveDate) -> Option<NaiveDate> {
+    let text = text.trim();
+    if text.starts_with('+') {
+        return parse_day(text, base);
+    }
+    match text.parse::<u64>() {
+        Ok(0) => None,
+        Ok(count) => base.checked_add_days(chrono::Days::new(count - 1)),
+        Err(_) => parse_day(text, base),
+    }
+}
+
+/// The end of a weekday repeat typed as a number of weeks counting from
+/// `base`: `4` ends 27 days after it. More than a hundred weeks is cut to a
+/// hundred; the repeat limit caps it further.
+pub fn parse_weeks(text: &str, base: NaiveDate) -> Option<NaiveDate> {
+    let weeks: u64 = text.trim().parse().ok().filter(|w| *w > 0)?;
+    base.checked_add_days(chrono::Days::new(weeks.min(100) * 7 - 1))
+}
+
+/// A comma-separated list of days; None when any of them cannot be read.
+pub fn parse_days(text: &str, base: NaiveDate) -> Option<Vec<NaiveDate>> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| parse_day(part, base))
+        .collect()
+}
 
 #[derive(Default)]
 pub struct Today {
@@ -306,6 +419,60 @@ impl Todo {
             created_at: now_unix_s(),
         });
         true
+    }
+
+    /// A task added to every day `rule` reaches from `start`, as one undo step.
+    /// A day with `limit` open tasks or the same name already is skipped, not
+    /// failed. None for a blank name.
+    pub fn add_repeated(
+        &mut self,
+        start: NaiveDate,
+        raw: &str,
+        rule: &Rule,
+        until: Option<NaiveDate>,
+        reach: usize,
+        limit: usize,
+    ) -> Option<Repeated> {
+        let name: String = raw.trim().chars().take(NAME_MAX).collect();
+        if name.is_empty() {
+            return None;
+        }
+        let plan = repeat::expand(rule, start, until, reach as u32);
+        let mut outcome = Repeated {
+            clamped: plan.clamped,
+            dropped: plan.dropped,
+            ..Repeated::default()
+        };
+        let key = name.to_lowercase();
+        let mut takers = Vec::new();
+        for day in plan.dates.into_iter().filter(|d| *d >= today()) {
+            let same = self
+                .days
+                .get(&day)
+                .is_some_and(|list| list.iter().any(|t| t.name.to_lowercase() == key));
+            if same {
+                outcome.duplicate += 1;
+            } else if self.open_count(day) >= limit {
+                outcome.full += 1;
+            } else {
+                takers.push(day);
+            }
+        }
+        if takers.is_empty() {
+            return Some(outcome);
+        }
+        self.remember(true);
+        let created_at = now_unix_s();
+        outcome.added = takers.len();
+        for day in takers {
+            self.days.entry(day).or_default().push(Task {
+                id: uuid::Uuid::new_v4().to_string(),
+                name: name.clone(),
+                done: false,
+                created_at,
+            });
+        }
+        Some(outcome)
     }
 
     /// Ticked or unticked, unless the day is past the extension window.
@@ -585,5 +752,125 @@ mod tests {
         assert_eq!(streak_days(&counts), 3);
         counts.insert(today - chrono::Days::new(1), (0, 2));
         assert_eq!(streak_days(&counts), 1);
+    }
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).expect("valid date")
+    }
+
+    #[test]
+    fn a_repeat_adds_one_task_per_day_as_one_undo_step() {
+        let mut todo = fresh();
+        let start = today();
+        let out = todo
+            .add_repeated(start, "Study English", &Rule::Daily, None, 5, 3)
+            .expect("named");
+        assert_eq!(out.added, 5);
+        assert_eq!(todo.days().values().map(Vec::len).sum::<usize>(), 5);
+        assert!(todo.undo());
+        assert_eq!(todo.days().values().map(Vec::len).sum::<usize>(), 0);
+    }
+
+    #[test]
+    fn a_full_day_and_a_repeat_of_the_same_name_are_skipped() {
+        let mut todo = fresh();
+        let start = today();
+        let tomorrow = start.succ_opt().expect("tomorrow");
+        for n in ["a", "b", "c"] {
+            assert!(todo.add_task(start, n, 3));
+        }
+        assert!(todo.add_task(tomorrow, "gym", 3));
+        let out = todo
+            .add_repeated(start, "gym", &Rule::Daily, None, 3, 3)
+            .expect("named");
+        assert_eq!(out.full, 1);
+        assert_eq!(out.duplicate, 1);
+        assert_eq!(out.added, 1);
+        assert_eq!(
+            out.summary(3),
+            "Added 1 \u{b7} skipped 2 (1 day full, 1 already there)"
+        );
+    }
+
+    #[test]
+    fn a_blank_name_adds_nothing_and_leaves_no_undo_step() {
+        let mut todo = fresh();
+        assert!(
+            todo.add_repeated(today(), "  ", &Rule::Daily, None, 5, 3)
+                .is_none()
+        );
+        assert!(!todo.undo());
+    }
+
+    #[test]
+    fn the_summary_names_a_single_reason_and_a_cut_end_date() {
+        let out = Repeated {
+            added: 12,
+            full: 2,
+            clamped: true,
+            ..Repeated::default()
+        };
+        assert_eq!(
+            out.summary(30),
+            "Added 12 \u{b7} skipped 2 (day full) \u{b7} capped at 30 days"
+        );
+        assert_eq!(Repeated::default().summary(30), "Nothing added");
+    }
+
+    #[test]
+    fn typed_days_are_read_in_the_forms_the_box_names() {
+        let base = day(2026, 12, 14);
+        assert_eq!(parse_day("2027-03-01", base), Some(day(2027, 3, 1)));
+        assert_eq!(parse_day("3/1", base), Some(day(2027, 3, 1)));
+        assert_eq!(parse_day("12/20", base), Some(day(2026, 12, 20)));
+        assert_eq!(parse_day("3/1/2028", base), Some(day(2028, 3, 1)));
+        assert_eq!(parse_day("Mar 1", base), Some(day(2027, 3, 1)));
+        assert_eq!(parse_day("jan 14", base), Some(day(2027, 1, 14)));
+        assert_eq!(parse_day("+14", base), Some(day(2026, 12, 28)));
+        assert_eq!(parse_day("soon", base), None);
+        assert_eq!(parse_day("2/30", base), None);
+    }
+
+    #[test]
+    fn a_day_list_needs_every_entry_readable() {
+        let base = day(2026, 12, 14);
+        assert_eq!(
+            parse_days("12/16, 12/20", base),
+            Some(vec![day(2026, 12, 16), day(2026, 12, 20)])
+        );
+        assert_eq!(parse_days("12/16, nope", base), None);
+        assert_eq!(parse_days("", base), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_bare_number_ends_the_repeat_after_that_many_days() {
+        let base = day(2026, 12, 14);
+        assert_eq!(parse_until("5", base), Some(day(2026, 12, 18)));
+        assert_eq!(parse_until("1", base), Some(base));
+        assert_eq!(parse_until("0", base), None);
+        assert_eq!(parse_until("3/1", base), Some(day(2027, 3, 1)));
+        assert_eq!(parse_until("+5", base), Some(day(2026, 12, 19)));
+    }
+
+    #[test]
+    fn complete_all_and_clear_all_work_on_days_a_repeat_made() {
+        let mut todo = fresh();
+        let start = today();
+        todo.add_repeated(start, "Study", &Rule::Daily, None, 5, 3);
+        let ahead = start.checked_add_days(chrono::Days::new(2)).expect("day");
+        todo.complete_all(ahead);
+        assert!(todo.days()[&ahead].iter().all(|t| t.done));
+        todo.clear_all(ahead);
+        assert!(todo.days()[&ahead].is_empty());
+    }
+
+    #[test]
+    fn weeks_end_on_the_last_day_of_the_last_week() {
+        let base = day(2026, 12, 14);
+        assert_eq!(parse_weeks("1", base), Some(day(2026, 12, 20)));
+        assert_eq!(parse_weeks("4", base), Some(day(2027, 1, 10)));
+        assert_eq!(parse_weeks("0", base), None);
+        assert_eq!(parse_weeks("many", base), None);
+        assert_eq!(parse_weeks("99999999999", base), parse_weeks("100", base));
     }
 }

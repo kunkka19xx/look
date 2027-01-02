@@ -12,6 +12,7 @@ use gpui::{
     SharedString, Stateful, Task, anchored, canvas, deferred, div, point, prelude::*, px, size,
     svg,
 };
+use linows_backend::look_todo::repeat::Rule;
 
 use super::draw::{Type, paint_circle, paint_dot, paint_ring, paint_text};
 use super::{Commands, KeyOutcome};
@@ -39,6 +40,8 @@ const RETRY: &str = "Retry";
 const ADD_TASK: &str = "Add task";
 const ADD_PLACEHOLDER: &str = "Task name, then \u{21b5}";
 const ADD_HINT: &str = "\u{21b5} add \u{b7} esc";
+const REPEAT_LABEL: &str = "repeat";
+const REPEAT_HINT: &str = "\u{21b5} set \u{b7} esc back";
 const EXTENDED: &str = "EXTENDED";
 const OVERDUE: &str = "OVERDUE";
 const NO_TASKS: &str = "No tasks yet";
@@ -95,6 +98,22 @@ const ADD_MARGIN_TOP: f32 = 4.0;
 const ADD_PADDING_X: f32 = 6.0;
 const ADD_PADDING_Y: f32 = 4.0;
 const ADD_ICON: f32 = 13.0;
+const REPEAT_ICON: f32 = 12.0;
+const REPEAT_CHIP_ICON: f32 = 11.0;
+const REPEAT_CHIP_PADDING_X: f32 = 7.0;
+const REPEAT_POPOVER_WIDTH: f32 = 300.0;
+const REPEAT_POPOVER_INDENT: f32 = 24.0;
+const REPEAT_POPOVER_PADDING: f32 = 6.0;
+const REPEAT_OPTION_PADDING_X: f32 = 8.0;
+const REPEAT_OPTION_PADDING_Y: f32 = 4.0;
+const REPEAT_RADIO: f32 = 12.0;
+const REPEAT_RADIO_DOT: f32 = 6.0;
+const REPEAT_DAY: f32 = 24.0;
+const REPEAT_DAY_GAP: f32 = 4.0;
+const REPEAT_FIELD_PADDING_X: f32 = 8.0;
+const REPEAT_FIELD_PADDING_Y: f32 = 3.0;
+const ERROR_TOAST: Duration = Duration::from_millis(3200);
+const DAY_LETTERS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 const NOTE_PADDING_Y: f32 = 10.0;
 const TOAST_BOTTOM: f32 = 8.0;
 const TOAST_PADDING_X: f32 = 12.0;
@@ -158,6 +177,110 @@ pub struct Field {
     day: NaiveDate,
     task: Option<String>,
     input: Entity<SearchInput>,
+    /// The add row's repeat choice; a rename has none.
+    draft: Option<Draft>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Repeat {
+    Off,
+    Daily,
+    Weekdays,
+    Dates,
+    /// The task and a copy on each chosen day after the card's.
+    Next,
+}
+
+/// What the add row will repeat on, for the one task being typed. It is
+/// rebuilt with the row, so it resets after every Enter.
+struct Draft {
+    mode: Repeat,
+    /// Monday first.
+    week: [bool; 7],
+    /// Which of the next seven days get a copy: index 0 is the day after.
+    next: [bool; 7],
+    open: bool,
+    /// The end date, or the list of dates, depending on the mode.
+    extra: Entity<SearchInput>,
+}
+
+impl Draft {
+    fn label(&self, cx: &gpui::App) -> String {
+        let extra = self.extra.read(cx).text().trim().to_string();
+        let head = match self.mode {
+            Repeat::Off => return String::new(),
+            Repeat::Daily => "Daily".to_string(),
+            Repeat::Weekdays => DAY_LETTERS
+                .iter()
+                .zip(self.week)
+                .filter(|(_, on)| *on)
+                .map(|(letter, _)| *letter)
+                .collect::<Vec<_>>()
+                .join(" "),
+            Repeat::Dates => "Dates".to_string(),
+            Repeat::Next => self
+                .next
+                .iter()
+                .enumerate()
+                .filter(|(_, on)| **on)
+                .map(|(i, _)| format!("+{}", i + 1))
+                .collect::<Vec<_>>()
+                .join(" "),
+        };
+        match (extra.is_empty(), self.mode) {
+            (true, _) => head,
+            (false, Repeat::Weekdays) => format!("{head} \u{b7} {extra} wk"),
+            (false, _) => format!("{head} \u{b7} {extra}"),
+        }
+    }
+
+    /// The rule and end date the draft stands for, or what is wrong with it.
+    fn plan(
+        &self,
+        day: NaiveDate,
+        cx: &gpui::App,
+    ) -> Result<Option<(Rule, Option<NaiveDate>)>, &'static str> {
+        let extra = self.extra.read(cx).text().trim().to_string();
+        let until = || {
+            if extra.is_empty() {
+                Ok(None)
+            } else {
+                todo::parse_until(&extra, day)
+                    .map(Some)
+                    .ok_or("Can't read the end date. Try 5 (days), 3/1 or Mar 1")
+            }
+        };
+        match self.mode {
+            Repeat::Off => Ok(None),
+            Repeat::Daily => Ok(Some((Rule::Daily, until()?))),
+            Repeat::Weekdays if self.week.iter().any(|on| *on) => {
+                let end = if extra.is_empty() {
+                    None
+                } else {
+                    Some(todo::parse_weeks(&extra, day).ok_or("Type the number of weeks, like 4")?)
+                };
+                Ok(Some((Rule::Weekdays(self.week), end)))
+            }
+            Repeat::Weekdays => Err("Pick at least one weekday"),
+            Repeat::Next if self.next.iter().any(|on| *on) => {
+                let mut days = vec![day];
+                days.extend(
+                    self.next
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, on)| **on)
+                        .filter_map(|(i, _)| day.checked_add_days(chrono::Days::new(i as u64 + 1))),
+                );
+                Ok(Some((Rule::Dates(days), None)))
+            }
+            Repeat::Next => Err("Pick at least one day ahead"),
+            Repeat::Dates => match todo::parse_days(&extra, day) {
+                Some(days) if !days.is_empty() => Ok(Some((Rule::Dates(days), None))),
+                Some(_) => Err("Type the dates to repeat on, like 3/1, 3/8"),
+                None => Err("Can't read those dates. Try 3/1, Mar 8 or +14"),
+            },
+        }
+    }
 }
 
 struct Toast {
@@ -180,6 +303,8 @@ pub struct Panel {
     saving: bool,
     save_queued: bool,
     days_scroll: ScrollHandle,
+    /// Set after a repeat adds days ahead: the next render scrolls to today.
+    show_today: std::cell::Cell<bool>,
     heat_hover: Option<HeatHover>,
 }
 
@@ -206,11 +331,22 @@ impl Panel {
     }
 
     pub fn editing_field(&self) -> Option<Entity<SearchInput>> {
-        self.field.as_ref().map(|f| f.input.clone())
+        self.field.as_ref().map(|f| match &f.draft {
+            Some(draft) if draft.open => draft.extra.clone(),
+            _ => f.input.clone(),
+        })
     }
 
-    /// Escape with a box open closes it. True when that happened.
+    /// Escape with the repeat box open closes that first, then the add box.
+    /// True when something closed.
     pub fn dismiss(&mut self, cx: &mut Context<Launcher>) -> bool {
+        if let Some(draft) = self.field.as_mut().and_then(|f| f.draft.as_mut())
+            && draft.open
+        {
+            draft.open = false;
+            cx.notify();
+            return true;
+        }
         let had = self.field.take().is_some();
         if had {
             cx.notify();
@@ -250,13 +386,77 @@ impl Panel {
                 self.save(cx);
                 return KeyOutcome::Consumed;
             }
+            Some(shortcuts::TODO_REPEAT)
+                if self.field.as_ref().is_some_and(|f| f.draft.is_some()) =>
+            {
+                let open = !self.repeat_open();
+                self.set_repeat_open(open, cx);
+                return KeyOutcome::Consumed;
+            }
             _ => {}
         }
         if self.field.is_some() && ks.key == "enter" {
-            self.commit(cx);
+            if self.repeat_open() {
+                self.set_repeat_open(false, cx);
+            } else {
+                self.commit(cx);
+            }
             return KeyOutcome::Consumed;
         }
         KeyOutcome::Pass
+    }
+
+    fn draft_mut(&mut self) -> Option<&mut Draft> {
+        self.field.as_mut().and_then(|f| f.draft.as_mut())
+    }
+
+    fn repeat_open(&self) -> bool {
+        self.field
+            .as_ref()
+            .and_then(|f| f.draft.as_ref())
+            .is_some_and(|d| d.open)
+    }
+
+    fn set_repeat_open(&mut self, open: bool, cx: &mut Context<Launcher>) {
+        if let Some(draft) = self.draft_mut() {
+            draft.open = open;
+            cx.notify();
+        }
+    }
+
+    fn set_repeat_mode(&mut self, mode: Repeat, cx: &mut Context<Launcher>) {
+        let day = self.field.as_ref().map(|f| f.day);
+        if let Some(draft) = self.draft_mut() {
+            draft.mode = mode;
+            // Weekdays opens on the day the card is for.
+            if mode == Repeat::Weekdays
+                && let Some(day) = day
+                && !draft.week.iter().any(|on| *on)
+            {
+                draft.week[chrono::Datelike::weekday(&day).num_days_from_monday() as usize] = true;
+            }
+            // Next opens on tomorrow.
+            if mode == Repeat::Next && !draft.next.iter().any(|on| *on) {
+                draft.next[0] = true;
+            }
+            cx.notify();
+        }
+    }
+
+    fn toggle_repeat_next(&mut self, index: usize, cx: &mut Context<Launcher>) {
+        if let Some(draft) = self.draft_mut() {
+            draft.mode = Repeat::Next;
+            draft.next[index] = !draft.next[index];
+            cx.notify();
+        }
+    }
+
+    fn toggle_repeat_day(&mut self, index: usize, cx: &mut Context<Launcher>) {
+        if let Some(draft) = self.draft_mut() {
+            draft.mode = Repeat::Weekdays;
+            draft.week[index] = !draft.week[index];
+            cx.notify();
+        }
     }
 
     fn open_add(&mut self, day: NaiveDate, cx: &mut Context<Launcher>) {
@@ -276,7 +476,19 @@ impl Panel {
     ) {
         let input = input_for(cx);
         input.update(cx, |input, cx| input.set_text(text, cx));
-        self.field = Some(Field { day, task, input });
+        let draft = task.is_none().then(|| Draft {
+            mode: Repeat::Off,
+            week: [false; 7],
+            next: [false; 7],
+            open: false,
+            extra: input_for(cx),
+        });
+        self.field = Some(Field {
+            day,
+            task,
+            input,
+            draft,
+        });
         cx.notify();
     }
 
@@ -287,10 +499,40 @@ impl Panel {
             return;
         };
         let text = field.input.read(cx).committed();
+        let limit = todo::unfinished_limit();
+        if field.task.is_none() {
+            let plan = field.draft.as_ref().map(|d| d.plan(field.day, cx));
+            match plan {
+                Some(Err(why)) => {
+                    // Keep the box and what was typed; say what to fix.
+                    self.field = Some(field);
+                    self.toast(why.into(), true, Some(ERROR_TOAST), cx);
+                    return;
+                }
+                Some(Ok(Some((rule, until)))) => {
+                    let reach = linows_backend::config::todo_repeat_limit();
+                    let done =
+                        todo::lock().add_repeated(field.day, &text, &rule, until, reach, limit);
+                    if let Some(done) = done {
+                        self.toast(done.summary(reach), false, Some(SAVE_TOAST * 2), cx);
+                        // The days ahead stack above today; keep today in view
+                        // and the next name going into it.
+                        self.show_today.set(true);
+                        let today = todo::today();
+                        if todo::lock().open_count(today) < limit {
+                            self.open_add(today, cx);
+                        }
+                        return;
+                    }
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
         let mut todo = todo::lock();
         match &field.task {
             None => {
-                let limit = todo::unfinished_limit();
                 if todo.add_task(field.day, &text, limit) && todo.open_count(field.day) < limit {
                     drop(todo);
                     self.open_add(field.day, cx);
@@ -506,6 +748,11 @@ fn days(frame: &Commands, th: &Theme, cx: &mut Context<Launcher>) -> Div {
     let needle = todo::fold_query(&frame.typed(cx));
     let searching = !needle.is_empty();
     let (cards, hidden_older) = todo::lock().visible(&needle);
+    if state.show_today.take()
+        && let Some(index) = cards.iter().position(|(day, _)| *day == todo::today())
+    {
+        state.days_scroll.scroll_to_item(index);
+    }
     let empty = cards.is_empty();
     let cards: Vec<Div> = cards
         .into_iter()
@@ -568,7 +815,7 @@ fn day_card(
         todo::weekday(day).to_string()
     };
     let phrase = todo::relative_phrase(diff).filter(|_| !is_today);
-    let icon_button = |id: &'static str, glyph: &'static str| {
+    let icon_button = |id: SharedString, glyph: &'static str| {
         div()
             .id(id)
             .px(px(ICON_BUTTON_PADDING_X))
@@ -612,20 +859,22 @@ fn day_card(
         .child(div().flex_1())
         .when(!past, |el| {
             el.child(
-                icon_button("todo-complete-all", glyphs::LIST_CHECKS).on_click(cx.listener(
-                    move |_, _, _, cx| {
-                        todo::lock().complete_all(day);
-                        cx.notify();
-                    },
-                )),
+                icon_button(
+                    format!("todo-complete-all-{day}").into(),
+                    glyphs::LIST_CHECKS,
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    todo::lock().complete_all(day);
+                    cx.notify();
+                })),
             )
             .child(
-                icon_button("todo-clear-all", glyphs::TRASH).on_click(cx.listener(
-                    move |_, _, _, cx| {
+                icon_button(format!("todo-clear-all-{day}").into(), glyphs::TRASH).on_click(
+                    cx.listener(move |_, _, _, cx| {
                         todo::lock().clear_all(day);
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             )
         });
     let rows: Vec<Stateful<Div>> = rows
@@ -790,10 +1039,11 @@ fn add_row(
     let adding = state
         .field
         .as_ref()
-        .filter(|f| f.day == day && f.task.is_none())
-        .map(|f| f.input.clone());
-    if let Some(input) = adding {
-        return base
+        .filter(|f| f.day == day && f.task.is_none());
+    if let Some(field) = adding {
+        let input = field.input.clone();
+        let draft = field.draft.as_ref();
+        let row = base
             .border_color(th.accent)
             .text_color(th.accent)
             .child(
@@ -810,6 +1060,7 @@ fn add_row(
                     .text_color(th.text)
                     .child(search_field(input, ADD_PLACEHOLDER)),
             )
+            .children(draft.map(|d| repeat_control(d, th, cx)))
             .child(
                 div()
                     .flex_shrink_0()
@@ -817,6 +1068,11 @@ fn add_row(
                     .text_color(th.text_muted)
                     .child(ADD_HINT),
             );
+        return div()
+            .flex()
+            .flex_col()
+            .child(row)
+            .children(draft.filter(|d| d.open).map(|d| repeat_popover(d, th, cx)));
     }
     let limit = todo::unfinished_limit();
     if open >= limit {
@@ -846,6 +1102,223 @@ fn add_row(
     )
 }
 
+/// The add row's repeat control: a quiet icon until a repeat is set, then a
+/// chip that says which.
+fn repeat_control(draft: &Draft, th: &Theme, cx: &mut Context<Launcher>) -> Stateful<Div> {
+    let set = draft.mode != Repeat::Off;
+    let open = draft.open;
+    let control = div()
+        .id("todo-repeat")
+        .flex_shrink_0()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap(px(BUTTON_GAP))
+        .on_click(cx.listener(|this, _, _, cx| {
+            let open = !this.commands.todo.repeat_open();
+            this.commands.todo.set_repeat_open(open, cx);
+        }));
+    if set {
+        return control
+            .px(px(REPEAT_CHIP_PADDING_X))
+            .py(px(TAG_PADDING_Y))
+            .rounded(px(th.chip_radius()))
+            .bg(th.accent)
+            .text_color(th.on_accent)
+            .text_size(px(th.font_size - 2.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(
+                svg()
+                    .path(glyphs::REFRESH)
+                    .size(px(REPEAT_CHIP_ICON))
+                    .text_color(th.on_accent),
+            )
+            .child(draft.label(cx));
+    }
+    let tint = if open { th.accent } else { th.text_muted };
+    control
+        .p(px(ICON_BUTTON_PADDING_Y))
+        .rounded(px(th.chip_radius()))
+        .hover(|s| s.bg(th.selection_fill))
+        .child(
+            svg()
+                .path(glyphs::REFRESH)
+                .size(px(REPEAT_ICON))
+                .text_color(tint),
+        )
+        .child(
+            div()
+                .text_size(px(th.font_size - 3.0))
+                .text_color(th.text_muted)
+                .child(REPEAT_LABEL),
+        )
+}
+
+/// The choices under the add row: which days, and until when.
+fn repeat_popover(draft: &Draft, th: &Theme, cx: &mut Context<Launcher>) -> Stateful<Div> {
+    let reach = linows_backend::config::todo_repeat_limit();
+    let option = |index: usize, mode: Repeat, label: &'static str, cx: &mut Context<Launcher>| {
+        let selected = draft.mode == mode;
+        div()
+            .id(SharedString::from(format!("todo-repeat-mode-{index}")))
+            .px(px(REPEAT_OPTION_PADDING_X))
+            .py(px(REPEAT_OPTION_PADDING_Y))
+            .rounded(px(th.chip_radius()))
+            .cursor_pointer()
+            .text_color(if selected { th.text } else { th.text_secondary })
+            .when(selected, |el| el.bg(th.selection_fill))
+            .hover(|s| s.text_color(th.text))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.commands.todo.set_repeat_mode(mode, cx);
+            }))
+            .flex()
+            .items_center()
+            .gap(px(ADD_GAP))
+            .child(
+                div()
+                    .size(px(REPEAT_RADIO))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .border(px(CHECKBOX_BORDER))
+                    .border_color(if selected { th.accent } else { th.text_muted })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(selected, |el| {
+                        el.child(
+                            div()
+                                .size(px(REPEAT_RADIO_DOT))
+                                .rounded_full()
+                                .bg(th.accent),
+                        )
+                    }),
+            )
+            .child(label)
+    };
+    let weekdays = div()
+        .pl(px(REPEAT_OPTION_PADDING_X + REPEAT_RADIO + ADD_GAP))
+        .py(px(REPEAT_OPTION_PADDING_Y))
+        .flex()
+        .gap(px(REPEAT_DAY_GAP))
+        .children(DAY_LETTERS.iter().enumerate().map(|(index, letter)| {
+            let on = draft.week[index];
+            div()
+                .id(SharedString::from(format!("todo-repeat-day-{index}")))
+                .size(px(REPEAT_DAY))
+                .rounded(px(th.chip_radius()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(th.font_size - 2.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .when(on, |el| el.bg(th.accent).text_color(th.on_accent))
+                .when(!on, |el| {
+                    el.bg(th.panel_fill)
+                        .text_color(th.text_secondary)
+                        .hover(|s| s.text_color(th.text))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.commands.todo.toggle_repeat_day(index, cx);
+                }))
+                .child(*letter)
+        }));
+    let ahead = div()
+        .pl(px(REPEAT_OPTION_PADDING_X + REPEAT_RADIO + ADD_GAP))
+        .py(px(REPEAT_OPTION_PADDING_Y))
+        .flex()
+        .gap(px(REPEAT_DAY_GAP))
+        .children((0..7).map(|index| {
+            let on = draft.next[index];
+            div()
+                .id(SharedString::from(format!("todo-repeat-next-{index}")))
+                .size(px(REPEAT_DAY))
+                .rounded(px(th.chip_radius()))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(th.font_size - 3.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .when(on, |el| el.bg(th.accent).text_color(th.on_accent))
+                .when(!on, |el| {
+                    el.bg(th.panel_fill)
+                        .text_color(th.text_secondary)
+                        .hover(|s| s.text_color(th.text))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.commands.todo.toggle_repeat_next(index, cx);
+                }))
+                .child(format!("+{}", index + 1))
+        }));
+    let (label, placeholder) = match draft.mode {
+        Repeat::Dates => ("Dates", "3/1, Mar 8, +14".to_string()),
+        Repeat::Weekdays => ("Weeks", format!("4 \u{b7} blank = {reach} days")),
+        _ => ("Until", format!("blank = {reach} days \u{b7} 5 = 5 days")),
+    };
+    let extra = div()
+        .mt(px(ADD_MARGIN_TOP))
+        .px(px(REPEAT_OPTION_PADDING_X))
+        .pt(px(REPEAT_OPTION_PADDING_Y))
+        .border_t(px(1.0))
+        .border_color(th.border)
+        .flex()
+        .items_center()
+        .gap(px(ADD_GAP))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(th.text_secondary)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .px(px(REPEAT_FIELD_PADDING_X))
+                .py(px(REPEAT_FIELD_PADDING_Y))
+                .rounded(px(th.chip_radius()))
+                .border(px(1.0))
+                .border_color(th.border)
+                .bg(th.panel_fill)
+                .text_color(th.text)
+                .child(search_field(draft.extra.clone(), placeholder)),
+        );
+    div()
+        .id("todo-repeat-popover")
+        .mt(px(ADD_MARGIN_TOP))
+        .ml(px(REPEAT_POPOVER_INDENT))
+        .w(px(REPEAT_POPOVER_WIDTH))
+        .p(px(REPEAT_POPOVER_PADDING))
+        .rounded(px(th.control_radius()))
+        .border(px(1.0))
+        .border_color(th.border)
+        .bg(th.control_fill)
+        .text_size(px(th.font_size - 1.0))
+        .flex()
+        .flex_col()
+        .child(option(0, Repeat::Off, "No repeat", cx))
+        .child(option(1, Repeat::Daily, "Every day", cx))
+        .child(option(2, Repeat::Weekdays, "Pick weekdays", cx))
+        .when(draft.mode == Repeat::Weekdays, |el| el.child(weekdays))
+        .child(option(3, Repeat::Dates, "Pick dates", cx))
+        .child(option(4, Repeat::Next, "Copy to next days", cx))
+        .when(draft.mode == Repeat::Next, |el| el.child(ahead))
+        .when(!matches!(draft.mode, Repeat::Off | Repeat::Next), |el| {
+            el.child(extra)
+        })
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .px(px(REPEAT_OPTION_PADDING_X))
+                .pt(px(REPEAT_OPTION_PADDING_Y))
+                .text_size(px(th.font_size - 3.0))
+                .text_color(th.text_muted)
+                .child(REPEAT_HINT),
+        )
+}
+
 fn toast_view(toast: &Toast, th: &Theme, cx: &mut Context<Launcher>) -> Div {
     let capsule = div()
         .id("todo-toast")
@@ -868,7 +1341,7 @@ fn toast_view(toast: &Toast, th: &Theme, cx: &mut Context<Launcher>) -> Div {
             )
         })
         .child(toast.text.clone())
-        .when(toast.error, |el| {
+        .when(toast.error && toast._timer.is_none(), |el| {
             el.cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| this.commands.todo.save(cx)))
                 .child(div().text_decoration_1().child(RETRY))
