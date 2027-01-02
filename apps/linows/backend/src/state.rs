@@ -89,23 +89,6 @@ impl Drop for RefreshSlotGuard<'_> {
     }
 }
 
-/// Bundle of `AppState` field addresses shared with the watcher loop and each
-/// reindex worker it spawns. Stored as `usize` because raw pointers are not
-/// `Send`, and Rust 2021's disjoint closure capture would otherwise see each
-/// captured field as the underlying `*const T` regardless of any wrapper impl.
-/// `AppState` is owned by the shell and outlives every thread the watcher spawns,
-/// so the casts back to references in `unsafe` blocks are valid for the
-/// program's lifetime.
-#[derive(Clone, Copy)]
-struct WatcherStatePtrs {
-    change_version: usize,
-    cleared_version: usize,
-    in_progress: usize,
-    pending_full: usize,
-    engine_lock: usize,
-    last_refresh_at: usize,
-}
-
 pub struct AppState {
     engine: RwLock<QueryEngine>,
     index_change_version: AtomicU64,
@@ -128,12 +111,12 @@ impl Default for AppState {
 }
 
 impl AppState {
-    /// Opens the index and starts its watchers, so there is one per process.
+    /// Opens the index. `start_bootstrap` starts the watchers.
     pub fn new() -> Self {
         let path = default_db_path();
         let engine = QueryEngine::from_sqlite(&path).unwrap_or_else(|_| QueryEngine::new(vec![]));
 
-        let state = Self {
+        Self {
             engine: RwLock::new(engine),
             index_change_version: AtomicU64::new(0),
             index_cleared_version: AtomicU64::new(0),
@@ -141,14 +124,12 @@ impl AppState {
             full_refresh_pending: AtomicBool::new(false),
             last_refresh_completed_unix_ms: AtomicU64::new(0),
             watcher_control: Mutex::new(None),
-        };
-
-        state.start_index_watchers();
-        state
+        }
     }
 
     /// Call after `host::install`, so the finished bootstrap can tell the UI.
-    pub fn start_bootstrap(&self) {
+    pub fn start_bootstrap(&'static self) {
+        self.start_index_watchers();
         self.start_background_bootstrap();
     }
 
@@ -168,7 +149,7 @@ impl AppState {
         f(&mut guard)
     }
 
-    pub fn request_index_refresh(&self) -> bool {
+    pub fn request_index_refresh(&'static self) -> bool {
         // A dead connector comes back on the next open.
         crate::connectors::restart_dead();
         if !self.try_acquire_refresh_slot() {
@@ -182,7 +163,7 @@ impl AppState {
         }
         let dirty_snapshot = self.index_change_version.load(Ordering::Acquire);
         spawn_refresh_worker(
-            self.ptrs(),
+            self,
             BootstrapScope::ALL,
             Some(dirty_snapshot),
             true,
@@ -196,14 +177,14 @@ impl AppState {
     /// `false` when another refresh holds the slot, so the caller retries
     /// rather than drops the rows. Dirtiness is left alone: this pass never
     /// looked at apps or files.
-    pub fn refresh_sources_now(&self) -> bool {
+    pub fn refresh_sources_now(&'static self) -> bool {
         if !self.try_acquire_refresh_slot() {
             return false;
         }
         // Inline, so the answer is whether the rows were read, not whether a
         // worker was spawned.
         run_refresh(
-            self.ptrs(),
+            self,
             BootstrapScope::SOURCES_ONLY,
             None,
             true,
@@ -212,7 +193,7 @@ impl AppState {
         )
     }
 
-    fn start_background_bootstrap(&self) {
+    fn start_background_bootstrap(&'static self) {
         // Holds the slot like any other refresh: a connector can push while
         // this still runs, and its pass must not publish an engine under it.
         if !self.try_acquire_refresh_slot() {
@@ -220,7 +201,7 @@ impl AppState {
         }
         let dirty_snapshot = self.index_change_version.load(Ordering::Acquire);
         spawn_refresh_worker(
-            self.ptrs(),
+            self,
             BootstrapScope::ALL,
             Some(dirty_snapshot),
             true,
@@ -229,18 +210,7 @@ impl AppState {
         );
     }
 
-    fn ptrs(&self) -> WatcherStatePtrs {
-        WatcherStatePtrs {
-            change_version: &self.index_change_version as *const AtomicU64 as usize,
-            cleared_version: &self.index_cleared_version as *const AtomicU64 as usize,
-            in_progress: &self.index_refresh_in_progress as *const AtomicBool as usize,
-            pending_full: &self.full_refresh_pending as *const AtomicBool as usize,
-            engine_lock: &self.engine as *const RwLock<QueryEngine> as usize,
-            last_refresh_at: &self.last_refresh_completed_unix_ms as *const AtomicU64 as usize,
-        }
-    }
-
-    fn start_index_watchers(&self) {
+    fn start_index_watchers(&'static self) {
         let config = RuntimeConfig::load_cached();
         if !config.lazy_indexing_enabled {
             return;
@@ -273,29 +243,24 @@ impl AppState {
         if apps_roots.is_empty() && file_roots.is_empty() {
             return;
         }
+        self.watch_roots(apps_roots, file_roots);
+    }
 
+    /// `false` when this state already has a watcher.
+    fn watch_roots(&'static self, apps_roots: Vec<String>, file_roots: Vec<String>) -> bool {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         {
             let mut guard = self
                 .watcher_control
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.is_some() {
+                return false;
+            }
             *guard = Some(stop_tx);
         }
 
-        let ptrs = self.ptrs();
-
-        // SAFETY: AppState lives for the app's lifetime, so the addresses
-        // remain valid for the watcher thread and any reindex worker it spawns.
         thread::spawn(move || {
-            let (change_version, in_progress, last_refresh_at) = unsafe {
-                (
-                    &*(ptrs.change_version as *const AtomicU64),
-                    &*(ptrs.in_progress as *const AtomicBool),
-                    &*(ptrs.last_refresh_at as *const AtomicU64),
-                )
-            };
-
             let (event_tx, event_rx) = mpsc::channel::<notify::Result<Event>>();
             let mut watcher = match RecommendedWatcher::new(
                 move |result| {
@@ -353,7 +318,7 @@ impl AppState {
                                 }
                             }
                             if matched {
-                                let v = change_version.fetch_add(1, Ordering::AcqRel);
+                                let v = self.index_change_version.fetch_add(1, Ordering::AcqRel);
                                 eprintln!(
                                     "[watcher] dirty! v={} apps={} files={} {:?} {:?}",
                                     v + 1,
@@ -379,16 +344,14 @@ impl AppState {
                 // still defer the refresh but don't fire it until enough time
                 // has passed since the last completion.
                 let cooldown_ok = {
-                    let last = last_refresh_at.load(Ordering::Acquire);
+                    let last = self.last_refresh_completed_unix_ms.load(Ordering::Acquire);
                     last == 0 || now_unix_ms().saturating_sub(last) >= WATCHER_REFRESH_COOLDOWN_MS
                 };
                 if let Some(t) = last_dirty_at
                     && t.elapsed() >= debounce
                     && cooldown_ok
                     && (apps_dirty || files_dirty)
-                    && in_progress
-                        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
+                    && self.try_acquire_refresh_slot()
                 {
                     let scope = BootstrapScope {
                         apps: apps_dirty,
@@ -399,11 +362,11 @@ impl AppState {
                     last_dirty_at = None;
                     apps_dirty = false;
                     files_dirty = false;
-                    let dirty_snapshot = change_version.load(Ordering::Acquire);
+                    let dirty_snapshot = self.index_change_version.load(Ordering::Acquire);
 
                     eprintln!("[watcher] auto-refresh start scope={scope:?}");
                     spawn_refresh_worker(
-                        ptrs,
+                        self,
                         scope,
                         Some(dirty_snapshot),
                         true, // outer loop already CAS-acquired in_progress
@@ -413,9 +376,10 @@ impl AppState {
                 }
             }
         });
+        true
     }
 
-    pub fn force_index_refresh(&self) -> bool {
+    pub fn force_index_refresh(&'static self) -> bool {
         // Mark dirty so lazy indexing check passes
         self.index_change_version.fetch_add(1, Ordering::AcqRel);
         self.request_index_refresh()
@@ -445,7 +409,7 @@ impl AppState {
 /// - `log_label`: prefix for stdout log lines (kept distinct so grep-by-source
 ///   still works: `look: …` vs `[watcher] …`).
 fn spawn_refresh_worker(
-    ptrs: WatcherStatePtrs,
+    state: &'static AppState,
     scope: BootstrapScope,
     dirty_snapshot: Option<u64>,
     holds_slot: bool,
@@ -454,7 +418,7 @@ fn spawn_refresh_worker(
 ) {
     thread::spawn(move || {
         run_refresh(
-            ptrs,
+            state,
             scope,
             dirty_snapshot,
             holds_slot,
@@ -466,7 +430,7 @@ fn spawn_refresh_worker(
 
 /// One refresh, on the calling thread. `true` when the rows were read.
 fn run_refresh(
-    ptrs: WatcherStatePtrs,
+    state: &'static AppState,
     scope: BootstrapScope,
     dirty_snapshot: Option<u64>,
     holds_slot: bool,
@@ -474,22 +438,13 @@ fn run_refresh(
     log_label: &'static str,
 ) -> bool {
     let db_path = default_db_path();
-    // SAFETY: `AppState` is owned by the shell and outlives every worker thread,
-    // so the addresses smuggled through `WatcherStatePtrs` stay valid.
     let read = {
-        let (engine_lock, change_version, cleared_version, in_progress, last_refresh_at) = unsafe {
-            (
-                &*(ptrs.engine_lock as *const RwLock<QueryEngine>),
-                &*(ptrs.change_version as *const AtomicU64),
-                &*(ptrs.cleared_version as *const AtomicU64),
-                &*(ptrs.in_progress as *const AtomicBool),
-                &*(ptrs.last_refresh_at as *const AtomicU64),
-            )
-        };
         // RAII slot release. A panic inside the engine/storage layer would
         // otherwise leave `in_progress` stuck `true` and silently disable all
         // further auto-refreshes for the rest of the session.
-        let _slot = holds_slot.then(|| RefreshSlotGuard { flag: in_progress });
+        let _slot = holds_slot.then(|| RefreshSlotGuard {
+            flag: &state.index_refresh_in_progress,
+        });
 
         let started_at = Instant::now();
         let result = if scope.is_all() {
@@ -501,7 +456,8 @@ fn run_refresh(
         match result {
             Ok(()) => {
                 if let Ok(new_engine) = QueryEngine::from_sqlite(&db_path) {
-                    let mut guard = engine_lock
+                    let mut guard = state
+                        .engine
                         .write()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     *guard = new_engine;
@@ -509,9 +465,11 @@ fn run_refresh(
                 // Only clear the dirty version if no new events landed during
                 // the refresh; otherwise the next loop tick picks them up.
                 if let Some(snapshot) = dirty_snapshot
-                    && change_version.load(Ordering::Acquire) == snapshot
+                    && state.index_change_version.load(Ordering::Acquire) == snapshot
                 {
-                    cleared_version.store(snapshot, Ordering::Release);
+                    state
+                        .index_cleared_version
+                        .store(snapshot, Ordering::Release);
                 }
                 if scope.is_all() {
                     eprintln!(
@@ -529,19 +487,21 @@ fn run_refresh(
                 }
             }
             Err(err) => {
-                change_version.fetch_add(1, Ordering::AcqRel);
+                state.index_change_version.fetch_add(1, Ordering::AcqRel);
                 eprintln!("{log_label} failed: {err}");
             }
         }
         // The watcher's cooldown is about apps and files; a sources pass
         // must not keep pushing it back.
         if scope.apps || scope.files {
-            last_refresh_at.store(now_unix_ms(), Ordering::Release);
+            state
+                .last_refresh_completed_unix_ms
+                .store(now_unix_ms(), Ordering::Release);
         }
         read
     };
     if holds_slot {
-        run_pending_full(ptrs);
+        run_pending_full(state);
     }
     read
 }
@@ -549,21 +509,17 @@ fn run_refresh(
 /// Runs the full refresh that `request_index_refresh` queued while the slot was
 /// taken. Checked by every pass as it lets go of the slot, so the request
 /// waits at most one pass.
-fn run_pending_full(ptrs: WatcherStatePtrs) {
-    let (in_progress, pending, change_version) = unsafe {
-        (
-            &*(ptrs.in_progress as *const AtomicBool),
-            &*(ptrs.pending_full as *const AtomicBool),
-            &*(ptrs.change_version as *const AtomicU64),
-        )
-    };
-    if !claim_pending_full(in_progress, pending) {
+fn run_pending_full(state: &'static AppState) {
+    if !claim_pending_full(
+        &state.index_refresh_in_progress,
+        &state.full_refresh_pending,
+    ) {
         return;
     }
     spawn_refresh_worker(
-        ptrs,
+        state,
         BootstrapScope::ALL,
-        Some(change_version.load(Ordering::Acquire)),
+        Some(state.index_change_version.load(Ordering::Acquire)),
         true,
         true,
         "look: index refresh",
@@ -639,6 +595,23 @@ fn path_under_any(path: &Path, roots: &[PathBuf]) -> bool {
 mod tests {
     use super::*;
     use notify::event::{CreateKind, EventAttributes, ModifyKind, RemoveKind, RenameMode};
+    use std::time::Duration;
+
+    const WATCH_DEADLINE: Duration = Duration::from_secs(10);
+    const WATCH_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+    /// The slot is held, so no refresh can touch the real index.
+    fn busy_state() -> &'static AppState {
+        Box::leak(Box::new(AppState {
+            engine: RwLock::new(QueryEngine::new(vec![])),
+            index_change_version: AtomicU64::new(0),
+            index_cleared_version: AtomicU64::new(0),
+            index_refresh_in_progress: AtomicBool::new(true),
+            full_refresh_pending: AtomicBool::new(false),
+            last_refresh_completed_unix_ms: AtomicU64::new(0),
+            watcher_control: Mutex::new(None),
+        }))
+    }
 
     fn ev(kind: EventKind, paths: &[&str]) -> Event {
         Event {
@@ -796,18 +769,33 @@ mod tests {
 
     #[test]
     fn a_full_refresh_asked_during_another_pass_is_queued_not_dropped() {
-        let state = AppState {
-            engine: RwLock::new(QueryEngine::new(vec![])),
-            index_change_version: AtomicU64::new(0),
-            index_cleared_version: AtomicU64::new(0),
-            index_refresh_in_progress: AtomicBool::new(true),
-            full_refresh_pending: AtomicBool::new(false),
-            last_refresh_completed_unix_ms: AtomicU64::new(0),
-            watcher_control: Mutex::new(None),
-        };
+        let state = busy_state();
         assert!(!state.request_index_refresh());
         assert!(state.full_refresh_pending.load(Ordering::Acquire));
         assert!(state.index_refresh_in_progress.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn the_watcher_starts_once_and_sees_new_files() {
+        let root = std::env::temp_dir().join(format!("look-watcher-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("create watched folder");
+        let file_roots = vec![root.to_string_lossy().into_owned()];
+        let state = busy_state();
+
+        assert!(state.watch_roots(Vec::new(), file_roots.clone()));
+        assert!(!state.watch_roots(Vec::new(), file_roots));
+
+        // The watch is set up on its own thread, so early files can be missed.
+        let deadline = Instant::now() + WATCH_DEADLINE;
+        let mut created = 0;
+        while state.index_change_version.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+            std::fs::write(root.join(format!("report-{created}.txt")), "").expect("create file");
+            created += 1;
+            thread::sleep(WATCH_RETRY_INTERVAL);
+        }
+        let seen = state.index_change_version.load(Ordering::Acquire);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(seen > 0, "watcher missed {created} new files");
     }
 
     #[test]
