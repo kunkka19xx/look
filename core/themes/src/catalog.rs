@@ -64,7 +64,7 @@ pub(crate) fn plain_id(name: &str) -> bool {
 }
 
 /// Installed theme ids, sorted, with warnings for folders that cannot be one.
-fn installed(dir: &Path, warnings: &mut Vec<String>) -> Vec<String> {
+pub(crate) fn installed(dir: &Path, warnings: &mut Vec<String>) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };

@@ -4,9 +4,15 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
-use crate::catalog::{HASH_FILE_NAME, THEME_FILE_NAME, canonical_id, is_builtin, plain_id};
+use crate::catalog::{
+    HASH_FILE_NAME, THEME_FILE_NAME, canonical_id, installed, is_builtin, plain_id,
+};
 use crate::layer::{self, ThemeFile};
+
+/// Installs of one theme share its staging folders.
+static INSTALLING: Mutex<()> = Mutex::new(());
 
 /// What is wrong with the theme in `folder`, for its author. Stricter than
 /// installing, which only leaves out what it cannot use.
@@ -41,10 +47,23 @@ pub fn install(from: &Path, id: &str, hash: &str, dir: &Path) -> Result<Vec<Stri
     let mut warnings = Vec::new();
     let (contents, file) = read(from, &mut warnings)?;
 
+    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    let target = dir.join(id);
+    // Nobody was asked about a folder the listing leaves out.
+    if target.exists()
+        && !installed(dir, &mut Vec::new())
+            .iter()
+            .any(|theme| theme == id)
+    {
+        return Err(format!(
+            "{} is in the way; move or rename it first",
+            target.display()
+        ));
+    }
     let fresh = dir.join(format!(".{id}.new"));
     write(from, &contents, &file, &fresh)
         .and_then(|()| fs::write(fresh.join(HASH_FILE_NAME), hash))
-        .and_then(|()| swap(&fresh, &dir.join(id), &dir.join(format!(".{id}.old"))))
+        .and_then(|()| swap(&fresh, &target, &dir.join(format!(".{id}.old"))))
         .map_err(|err| {
             let _ = fs::remove_dir_all(&fresh);
             format!("{id}: {err}")
@@ -195,6 +214,17 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    #[test]
+    fn an_install_keeps_a_folder_that_is_not_a_theme() {
+        let dir = TempDir::new("unlisted");
+        dir.download("name = \"Mine\"\n");
+        let notes = dir.themes().join("mine/notes.txt");
+        fs::create_dir_all(dir.themes().join("mine")).expect("folder");
+        fs::write(&notes, "keep").expect("notes");
+        assert!(install(&dir.from(), "mine", HASH, &dir.themes()).is_err());
+        assert!(notes.is_file());
     }
 
     #[test]
