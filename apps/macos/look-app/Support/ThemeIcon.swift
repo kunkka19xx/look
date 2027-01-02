@@ -177,7 +177,7 @@ extension ThemeStore {
 /// One of Look's icons as the theme has it. An image keeps its own colours.
 struct ThemeIconView: View {
     let icon: ThemeIcon
-    let themeStore: ThemeStore
+    @ObservedObject var themeStore: ThemeStore
     /// Nil takes the size of the text around it.
     var size: CGFloat?
     var weight: Font.Weight = .regular
@@ -212,7 +212,7 @@ struct ThemeIconView: View {
 struct ThemedImage: View {
     let image: NSImage
     let size: CGFloat
-    let themeStore: ThemeStore
+    @ObservedObject var themeStore: ThemeStore
     /// A symbol's colour until the theme names one.
     var usual: Color = .primary
     var isSharp = false
