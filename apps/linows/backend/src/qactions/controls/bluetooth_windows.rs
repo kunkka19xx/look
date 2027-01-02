@@ -1,6 +1,6 @@
 //! Windows Bluetooth control. See docs/writing-controls.md for the design notes.
 
-use super::radio_windows::{self as radio, RadioError};
+use super::radio_windows::RadioSwitch;
 use crate::qactions::{
     ActionIntent, ActionOutcome, ActionState, InfoValue, ListItem, SystemControl,
 };
@@ -11,8 +11,13 @@ use windows::Devices::Radios::RadioKind;
 use windows::core::HSTRING;
 
 const NO_ADAPTER: &str = "Bluetooth hardware not found";
-const ACCESS_DENIED: &str = "Bluetooth access is blocked by Windows";
 const GONE: &str = "Device is no longer available";
+
+const RADIO: RadioSwitch = RadioSwitch {
+    kind: RadioKind::Bluetooth,
+    name: "Bluetooth",
+    missing: NO_ADAPTER,
+};
 
 /// A paired device row. `id` is the classic address (decimal) when the device
 /// can be connected/disconnected; LE devices have no `id` and stay display-only.
@@ -26,13 +31,7 @@ pub struct BluetoothControl;
 
 impl SystemControl for BluetoothControl {
     fn state(&self) -> ActionState {
-        match radio::of_kind(RadioKind::Bluetooth) {
-            Some(r) if radio::is_on(&r) => ActionState::On,
-            Some(_) => ActionState::Off,
-            None => ActionState::Unavailable {
-                reason: NO_ADAPTER.to_string(),
-            },
-        }
+        RADIO.state()
     }
 
     fn info(&self, keys: &[String]) -> HashMap<String, InfoValue> {
@@ -40,50 +39,19 @@ impl SystemControl for BluetoothControl {
         if !keys.iter().any(|k| k == "status") {
             return values;
         }
-        let value = match radio::of_kind(RadioKind::Bluetooth) {
-            None => InfoValue::Unavailable {
-                reason: NO_ADAPTER.to_string(),
-            },
-            Some(r) if !radio::is_on(&r) => InfoValue::Text {
+        let value = match self.state() {
+            ActionState::Unavailable { reason } => InfoValue::Unavailable { reason },
+            ActionState::Off => InfoValue::Text {
                 text: "Off".to_string(),
             },
-            Some(_) => devices_to_info(paired_devices()),
+            _ => devices_to_info(paired_devices()),
         };
         values.insert("status".to_string(), value);
         values
     }
 
     fn apply(&self, intent: ActionIntent) -> ActionOutcome {
-        let Some(r) = radio::of_kind(RadioKind::Bluetooth) else {
-            return ActionOutcome::Failed {
-                message: NO_ADAPTER.to_string(),
-            };
-        };
-        let target = match intent {
-            ActionIntent::Toggle => !radio::is_on(&r),
-            ActionIntent::SetOn(on) => on,
-            ActionIntent::Run => {
-                return ActionOutcome::Failed {
-                    message: "Bluetooth has no run action".to_string(),
-                };
-            }
-        };
-        let failed = || format!("Could not turn Bluetooth {}", radio::on_off(target));
-        match radio::set_powered(&r, target) {
-            Ok(()) => {}
-            Err(RadioError::Denied) => {
-                return ActionOutcome::Failed {
-                    message: ACCESS_DENIED.to_string(),
-                };
-            }
-            Err(RadioError::Failed) => return ActionOutcome::Failed { message: failed() },
-        }
-        if !radio::wait_for(&r, target) {
-            return ActionOutcome::Failed { message: failed() };
-        }
-        ActionOutcome::Ok {
-            banner: Some(format!("Bluetooth {}", radio::on_off(target))),
-        }
+        RADIO.apply(intent)
     }
 
     fn apply_item(&self, item_id: &str, intent: ActionIntent) -> ActionOutcome {

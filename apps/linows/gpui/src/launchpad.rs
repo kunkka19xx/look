@@ -6,7 +6,8 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, NaiveDate, Offset, Timelike};
@@ -21,7 +22,7 @@ use linows_backend::look_qactions::{LaunchpadTile, TileRole, action_id};
 use linows_backend::nowplaying::{self, NowPlayingSnapshot, NowPlayingWatch};
 use linows_backend::qactions::{
     self, ActionIntent, ActionOutcome, ActionState, BATTERY_CHARGING_INFO_KEY,
-    BATTERY_CHARGING_INFO_TEXT, InfoValue,
+    BATTERY_CHARGING_INFO_TEXT, InfoValue, QuickActionStatus,
 };
 use linows_backend::weather::{self, WeatherSnapshot};
 use linows_backend::{lunar, sysinfo, todo};
@@ -149,7 +150,7 @@ pub enum Tone {
 impl EventEmitter<Notice> for Launchpad {}
 
 /// What an adapter last said about its control.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Control {
     wired: bool,
     on: bool,
@@ -157,6 +158,40 @@ struct Control {
     value: Option<String>,
     charging: bool,
     reason: Option<String>,
+    /// The newest read or press behind this state, from [`next_turn`].
+    turn: u64,
+}
+
+impl Control {
+    /// Takes a read that began at `turn`, unless a later read or press
+    /// already settled the state. False when it is stale.
+    fn accept(&mut self, turn: u64, status: QuickActionStatus) -> bool {
+        if turn < self.turn {
+            return false;
+        }
+        self.turn = turn;
+        self.absorb(status);
+        true
+    }
+
+    fn absorb(&mut self, status: QuickActionStatus) {
+        self.wired = true;
+        self.reason = None;
+        match status.state {
+            ActionState::On => self.on = true,
+            ActionState::Off => self.on = false,
+            ActionState::Value { value } => self.value = Some(value),
+            ActionState::Unavailable { reason } => {
+                self.wired = false;
+                self.value = None;
+                self.reason = Some(reason);
+            }
+        }
+        self.charging = matches!(
+            status.info.get(BATTERY_CHARGING_INFO_KEY),
+            Some(InfoValue::Text { text }) if text == BATTERY_CHARGING_INFO_TEXT
+        );
+    }
 }
 
 /// What the L slot shows, by priority: a running Pomodoro, today's open
@@ -207,6 +242,13 @@ impl DeliveredWarnings {
 
 /// The layout survives the window, so a summon never waits on the file.
 static LAYOUT: Mutex<Option<Arc<LayoutPayload>>> = Mutex::new(None);
+/// The last state each control read, so a summon shows that rather than
+/// nothing while the adapters answer.
+static CONTROLS: LazyLock<Mutex<HashMap<String, Control>>> = LazyLock::new(Mutex::default);
+/// Orders control reads and presses across windows.
+static TURNS: AtomicU64 = AtomicU64::new(PRIMED_TURN);
+/// Priming only fills a gap: every window's read or press comes after it.
+const PRIMED_TURN: u64 = 0;
 /// A warning counts as delivered only when a live launchpad shows it.
 static DELIVERED: Mutex<DeliveredWarnings> = Mutex::new(DeliveredWarnings(Vec::new()));
 
@@ -222,6 +264,50 @@ fn warning_message(text: String, warnings: &[String]) -> Message {
 
 fn cached_layout() -> Option<Arc<LayoutPayload>> {
     LAYOUT.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+fn cached_controls() -> MutexGuard<'static, HashMap<String, Control>> {
+    CONTROLS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn next_turn() -> u64 {
+    TURNS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Stores a read that began at `turn`. `None` when it is stale.
+fn cache_read(id: &str, turn: u64, status: QuickActionStatus) -> Option<Control> {
+    let mut controls = cached_controls();
+    let control = controls.entry(id.to_string()).or_default();
+    control.accept(turn, status).then(|| control.clone())
+}
+
+/// Makes every read of the control still in flight stale.
+fn outdate_reads(id: &str) {
+    let mut controls = cached_controls();
+    controls.entry(id.to_string()).or_default().turn = next_turn();
+}
+
+/// Reads the toggles ahead of the first summon, for a start with no window:
+/// the first radio read in a process is many times slower than the rest.
+/// Blocks.
+pub fn prime_controls() {
+    for tile in qactions::launchpad_layout().tiles {
+        if tile.role != TileRole::Toggle {
+            continue;
+        }
+        let status = qactions::quick_action_state(&tile.action_id, &[]);
+        cache_read(&tile.action_id, PRIMED_TURN, status);
+    }
+}
+
+/// A toggle's caption. One that has not been read, or could not be, is not
+/// known to be off.
+fn toggle_caption<'a>(tile: &'a LaunchpadTile, control: Option<&Control>) -> &'a str {
+    match control {
+        Some(c) if c.wired && c.on => tile.on_label.as_deref().unwrap_or("On"),
+        Some(c) if c.wired => tile.off_label.as_deref().unwrap_or("Off"),
+        _ => PLACEHOLDER,
+    }
 }
 
 pub struct Launchpad {
@@ -285,7 +371,7 @@ impl Launchpad {
         });
         let mut this = Self {
             layout: cached_layout(),
-            controls: HashMap::new(),
+            controls: cached_controls().clone(),
             uptime: None,
             weather: None,
             media: None,
@@ -514,6 +600,8 @@ impl Launchpad {
         }
     }
 
+    /// Kept across refreshes, unlike `fetch`: typing and deleting would
+    /// otherwise keep dropping a slow read before it lands.
     fn refresh_control(&mut self, id: String, cx: &mut Context<Self>) {
         let keys: Vec<String> = if id == action_id::BATTERY {
             vec![BATTERY_CHARGING_INFO_KEY.to_string()]
@@ -521,34 +609,30 @@ impl Launchpad {
             Vec::new()
         };
         let read_id = id.clone();
-        self.fetch(
-            cx,
-            move || qactions::quick_action_state(&read_id, &keys),
-            move |this, status, cx| {
-                let control = this.controls.entry(id.clone()).or_default();
-                control.wired = true;
-                control.reason = None;
-                match status.state {
-                    ActionState::On => control.on = true,
-                    ActionState::Off => control.on = false,
-                    ActionState::Value { value } => control.value = Some(value),
-                    ActionState::Unavailable { reason } => {
-                        control.wired = false;
-                        control.reason = Some(reason);
-                    }
-                }
-                control.charging = matches!(
-                    status.info.get(BATTERY_CHARGING_INFO_KEY),
-                    Some(InfoValue::Text { text }) if text == BATTERY_CHARGING_INFO_TEXT
-                );
+        let turn = next_turn();
+        cx.spawn(async move |this, cx| {
+            let status = bg::blocking(move || qactions::quick_action_state(&read_id, &keys))
+                .get()
+                .await;
+            // Cached even when the window is gone, for the next summon.
+            let Some(control) = cache_read(&id, turn, status) else {
+                return;
+            };
+            let Some(this) = this.upgrade() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
                 // No battery: the tile shows uptime instead of a dead dash.
                 if !control.wired && id == action_id::BATTERY {
                     this.fetch(cx, sysinfo::system_uptime, |this, uptime, _| {
                         this.uptime = uptime;
                     });
                 }
-            },
-        );
+                this.controls.insert(id, control);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The Pomodoro's player while it plays, else the MPRIS player; with
@@ -769,6 +853,7 @@ impl Launchpad {
             false
         };
         self.token += 1;
+        outdate_reads(&id);
         cx.notify();
         let apply_id = id.clone();
         bg::fetch(
@@ -776,6 +861,7 @@ impl Launchpad {
             move || qactions::quick_action_apply(&apply_id, intent),
             move |this, outcome, cx| {
                 this.applying = false;
+                outdate_reads(&id);
                 this.notify_outcome(&title, outcome, cx);
                 if reads_back {
                     this.token += 1;
@@ -1272,11 +1358,7 @@ impl Launchpad {
             action_id::THEME if !on => glyphs::SUN,
             id => glyph_for(id),
         };
-        let state = if on {
-            tile.on_label.as_deref().unwrap_or("On")
-        } else {
-            tile.off_label.as_deref().unwrap_or("Off")
-        };
+        let state = toggle_caption(tile, self.control(&tile.action_id));
         let state_colour = if on { th.accent } else { th.text_muted };
         div()
             .flex_1()
@@ -1836,6 +1918,70 @@ mod tests {
         assert_eq!(mnemonic_range("Wi-Fi", 'x'), None);
         // A multi-byte title still yields a byte range.
         assert_eq!(mnemonic_range("Ánh sáng", 's'), Some(5..6));
+    }
+
+    fn status(state: ActionState) -> QuickActionStatus {
+        QuickActionStatus {
+            state,
+            info: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_control_that_became_unavailable_drops_its_value() {
+        let mut battery = Control::default();
+        let value = "50%".to_string();
+        battery.absorb(status(ActionState::Value { value }));
+        assert_eq!(battery.value.as_deref(), Some("50%"));
+        let reason = "No battery".to_string();
+        battery.absorb(status(ActionState::Unavailable { reason }));
+        assert_eq!(battery.value, None);
+    }
+
+    #[test]
+    fn a_read_older_than_the_accepted_one_is_ignored() {
+        let mut wifi = Control::default();
+        let (older, newer) = (next_turn(), next_turn());
+        assert!(wifi.accept(newer, status(ActionState::On)));
+        assert!(!wifi.accept(older, status(ActionState::Off)));
+        assert!(wifi.on);
+    }
+
+    #[test]
+    fn priming_never_outdates_a_window_read() {
+        let id = "test-priming";
+        let window = next_turn();
+        assert!(cache_read(id, PRIMED_TURN, status(ActionState::Off)).is_some());
+        assert!(cache_read(id, window, status(ActionState::On)).is_some_and(|c| c.on));
+        assert!(cache_read(id, PRIMED_TURN, status(ActionState::Off)).is_none());
+    }
+
+    #[test]
+    fn a_press_outdates_the_reads_in_flight() {
+        let id = "test-press";
+        let before = next_turn();
+        outdate_reads(id);
+        assert!(cache_read(id, before, status(ActionState::Off)).is_none());
+        assert!(cache_read(id, next_turn(), status(ActionState::On)).is_some_and(|c| c.on));
+    }
+
+    /// "Off" is a claim about the system, so only a successful read makes it.
+    #[test]
+    fn a_toggle_that_was_not_read_is_not_called_off() {
+        let tiles = linows_backend::look_qactions::launchpad_layout();
+        let wifi = tiles
+            .iter()
+            .find(|t| t.action_id == action_id::WIFI)
+            .expect("the default layout has Wi-Fi");
+        let read = |wired, on| Control {
+            wired,
+            on,
+            ..Control::default()
+        };
+        assert_eq!(toggle_caption(wifi, None), PLACEHOLDER);
+        assert_eq!(toggle_caption(wifi, Some(&read(false, false))), PLACEHOLDER);
+        assert_eq!(toggle_caption(wifi, Some(&read(true, false))), "Off");
+        assert_eq!(toggle_caption(wifi, Some(&read(true, true))), "On");
     }
 
     #[test]
