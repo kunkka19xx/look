@@ -1,60 +1,8 @@
 //! Runs the built binary against a scratch database, as a client would.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+mod common;
 
-use look_engine::QueryEngine;
-use look_engine::config_path::ENV_CONFIG_PATH;
-use look_engine::db_path::ENV_DB_PATH;
-use look_storage::SqliteStore;
-
-const DB_FILE: &str = "look.db";
-
-/// A folder of its own per test, removed when the test ends.
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("looki-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create the scratch folder");
-        Self(dir)
-    }
-
-    fn seeded(name: &str) -> Self {
-        let scratch = Self::new(name);
-        SqliteStore::open(scratch.db())
-            .and_then(|mut store| store.replace_candidates(&QueryEngine::demo_candidates()))
-            .expect("seed the scratch database");
-        scratch
-    }
-
-    fn db(&self) -> PathBuf {
-        self.0.join(DB_FILE)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The home is the scratch folder too, so nothing of the person running the
-/// tests (config, sources) reaches the answer.
-fn looki(home: &Path, db: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_looki"))
-        .args(args)
-        .env(ENV_DB_PATH, db)
-        .env(ENV_CONFIG_PATH, home.join("config"))
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .output()
-        .expect("run looki")
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
+use common::{Scratch, looki, text};
 
 /// The outside shape of a result. A change here breaks clients, so it has to
 /// be made on purpose, with the protocol number.

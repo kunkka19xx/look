@@ -12,6 +12,9 @@ pub enum CliError {
     Usage(String),
     NoIndex(PathBuf),
     IndexUnreadable { path: PathBuf, reason: String },
+    BadJson(String),
+    UnknownMethod(String),
+    BadParams(String),
 }
 
 impl CliError {
@@ -21,20 +24,28 @@ impl CliError {
             Self::Usage(_) => "usage",
             Self::NoIndex(_) => "no_index",
             Self::IndexUnreadable { .. } => "index_unreadable",
+            Self::BadJson(_) => "bad_json",
+            Self::UnknownMethod(_) => "unknown_method",
+            Self::BadParams(_) => "bad_params",
         }
     }
 
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Usage(_) => EXIT_USAGE,
+            Self::Usage(_) | Self::BadJson(_) | Self::UnknownMethod(_) | Self::BadParams(_) => {
+                EXIT_USAGE
+            }
             Self::NoIndex(_) | Self::IndexUnreadable { .. } => EXIT_FAILED,
         }
     }
 
+    /// The `{code, message}` object, as a `serve` answer carries it.
+    pub fn to_object(&self) -> serde_json::Value {
+        serde_json::json!({ "code": self.code(), "message": self.to_string() })
+    }
+
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
-            "error": { "code": self.code(), "message": self.to_string() }
-        })
+        serde_json::json!({ "error": self.to_object() })
     }
 }
 
@@ -52,6 +63,9 @@ impl fmt::Display for CliError {
             Self::IndexUnreadable { path, reason } => {
                 write!(f, "cannot read {}: {reason}", path.display())
             }
+            Self::BadJson(problem) => write!(f, "not a request: {problem}"),
+            Self::UnknownMethod(method) => write!(f, "unknown method: {method}"),
+            Self::BadParams(problem) => f.write_str(problem),
         }
     }
 }
