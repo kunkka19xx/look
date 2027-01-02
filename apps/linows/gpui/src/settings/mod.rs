@@ -1142,6 +1142,9 @@ impl Settings {
             .flex()
             .flex_col()
             .child(self.tabs(th, cx))
+            .when(self.tab == Tab::Extend && !self.sheet_open(), |el| {
+                el.child(self.browse_header(th, cx).px(px(HEADER_PADDING_X)))
+            })
             .child(
                 div()
                     .id("settings-body")
