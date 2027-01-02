@@ -6,7 +6,7 @@
 //! a focused app result.
 //!
 //! Path handling:
-//! - `.lnk` shortcuts are resolved to their target `.exe` via `IShellLinkW`
+//! - `.lnk` shortcuts are resolved to their target `.exe` via `shortcut`
 //!   (Start Menu entries are .lnk-based).
 //! - `shell:AppsFolder\<AUMID>` (UWP) returns None - version lives in the
 //!   AppX package manifest, not in a queryable file resource. Adding it
@@ -22,12 +22,7 @@
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
 };
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
-    STGM_READ,
-};
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
-use windows::core::{HSTRING, Interface, PCWSTR};
+use windows::core::PCWSTR;
 
 pub(crate) fn read(path: &str) -> Option<String> {
     let trimmed = path.trim();
@@ -42,7 +37,7 @@ pub(crate) fn read(path: &str) -> Option<String> {
 
     let normalized = trimmed.replace('/', "\\");
     let target = if normalized.to_lowercase().ends_with(".lnk") {
-        resolve_lnk_target(&normalized)?
+        super::shortcut::target(&normalized)?
     } else {
         normalized
     };
@@ -127,22 +122,6 @@ fn read_string_file_info(path: &str, key: &str) -> Option<String> {
             }
         }
         None
-    }
-}
-
-fn resolve_lnk_target(lnk_path: &str) -> Option<String> {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
-        let persist: IPersistFile = link.cast().ok()?;
-        persist.Load(&HSTRING::from(lnk_path), STGM_READ).ok()?;
-        let mut buf = [0u16; 260];
-        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        if len == 0 {
-            return None;
-        }
-        Some(String::from_utf16_lossy(&buf[..len]))
     }
 }
 

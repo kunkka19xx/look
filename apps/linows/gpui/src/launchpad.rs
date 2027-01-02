@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, NaiveDate, Offset, Timelike};
@@ -21,7 +21,7 @@ use linows_backend::look_qactions::{LaunchpadTile, TileRole, action_id};
 use linows_backend::nowplaying::{self, NowPlayingSnapshot, NowPlayingWatch};
 use linows_backend::qactions::{
     self, ActionIntent, ActionOutcome, ActionState, BATTERY_CHARGING_INFO_KEY,
-    BATTERY_CHARGING_INFO_TEXT, InfoValue,
+    BATTERY_CHARGING_INFO_TEXT, InfoValue, QuickActionStatus,
 };
 use linows_backend::weather::{self, WeatherSnapshot};
 use linows_backend::{lunar, sysinfo, todo};
@@ -149,7 +149,7 @@ pub enum Tone {
 impl EventEmitter<Notice> for Launchpad {}
 
 /// What an adapter last said about its control.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Control {
     wired: bool,
     on: bool,
@@ -157,6 +157,26 @@ struct Control {
     value: Option<String>,
     charging: bool,
     reason: Option<String>,
+}
+
+impl Control {
+    fn absorb(&mut self, status: QuickActionStatus) {
+        self.wired = true;
+        self.reason = None;
+        match status.state {
+            ActionState::On => self.on = true,
+            ActionState::Off => self.on = false,
+            ActionState::Value { value } => self.value = Some(value),
+            ActionState::Unavailable { reason } => {
+                self.wired = false;
+                self.reason = Some(reason);
+            }
+        }
+        self.charging = matches!(
+            status.info.get(BATTERY_CHARGING_INFO_KEY),
+            Some(InfoValue::Text { text }) if text == BATTERY_CHARGING_INFO_TEXT
+        );
+    }
 }
 
 /// What the L slot shows, by priority: a running Pomodoro, today's open
@@ -207,6 +227,9 @@ impl DeliveredWarnings {
 
 /// The layout survives the window, so a summon never waits on the file.
 static LAYOUT: Mutex<Option<Arc<LayoutPayload>>> = Mutex::new(None);
+/// The last state each control read, so a summon shows that rather than
+/// nothing while the adapters answer.
+static CONTROLS: LazyLock<Mutex<HashMap<String, Control>>> = LazyLock::new(Mutex::default);
 /// A warning counts as delivered only when a live launchpad shows it.
 static DELIVERED: Mutex<DeliveredWarnings> = Mutex::new(DeliveredWarnings(Vec::new()));
 
@@ -222,6 +245,35 @@ fn warning_message(text: String, warnings: &[String]) -> Message {
 
 fn cached_layout() -> Option<Arc<LayoutPayload>> {
     LAYOUT.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+fn cached_controls() -> MutexGuard<'static, HashMap<String, Control>> {
+    CONTROLS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Reads the toggles ahead of the first summon, for a start with no window:
+/// the first radio read in a process is many times slower than the rest.
+/// Blocks.
+pub fn prime_controls() {
+    for tile in qactions::launchpad_layout().tiles {
+        if tile.role != TileRole::Toggle {
+            continue;
+        }
+        let mut control = Control::default();
+        control.absorb(qactions::quick_action_state(&tile.action_id, &[]));
+        // A summon may have read it meanwhile, and that reading is newer.
+        cached_controls().entry(tile.action_id).or_insert(control);
+    }
+}
+
+/// A toggle's caption. One that has not been read, or could not be, is not
+/// known to be off.
+fn toggle_caption<'a>(tile: &'a LaunchpadTile, control: Option<&Control>) -> &'a str {
+    match control {
+        Some(c) if c.wired && c.on => tile.on_label.as_deref().unwrap_or("On"),
+        Some(c) if c.wired => tile.off_label.as_deref().unwrap_or("Off"),
+        _ => PLACEHOLDER,
+    }
 }
 
 pub struct Launchpad {
@@ -257,6 +309,9 @@ pub struct Launchpad {
     /// Bumped on every refresh and press, so a late read cannot clobber what
     /// the user just did.
     token: u64,
+    /// Bumped when a press starts and ends. Only a press makes a control read
+    /// in flight wrong; a refresh merely repeats it.
+    presses: u64,
     shown: bool,
     minute: u32,
     /// The tile last activated and when: it dips for a moment.
@@ -285,7 +340,7 @@ impl Launchpad {
         });
         let mut this = Self {
             layout: cached_layout(),
-            controls: HashMap::new(),
+            controls: cached_controls().clone(),
             uptime: None,
             weather: None,
             media: None,
@@ -304,6 +359,7 @@ impl Launchpad {
             _confirm_timer: None,
             applying: false,
             token: 0,
+            presses: 0,
             shown: true,
             pressed: None,
             bar: cx.new(|_| motion::rest(0.0)),
@@ -514,6 +570,8 @@ impl Launchpad {
         }
     }
 
+    /// Kept across refreshes, unlike `fetch`: typing and deleting would
+    /// otherwise keep dropping a slow read before it lands.
     fn refresh_control(&mut self, id: String, cx: &mut Context<Self>) {
         let keys: Vec<String> = if id == action_id::BATTERY {
             vec![BATTERY_CHARGING_INFO_KEY.to_string()]
@@ -521,34 +579,33 @@ impl Launchpad {
             Vec::new()
         };
         let read_id = id.clone();
-        self.fetch(
-            cx,
-            move || qactions::quick_action_state(&read_id, &keys),
-            move |this, status, cx| {
-                let control = this.controls.entry(id.clone()).or_default();
-                control.wired = true;
-                control.reason = None;
-                match status.state {
-                    ActionState::On => control.on = true,
-                    ActionState::Off => control.on = false,
-                    ActionState::Value { value } => control.value = Some(value),
-                    ActionState::Unavailable { reason } => {
-                        control.wired = false;
-                        control.reason = Some(reason);
-                    }
+        let presses = self.presses;
+        cx.spawn(async move |this, cx| {
+            let status = bg::blocking(move || qactions::quick_action_state(&read_id, &keys))
+                .get()
+                .await;
+            let Some(this) = this.upgrade() else {
+                // Hidden before the answer came: keep it for the next summon.
+                cached_controls().entry(id).or_default().absorb(status);
+                return;
+            };
+            this.update(cx, |this, cx| {
+                if this.presses != presses {
+                    return;
                 }
-                control.charging = matches!(
-                    status.info.get(BATTERY_CHARGING_INFO_KEY),
-                    Some(InfoValue::Text { text }) if text == BATTERY_CHARGING_INFO_TEXT
-                );
+                let control = this.controls.entry(id.clone()).or_default();
+                control.absorb(status);
+                cached_controls().insert(id.clone(), control.clone());
                 // No battery: the tile shows uptime instead of a dead dash.
                 if !control.wired && id == action_id::BATTERY {
                     this.fetch(cx, sysinfo::system_uptime, |this, uptime, _| {
                         this.uptime = uptime;
                     });
                 }
-            },
-        );
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The Pomodoro's player while it plays, else the MPRIS player; with
@@ -769,6 +826,7 @@ impl Launchpad {
             false
         };
         self.token += 1;
+        self.presses += 1;
         cx.notify();
         let apply_id = id.clone();
         bg::fetch(
@@ -776,6 +834,7 @@ impl Launchpad {
             move || qactions::quick_action_apply(&apply_id, intent),
             move |this, outcome, cx| {
                 this.applying = false;
+                this.presses += 1;
                 this.notify_outcome(&title, outcome, cx);
                 if reads_back {
                     this.token += 1;
@@ -1272,11 +1331,7 @@ impl Launchpad {
             action_id::THEME if !on => glyphs::SUN,
             id => glyph_for(id),
         };
-        let state = if on {
-            tile.on_label.as_deref().unwrap_or("On")
-        } else {
-            tile.off_label.as_deref().unwrap_or("Off")
-        };
+        let state = toggle_caption(tile, self.control(&tile.action_id));
         let state_colour = if on { th.accent } else { th.text_muted };
         div()
             .flex_1()
@@ -1836,6 +1891,25 @@ mod tests {
         assert_eq!(mnemonic_range("Wi-Fi", 'x'), None);
         // A multi-byte title still yields a byte range.
         assert_eq!(mnemonic_range("Ánh sáng", 's'), Some(5..6));
+    }
+
+    /// "Off" is a claim about the system, so only a successful read makes it.
+    #[test]
+    fn a_toggle_that_was_not_read_is_not_called_off() {
+        let tiles = linows_backend::look_qactions::launchpad_layout();
+        let wifi = tiles
+            .iter()
+            .find(|t| t.action_id == action_id::WIFI)
+            .expect("the default layout has Wi-Fi");
+        let read = |wired, on| Control {
+            wired,
+            on,
+            ..Control::default()
+        };
+        assert_eq!(toggle_caption(wifi, None), PLACEHOLDER);
+        assert_eq!(toggle_caption(wifi, Some(&read(false, false))), PLACEHOLDER);
+        assert_eq!(toggle_caption(wifi, Some(&read(true, false))), "Off");
+        assert_eq!(toggle_caption(wifi, Some(&read(true, true))), "On");
     }
 
     #[test]
