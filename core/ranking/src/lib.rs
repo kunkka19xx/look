@@ -1,16 +1,18 @@
 use look_indexing::Candidate;
 
+pub const EXACT_MATCH_BONUS: i64 = 500;
+pub const PREFIX_MATCH_BONUS: i64 = 200;
 const USAGE_LOG_SCALE: f64 = 5.0;
 
 pub fn rank_score(base_score: i64, query: &str, candidate: &Candidate, title_lower: &str) -> i64 {
     let mut score = base_score;
 
-    if candidate.title.eq_ignore_ascii_case(query) || title_lower.eq_ignore_ascii_case(query) {
-        score += 500;
+    if candidate.title.eq_ignore_ascii_case(query) {
+        score += EXACT_MATCH_BONUS;
     }
 
     if title_lower.starts_with(query) {
-        score += 200;
+        score += PREFIX_MATCH_BONUS;
     }
 
     // Log scaling keeps frequent items helpful without permanently dominating
@@ -48,14 +50,23 @@ mod tests {
     fn exact_match_gets_bonus() {
         let c = test_candidate("Safari", 0, None);
         let score = rank_score(100, "Safari", &c, "safari");
-        assert!(score >= 100 + 500);
+        assert!(score >= 100 + EXACT_MATCH_BONUS);
+    }
+
+    #[test]
+    fn diacritic_title_does_not_get_exact_bonus() {
+        let plain = test_candidate("Cafe", 0, None);
+        let accented = test_candidate("Café", 0, None);
+        let s_plain = rank_score(100, "cafe", &plain, "cafe");
+        let s_accented = rank_score(100, "cafe", &accented, "cafe");
+        assert_eq!(s_plain - s_accented, EXACT_MATCH_BONUS);
     }
 
     #[test]
     fn prefix_match_gets_bonus() {
         let c = test_candidate("Safari Browser", 0, None);
         let score = rank_score(100, "safari", &c, "safari browser");
-        assert!(score >= 100 + 200);
+        assert!(score >= 100 + PREFIX_MATCH_BONUS);
     }
 
     #[test]

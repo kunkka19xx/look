@@ -73,6 +73,25 @@ pub struct PinyinTitle {
     han_full_starts: Vec<usize>,
     /// Byte offset in `initials` where the first Han syllable begins.
     han_initials_start: usize,
+    /// 26-bit mask of ASCII lowercase first letters eligible for prefix or
+    /// initials matches (byte 0 and the first Han syllable).
+    prefix_first_mask: u32,
+    /// 26-bit mask of ASCII lowercase first letters across non-leading Han
+    /// syllables (`han_full_starts[1..]`), used to skip mid-title scans when
+    /// the query's first byte cannot match any internal syllable.
+    mid_first_mask: u32,
+    /// Whether `full` contains a `v` folded from `ü` (`lü`/`nü`). Titles
+    /// without `v` skip the byte-by-byte `u`/`v` fallback loop completely.
+    has_v: bool,
+}
+
+#[inline]
+fn ascii_letter_bit(b: u8) -> u32 {
+    if b.is_ascii_lowercase() {
+        1u32 << (b - b'a')
+    } else {
+        0
+    }
 }
 
 impl PinyinTitle {
@@ -92,10 +111,11 @@ impl PinyinTitle {
             return None;
         }
 
-        let mut full = String::with_capacity(text.len() * 2);
-        let mut initials = String::with_capacity(text.len());
-        let mut han_full_starts = Vec::new();
+        let mut full = String::with_capacity(text.len() + text.len() / 2);
+        let mut initials = String::with_capacity((text.len() / 3).max(4));
+        let mut han_full_starts = Vec::with_capacity((text.len() / 3).max(4));
         let mut han_initials_start: Option<usize> = None;
+        let mut has_v = false;
         let mut i = 0;
 
         while i < text.len() {
@@ -119,14 +139,19 @@ impl PinyinTitle {
             }
 
             let rest = &text[i..];
+            let ch = rest.chars().next().unwrap();
 
-            if let Some((phrase, syllables)) = POLYPHONE_OVERRIDES
-                .iter()
-                .find(|(phrase, _)| rest.starts_with(phrase))
+            if is_polyphone_override_lead(ch)
+                && let Some((phrase, syllables)) = POLYPHONE_OVERRIDES
+                    .iter()
+                    .find(|(phrase, _)| rest.starts_with(phrase))
             {
                 han_initials_start.get_or_insert(initials.len());
                 for &syllable in *syllables {
                     han_full_starts.push(full.len());
+                    if syllable.as_bytes().contains(&b'v') {
+                        has_v = true;
+                    }
                     full.push_str(syllable);
                     initials.push(syllable.as_bytes()[0] as char);
                 }
@@ -134,23 +159,34 @@ impl PinyinTitle {
                 continue;
             }
 
-            let ch = rest.chars().next().unwrap();
             i += ch.len_utf8();
 
             if let Some(pinyin) = ch.to_pinyin() {
                 han_full_starts.push(full.len());
                 han_initials_start.get_or_insert(initials.len());
-                push_normalized_pinyin(&mut full, pinyin.plain());
+                if push_normalized_pinyin(&mut full, pinyin.plain()) {
+                    has_v = true;
+                }
                 push_normalized_pinyin(&mut initials, pinyin.first_letter());
             }
         }
 
         let han_initials_start = han_initials_start?;
+        let full_bytes = full.as_bytes();
+        let prefix_first_mask =
+            ascii_letter_bit(full_bytes[0]) | ascii_letter_bit(full_bytes[han_full_starts[0]]);
+        let mut mid_first_mask = 0u32;
+        for &offset in &han_full_starts[1..] {
+            mid_first_mask |= ascii_letter_bit(full_bytes[offset]);
+        }
         Some(Self {
             full,
             initials,
             han_full_starts,
             han_initials_start,
+            prefix_first_mask,
+            mid_first_mask,
+            has_v,
         })
     }
 
@@ -170,31 +206,38 @@ impl PinyinTitle {
     /// that Latin titles receive from `rank_score`, so a Chinese app outranks a
     /// same-name Latin folder (`WeiXin`). Single-Han titles stay excluded so a
     /// 1-char folder (`茶`, `爱`) cannot displace English app prefixes.
+    #[inline]
     pub fn is_multi_han_exact_full(&self, prepared_query: &str) -> bool {
         self.han_full_starts.len() >= 2
             && self.han_full_starts[0] == 0
             && self.full.len() == prepared_query.len()
-            && matches_pinyin_prefix(&self.full, prepared_query)
+            && matches_pinyin_prefix(&self.full, prepared_query, self.has_v)
     }
 }
 
 /// Append a `pinyin` crate syllable folded to pure ASCII lowercase: the crate
 /// emits `lü`/`lüe`/`nü`/`nüe` and `ê`, which would otherwise never match an
 /// ASCII query. `ü` becomes `v` (standard IME spelling), and
-/// [`matches_pinyin_prefix`] also accepts `u` for `lv`/`nv`.
-fn push_normalized_pinyin(out: &mut String, syllable: &str) {
+/// [`matches_pinyin_prefix`] also accepts `u` for `lv`/`nv`. Returns `true`
+/// when a `v` was emitted from `ü`.
+fn push_normalized_pinyin(out: &mut String, syllable: &str) -> bool {
     if syllable.is_ascii() {
         out.push_str(syllable);
-        return;
+        return false;
     }
 
+    let mut emitted_v = false;
     for ch in syllable.chars() {
         match ch {
-            'ü' => out.push('v'),
+            'ü' => {
+                out.push('v');
+                emitted_v = true;
+            }
             'ê' => out.push('e'),
             _ => out.push(ch),
         }
     }
+    emitted_v
 }
 
 /// Turn a query into the form pinyin haystacks are matched against: ASCII
@@ -228,56 +271,85 @@ pub fn prepare_pinyin_query(query: &str) -> Option<String> {
 
 /// Best score for a prepared pinyin query against a title's pinyin haystacks.
 ///
+/// `prepared_query` must be lowercase ASCII letters as returned by
+/// [`prepare_pinyin_query`]; any query starting with a non-`a..=z` byte
+/// returns `None`.
+///
 /// Matches prefixes from the title start or its first Han character (for titles
 /// like `2026年报.pdf` or `QQ音乐`), and for 3+ letter full-pinyin queries also
 /// checks non-leading Han syllable boundaries (`weixin` → `企业微信`, `yinyue`
 /// → `网易云音乐`). Initials stay prefix-only so 2-letter queries do not flood
 /// results with mid-title hits.
+#[inline]
 pub fn pinyin_title_score(prepared_query: &str, title: &PinyinTitle) -> Option<i64> {
-    if prepared_query.is_empty() {
+    let first_byte = *prepared_query.as_bytes().first()?;
+    let q_bit = ascii_letter_bit(first_byte);
+    let prefix_hit = (title.prefix_first_mask & q_bit) != 0;
+    let mid_hit = prepared_query.len() >= 3 && (title.mid_first_mask & q_bit) != 0;
+    if !prefix_hit && !mid_hit {
         return None;
     }
 
     let first_han = title.han_full_starts[0];
     let multi_han = title.han_full_starts.len() >= 2;
-    let full = score_full_prefix(prepared_query, &title.full, 0, multi_han)
-        .max(if first_han > 0 {
-            score_full_prefix(prepared_query, &title.full, first_han, multi_han)
-        } else {
-            None
-        })
-        .or_else(|| {
-            if prepared_query.len() < 3 {
-                return None;
-            }
-            title.han_full_starts[1..]
-                .iter()
-                .copied()
-                .find(|&offset| matches_pinyin_prefix(&title.full[offset..], prepared_query))
-                .map(|_| {
-                    let extra = (title.full.len() as i64 - prepared_query.len() as i64).max(0);
-                    (MID_FULL_BASE - extra).max(MID_FULL_FLOOR)
-                })
-        });
+    let full = if prefix_hit {
+        score_full_prefix(prepared_query, &title.full, 0, multi_han, title.has_v).max(
+            if first_han > 0 {
+                score_full_prefix(
+                    prepared_query,
+                    &title.full,
+                    first_han,
+                    multi_han,
+                    title.has_v,
+                )
+            } else {
+                None
+            },
+        )
+    } else {
+        None
+    }
+    .or_else(|| {
+        if !mid_hit {
+            return None;
+        }
+        let full_bytes = title.full.as_bytes();
+        title.han_full_starts[1..]
+            .iter()
+            .copied()
+            .find(|&offset| {
+                full_bytes[offset] == first_byte
+                    && matches_pinyin_prefix(&title.full[offset..], prepared_query, title.has_v)
+            })
+            .map(|_| {
+                let extra = (title.full.len() as i64 - prepared_query.len() as i64).max(0);
+                (MID_FULL_BASE - extra).max(MID_FULL_FLOOR)
+            })
+    });
 
-    let initials =
+    let initials = if prefix_hit {
         score_initials(prepared_query, &title.initials, 0).max(if title.han_initials_start > 0 {
             score_initials(prepared_query, &title.initials, title.han_initials_start)
         } else {
             None
-        });
+        })
+    } else {
+        None
+    };
 
     full.into_iter().chain(initials).max()
 }
 
+#[inline]
 fn score_full_prefix(
     query: &str,
     haystack: &str,
     start_offset: usize,
     multi_han: bool,
+    has_v: bool,
 ) -> Option<i64> {
     let slice = &haystack[start_offset..];
-    if !matches_pinyin_prefix(slice, query) {
+    if !matches_pinyin_prefix(slice, query, has_v) {
         return None;
     }
 
@@ -297,6 +369,7 @@ fn score_full_prefix(
     }
 }
 
+#[inline]
 fn score_initials(query: &str, haystack: &str, start_offset: usize) -> Option<i64> {
     let slice = &haystack[start_offset..];
     if !slice.starts_with(query) {
@@ -313,26 +386,81 @@ fn score_initials(query: &str, haystack: &str, start_offset: usize) -> Option<i6
 
 /// ASCII prefix check that also lets `u` match the `v` folded from `lü`/`nü`
 /// (`lvyou` and `luyou` both match `旅游`).
-fn matches_pinyin_prefix(haystack: &str, query: &str) -> bool {
+#[inline]
+fn matches_pinyin_prefix(haystack: &str, query: &str, has_v: bool) -> bool {
     if haystack.starts_with(query) {
         return true;
     }
-    if query.len() > haystack.len() {
+    if !has_v || query.len() > haystack.len() {
         return false;
     }
 
     let hb = haystack.as_bytes();
     let qb = query.as_bytes();
-    for i in 0..qb.len() {
+    if hb[0] != qb[0] {
+        return false;
+    }
+    for i in 1..qb.len() {
         if hb[i] == qb[i] {
             continue;
         }
-        if hb[i] == b'v' && qb[i] == b'u' && i > 0 && matches!(hb[i - 1], b'l' | b'n') {
+        if hb[i] == b'v' && qb[i] == b'u' && matches!(hb[i - 1], b'l' | b'n') {
             continue;
         }
         return false;
     }
     true
+}
+
+/// Fast first-character gate for [`POLYPHONE_OVERRIDES`] so index-time
+/// conversion skips the linear phrase table for the ~98% of Han characters that
+/// never start an override.
+#[inline]
+fn is_polyphone_override_lead(ch: char) -> bool {
+    matches!(
+        ch,
+        '重' | '长'
+            | '長'
+            | '银'
+            | '銀'
+            | '行'
+            | '厦'
+            | '音'
+            | '乐'
+            | '樂'
+            | '睡'
+            | '角'
+            | '空'
+            | '调'
+            | '調'
+            | '成'
+            | '都'
+            | '首'
+            | '西'
+            | '藏'
+            | '会'
+            | '會'
+            | '便'
+            | '归'
+            | '人'
+            | '参'
+            | '传'
+            | '校'
+            | '模'
+            | '埋'
+            | '秘'
+            | '给'
+            | '出'
+            | '游'
+            | '类'
+            | '相'
+            | '星'
+            | '提'
+            | '恐'
+            | '堵'
+            | '弹'
+            | '着'
+    )
 }
 
 /// Phrases whose default single-character reading in the `pinyin` crate is
@@ -498,6 +626,11 @@ mod tests {
         let s_prefix = pinyin_title_score("weixin", &weread).unwrap();
         let s_mid = pinyin_title_score("weixin", &wecom).unwrap();
         assert!(s_exact > s_prefix && s_prefix > s_mid);
+
+        // When both prefix and mid-title share the same leading letter (`w`),
+        // a prefix miss (`wangwei` vs `wei`) still falls through to the mid-title syllable.
+        let wangwei = PinyinTitle::from_text("网微").unwrap();
+        assert!(pinyin_title_score("wei", &wangwei).is_some());
     }
 
     #[test]
@@ -566,6 +699,11 @@ mod tests {
     #[test]
     fn polyphone_overrides_are_all_ascii_non_redundant_and_prefix_safe() {
         for (idx, &(phrase, syllables)) in POLYPHONE_OVERRIDES.iter().enumerate() {
+            let lead = phrase.chars().next().expect("override phrase non-empty");
+            assert!(
+                is_polyphone_override_lead(lead),
+                "{phrase}: missing lead char {lead} in is_polyphone_override_lead"
+            );
             assert_eq!(
                 syllables.len(),
                 phrase.chars().count(),

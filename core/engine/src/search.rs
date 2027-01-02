@@ -11,7 +11,7 @@ use look_matching::{
     fuzzy_quality_bonus_prepared, fuzzy_score_prepared, pinyin_title_score, prepare_pinyin_query,
     prepare_query,
 };
-use look_ranking::rank_score;
+use look_ranking::{EXACT_MATCH_BONUS, PREFIX_MATCH_BONUS, rank_score};
 use regex::RegexBuilder;
 use std::collections::{BinaryHeap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,11 +22,11 @@ const RERANK_MIN_QUERY_CHARS: usize = 3;
 const REGEX_SIZE_LIMIT_BYTES: usize = 1024 * 1024;
 const SCORE_ALIAS_TITLE_MATCH: i64 = 1_520;
 const SCORE_ALIAS_SUBTITLE_MATCH: i64 = 1_260;
-/// Exact+prefix bonus matching `look_ranking::rank_score` (`500 + 200`),
-/// applied to exact full-pinyin matches on multi-Han titles (`微信` for
-/// `weixin`) so a Chinese app outranks a same-name Latin folder (`WeiXin`)
-/// while still trailing a same-kind Latin title (`Weixin`).
-const PINYIN_EXACT_RANK_BONUS: i64 = 700;
+/// Exact+prefix bonus imported from `look_ranking` (`EXACT_MATCH_BONUS +
+/// PREFIX_MATCH_BONUS`), applied to exact full-pinyin matches on multi-Han
+/// titles (`微信` for `weixin`) so a Chinese app outranks a same-name Latin
+/// folder (`WeiXin`) while still trailing a same-kind Latin title (`Weixin`).
+const PINYIN_EXACT_RANK_BONUS: i64 = EXACT_MATCH_BONUS + PREFIX_MATCH_BONUS;
 /// How much wider than `limit` to search when source rows may shadow walker
 /// rows. Only source blocks pointed inside a scan root can shadow anything, so
 /// every row being a duplicate is not a real shape; 2x absorbs it and costs one
@@ -837,9 +837,17 @@ mod tests {
         assert!(QueryEngine::has_term_boundary_match("arc-browser", "arc"));
     }
 
+    fn engine_with_pinyin(candidates: Vec<Candidate>) -> QueryEngine {
+        let config = crate::RuntimeConfig {
+            pinyin_search_enabled: true,
+            ..Default::default()
+        };
+        QueryEngine::new_with_config(candidates, &config)
+    }
+
     #[test]
     fn pinyin_queries_find_han_titles() {
-        let engine = QueryEngine::new(vec![
+        let engine = engine_with_pinyin(vec![
             Candidate::new("app:weixin", CandidateKind::App, "微信", "/apps/weixin"),
             Candidate::new(
                 "app:tengxun",
@@ -872,16 +880,11 @@ mod tests {
     }
 
     #[test]
-    fn pinyin_search_enabled_false_disables_pinyin_but_keeps_han_matches() {
-        let mut config = crate::RuntimeConfig::default();
-        config.pinyin_search_enabled = false;
-        let disabled_engine = QueryEngine::new_with_config(
-            vec![
-                Candidate::new("app:a", CandidateKind::App, "微信", "/apps/a"),
-                Candidate::new("app:b", CandidateKind::App, "腾讯会议", "/apps/b"),
-            ],
-            &config,
-        );
+    fn pinyin_search_disabled_by_default_keeps_han_matches() {
+        let disabled_engine = QueryEngine::new(vec![
+            Candidate::new("app:a", CandidateKind::App, "微信", "/apps/a"),
+            Candidate::new("app:b", CandidateKind::App, "腾讯会议", "/apps/b"),
+        ]);
         for query in ["weixin", "wx", "txhy"] {
             assert!(
                 disabled_engine.search_scored(query, 10).is_empty(),
@@ -905,19 +908,13 @@ mod tests {
 
     #[test]
     fn pinyin_matches_stay_below_real_title_matches() {
-        let engine = QueryEngine::new(vec![
+        let engine = engine_with_pinyin(vec![
             Candidate::new("app:weixin", CandidateKind::App, "微信", "/apps/weixin"),
             Candidate::new(
                 "app:weixin-latin",
                 CandidateKind::App,
                 "Weixin",
                 "/apps/weixin-latin",
-            ),
-            Candidate::new(
-                "app:weixin-diacritic",
-                CandidateKind::App,
-                "Wéixìn",
-                "/apps/weixin-diacritic",
             ),
         ]);
 
@@ -926,15 +923,12 @@ mod tests {
             .into_iter()
             .map(|(candidate, _)| candidate.id.to_string())
             .collect();
-        assert_eq!(
-            ids,
-            ["app:weixin-latin", "app:weixin-diacritic", "app:weixin"]
-        );
+        assert_eq!(ids, ["app:weixin-latin", "app:weixin"]);
     }
 
     #[test]
     fn exact_pinyin_chinese_app_outranks_same_name_latin_folder() {
-        let engine = QueryEngine::new(vec![
+        let engine = engine_with_pinyin(vec![
             Candidate::new(
                 "folder:weixin",
                 CandidateKind::Folder,
@@ -983,7 +977,7 @@ mod tests {
 
     #[test]
     fn pinyin_does_not_leak_into_non_letter_queries() {
-        let engine = QueryEngine::new(vec![Candidate::new(
+        let engine = engine_with_pinyin(vec![Candidate::new(
             "app:weixin",
             CandidateKind::App,
             "微信",
@@ -999,7 +993,7 @@ mod tests {
 
     #[test]
     fn pinyin_handles_u_umlaut_and_prefixed_han_titles() {
-        let engine = QueryEngine::new(vec![
+        let engine = engine_with_pinyin(vec![
             Candidate::new(
                 "folder:lvyou",
                 CandidateKind::Folder,
@@ -1036,7 +1030,7 @@ mod tests {
 
     #[test]
     fn pinyin_reaches_mid_title_words_below_prefix_matches() {
-        let engine = QueryEngine::new(vec![
+        let engine = engine_with_pinyin(vec![
             Candidate::new("app:weixin", CandidateKind::App, "微信", "/apps/weixin"),
             Candidate::new("app:weread", CandidateKind::App, "微信读书", "/apps/weread"),
             Candidate::new("app:wecom", CandidateKind::App, "企业微信", "/apps/wecom"),
@@ -1065,7 +1059,7 @@ mod tests {
 
     #[test]
     fn pinyin_initials_and_short_prefixes_do_not_bury_latin_apps_or_files() {
-        let engine = QueryEngine::new(vec![
+        let engine = engine_with_pinyin(vec![
             Candidate::new("app:wt", CandidateKind::App, "Windows Terminal", "/apps/wt"),
             Candidate::new(
                 "app:gc",

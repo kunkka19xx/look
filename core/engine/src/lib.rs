@@ -89,6 +89,7 @@ struct IndexedCandidate {
     keywords_search: Option<String>,
 }
 
+#[derive(Default)]
 pub struct QueryEngine {
     candidates: Vec<IndexedCandidate>,
     search_aliases: HashMap<String, Vec<String>>,
@@ -106,19 +107,6 @@ pub struct QueryEngine {
     scope_blocks: HashMap<String, String>,
     /// Whether Han titles are indexed and matched by pinyin.
     pinyin_search_enabled: bool,
-}
-
-impl Default for QueryEngine {
-    fn default() -> Self {
-        Self {
-            candidates: Vec::new(),
-            search_aliases: HashMap::new(),
-            source_biases: HashMap::new(),
-            arg_rows: HashMap::new(),
-            scope_blocks: HashMap::new(),
-            pinyin_search_enabled: true,
-        }
-    }
 }
 
 impl QueryEngine {
